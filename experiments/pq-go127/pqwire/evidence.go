@@ -14,13 +14,14 @@ import (
 const (
 	PublicKeySize = mldsa.MLDSA65PublicKeySize
 	SignatureSize = mldsa.MLDSA65SignatureSize
-	WireSize = 4 + 1 + 32 + 8 + 8 + 32 + PublicKeySize + SignatureSize
+	WireSize = 4 + 1 + 32 + 8 + 8 + 8 + 32 + PublicKeySize + SignatureSize
 )
 
 var (
 	magic = [4]byte{'Z', 'P', 'Q', '3'}
 	ErrMalformed = errors.New("invalid experimental PQ evidence")
 	ErrWrongNetwork = errors.New("PQ evidence network mismatch")
+	ErrWrongEpoch = errors.New("PQ evidence epoch mismatch")
 	ErrWrongPurpose = errors.New("PQ evidence purpose mismatch")
 )
 
@@ -52,6 +53,7 @@ func contextFor(p Purpose) (string, error) {
 type Evidence struct {
 	Purpose Purpose
 	Network [32]byte
+	Epoch uint64
 	Height uint64
 	Round uint64
 	Target [32]byte
@@ -71,11 +73,13 @@ func (e Evidence) payload() ([]byte, error) {
 		return nil, ErrMalformed
 	}
 	var b bytes.Buffer
-	b.Grow(4 + 1 + 32 + 8 + 8 + 32)
+	b.Grow(4 + 1 + 32 + 8 + 8 + 8 + 32)
 	b.Write(magic[:])
 	b.WriteByte(byte(e.Purpose))
 	b.Write(e.Network[:])
 	var u [8]byte
+	binary.BigEndian.PutUint64(u[:], e.Epoch)
+	b.Write(u[:])
 	binary.BigEndian.PutUint64(u[:], e.Height)
 	b.Write(u[:])
 	binary.BigEndian.PutUint64(u[:], e.Round)
@@ -87,11 +91,11 @@ func (e Evidence) payload() ([]byte, error) {
 // SignExperimental signs only one explicit height/round/target.
 // A real validator MUST pass through an independently durable, nonrollbackable
 // signing guard before this API can ever be used in production.
-func SignExperimental(privateKey *mldsa.PrivateKey, purpose Purpose, network [32]byte, height, round uint64, target [32]byte) (Evidence, error) {
+func SignExperimental(privateKey *mldsa.PrivateKey, purpose Purpose, network [32]byte, epoch, height, round uint64, target [32]byte) (Evidence, error) {
 	if privateKey == nil {
 		return Evidence{}, ErrMalformed
 	}
-	e := Evidence{Purpose: purpose, Network: network, Height: height, Round: round, Target: target}
+	e := Evidence{Purpose: purpose, Network: network, Epoch: epoch, Height: height, Round: round, Target: target}
 	payload, err := e.payload()
 	if err != nil {
 		return Evidence{}, err
@@ -114,12 +118,15 @@ func SignExperimental(privateKey *mldsa.PrivateKey, purpose Purpose, network [32
 // VerifyCryptographic establishes only that this key signed this exact
 // purpose/network/height/round/target, not who owns the key or whether a QC
 // has sufficient voting power.
-func (e Evidence) VerifyCryptographic(network [32]byte, purpose Purpose) error {
+func (e Evidence) VerifyCryptographic(network [32]byte, epoch uint64, purpose Purpose) error {
 	if e.Network != network {
 		return ErrWrongNetwork
 	}
 	if e.Purpose != purpose {
 		return ErrWrongPurpose
+	}
+	if e.Epoch != epoch {
+		return ErrWrongEpoch
 	}
 	payload, err := e.payload()
 	if err != nil {
@@ -164,11 +171,12 @@ func ParseBinary(raw []byte) (Evidence, error) {
 	}
 	e := Evidence{Purpose: Purpose(raw[4])}
 	copy(e.Network[:], raw[5:37])
-	e.Height = binary.BigEndian.Uint64(raw[37:45])
-	e.Round = binary.BigEndian.Uint64(raw[45:53])
-	copy(e.Target[:], raw[53:85])
-	e.PublicKey = append([]byte(nil), raw[85:85+PublicKeySize]...)
-	e.Signature = append([]byte(nil), raw[85+PublicKeySize:]...)
+	e.Epoch = binary.BigEndian.Uint64(raw[37:45])
+	e.Height = binary.BigEndian.Uint64(raw[45:53])
+	e.Round = binary.BigEndian.Uint64(raw[53:61])
+	copy(e.Target[:], raw[61:93])
+	e.PublicKey = append([]byte(nil), raw[93:93+PublicKeySize]...)
+	e.Signature = append([]byte(nil), raw[93+PublicKeySize:]...)
 	if _, err := e.payload(); err != nil {
 		return Evidence{}, err
 	}
