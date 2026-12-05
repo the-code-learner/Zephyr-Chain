@@ -23,7 +23,7 @@ type Validator struct {
 // unique membership and >2/3 weighted voting power. It is not a BFT protocol:
 // it does not prove a locked-round unlock rule, validator-root ancestry,
 // durable signing custody or finalized state execution.
-func VerifyExperimentalVoteQuorum(network [32]byte, height, round uint64, target [32]byte, roster []Validator, votes []Evidence) error {
+func VerifyExperimentalVoteQuorum(network [32]byte, epoch, height, round uint64, target [32]byte, roster []Validator, votes []Evidence) error {
 	if network == ([32]byte{}) || target == ([32]byte{}) || height == 0 ||
 		len(roster) == 0 || len(roster) > MaxQuorumValidators ||
 		len(votes) == 0 || len(votes) > len(roster) {
@@ -54,7 +54,7 @@ func VerifyExperimentalVoteQuorum(network [32]byte, height, round uint64, target
 	var signedPower uint64
 	for _, vote := range votes {
 		if vote.Purpose != PurposeVote || vote.Network != network ||
-			vote.Height != height || vote.Round != round ||
+			vote.Epoch != epoch || vote.Height != height || vote.Round != round ||
 			!bytes.Equal(vote.Target[:], target[:]) ||
 			len(vote.PublicKey) != PublicKeySize {
 			return ErrQuorum
@@ -68,7 +68,7 @@ func VerifyExperimentalVoteQuorum(network [32]byte, height, round uint64, target
 			return ErrQuorum
 		}
 		seen[key] = struct{}{}
-		if err := vote.VerifyCryptographic(network, PurposeVote); err != nil {
+		if err := vote.VerifyCryptographic(network, epoch, PurposeVote); err != nil {
 			return ErrQuorum
 		}
 		// signedPower cannot overflow because unique recognized voters form
