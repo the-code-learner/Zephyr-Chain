@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./assets/repository-banner.svg" alt="Zephyr-Chain — repository banner" width="100%" />
+</p>
+
 # Zephyr Chain
 
 Zephyr Chain is an open-source blockchain project exploring a clean-break Protocol v2 designed around two equal engineering goals:
