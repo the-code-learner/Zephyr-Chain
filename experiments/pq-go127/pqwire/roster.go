@@ -78,5 +78,5 @@ func VerifyPinnedExperimentalVoteQuorum(
 	if err != nil || actualRoot != expectedRoot {
 		return ErrRoster
 	}
-	return VerifyExperimentalVoteQuorum(network, height, round, target, roster, votes)
+	return VerifyExperimentalVoteQuorum(network, epoch, height, round, target, roster, votes)
 }
