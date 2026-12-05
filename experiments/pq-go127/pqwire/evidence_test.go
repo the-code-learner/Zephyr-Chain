@@ -15,7 +15,7 @@ func testKeyAndEvidence(t *testing.T) (Evidence, [32]byte) {
 	}
 	network := [32]byte{1, 2, 3}
 	target := [32]byte{9, 8, 7}
-	e, err := SignExperimental(key, PurposeVote, network, 42, 3, target)
+	e, err := SignExperimental(key, PurposeVote, network, 7, 42, 3, target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func testKeyAndEvidence(t *testing.T) (Evidence, [32]byte) {
 
 func TestV3RoundTripAndExactWireSize(t *testing.T) {
 	e, network := testKeyAndEvidence(t)
-	if err := e.VerifyCryptographic(network, PurposeVote); err != nil {
+	if err := e.VerifyCryptographic(network, 7, PurposeVote); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := e.MarshalBinary()
@@ -38,7 +38,7 @@ func TestV3RoundTripAndExactWireSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := parsed.VerifyCryptographic(network, PurposeVote); err != nil {
+	if err := parsed.VerifyCryptographic(network, 7, PurposeVote); err != nil {
 		t.Fatal(err)
 	}
 	reencoded, err := parsed.MarshalBinary()
@@ -53,11 +53,18 @@ func TestV3RoundTripAndExactWireSize(t *testing.T) {
 func TestV3WrongNetworkAndPurposeAreRejected(t *testing.T) {
 	e, network := testKeyAndEvidence(t)
 	differentNetwork := [32]byte{5}
-	if err := e.VerifyCryptographic(differentNetwork, PurposeVote); !errors.Is(err, ErrWrongNetwork) {
+	if err := e.VerifyCryptographic(differentNetwork, 7, PurposeVote); !errors.Is(err, ErrWrongNetwork) {
 		t.Fatalf("wrong network accepted: %v", err)
 	}
-	if err := e.VerifyCryptographic(network, PurposeProposal); !errors.Is(err, ErrWrongPurpose) {
+	if err := e.VerifyCryptographic(network, 7, PurposeProposal); !errors.Is(err, ErrWrongPurpose) {
 		t.Fatalf("purpose substitution accepted: %v", err)
+	}
+}
+
+func TestV3WrongEpochIsRejected(t *testing.T) {
+	e, network := testKeyAndEvidence(t)
+	if err := e.VerifyCryptographic(network, 8, PurposeVote); !errors.Is(err, ErrWrongEpoch) {
+		t.Fatalf("accepted evidence from different epoch: %v", err)
 	}
 }
 
@@ -69,6 +76,7 @@ func TestV3EverySignedFieldAndSignatureAreAuthenticated(t *testing.T) {
 	}{
 		{"network", func(x *Evidence) { x.Network[1] ^= 1 }},
 		{"purpose", func(x *Evidence) { x.Purpose = PurposeProposal }},
+		{"epoch", func(x *Evidence) { x.Epoch++ }},
 		{"height", func(x *Evidence) { x.Height++ }},
 		{"round", func(x *Evidence) { x.Round++ }},
 		{"target", func(x *Evidence) { x.Target[0] ^= 1 }},
@@ -79,7 +87,7 @@ func TestV3EverySignedFieldAndSignatureAreAuthenticated(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			x := e
 			tc.fn(&x)
-			if err := x.VerifyCryptographic(network, PurposeVote); err == nil {
+			if err := x.VerifyCryptographic(network, 7, PurposeVote); err == nil {
 				t.Fatal("modified evidence accepted")
 			}
 		})
@@ -124,19 +132,19 @@ func TestV3RejectsZeroInputsWitnessRoundAndUnknownPurpose(t *testing.T) {
 		{"unknown purpose", 255, network, 1, 0, target},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := SignExperimental(key, tc.purpose, tc.network, tc.height, tc.round, tc.target); err == nil {
+			if _, err := SignExperimental(key, tc.purpose, tc.network, 7, tc.height, tc.round, tc.target); err == nil {
 				t.Fatal("unsafe evidence accepted")
 			}
 		})
 	}
-	if _, err := SignExperimental(nil, PurposeVote, network, 1, 0, target); err == nil {
+	if _, err := SignExperimental(nil, PurposeVote, network, 7, 1, 0, target); err == nil {
 		t.Fatal("nil key accepted")
 	}
 }
 
 func TestV3MembershipNotImpliedBySignature(t *testing.T) {
 	e, network := testKeyAndEvidence(t)
-	if err := e.VerifyCryptographic(network, PurposeVote); err != nil {
+	if err := e.VerifyCryptographic(network, 7, PurposeVote); err != nil {
 		t.Fatal(err)
 	}
 	// A valid ML-DSA signature from a random key is *not* validator
