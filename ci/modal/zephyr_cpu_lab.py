@@ -21,6 +21,7 @@ SOURCE_FILES = (
     "experiments/pq-go127/main.go",
     "experiments/pq-go127/main_test.go",
     "experiments/pq-go127/pqwire/evidence.go",
+    "experiments/pq-go127/pqwire/evidence_fuzz_test.go",
     "experiments/pq-go127/pqwire/evidence_test.go",
     "experiments/pq-go127/pqwire/quorum.go",
     "experiments/pq-go127/pqwire/quorum_test.go",
@@ -50,6 +51,29 @@ IMAGE = (
 
 def manifest(root: Path) -> str:
     """Bind the remote baked files to the exact local checkout, by content."""
+    # Modal's add_local_dir copies the WHOLE subtree, not only SOURCE_FILES.
+    # A changed/new Go or Python file could otherwise execute without
+    # changing the manifest digest. Refuse all unreviewed baked-in files.
+    observed = set()
+    for source_root in ("experiments/pq-go127", "scripts/experiments"):
+        directory = root / source_root
+        if not directory.is_dir() or directory.is_symlink():
+            raise RuntimeError("Zephyr Modal source root missing or symlinked")
+        for path in directory.rglob("*"):
+            if path.is_symlink():
+                raise RuntimeError("Zephyr Modal source symlink refused")
+            relative_path = path.relative_to(root)
+            if path.is_dir():
+                continue
+            # These are the exact ignored paths in IMAGE.add_local_dir.
+            if "__pycache__" in relative_path.parts or path.suffix == ".pyc":
+                continue
+            if not path.is_file():
+                raise RuntimeError("unsupported Zephyr Modal source entry")
+            observed.add(relative_path.as_posix())
+    expected = set(SOURCE_FILES)
+    if len(expected) != len(SOURCE_FILES) or observed != expected:
+        raise RuntimeError("Zephyr Modal source file roster changed; review and pin all new files")
     h = hashlib.sha256()
     for relative in SOURCE_FILES:
         p = root / relative
