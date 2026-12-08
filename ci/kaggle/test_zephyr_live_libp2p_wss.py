@@ -166,6 +166,19 @@ class KaggleWSSNotebookTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 client.safe_unpack_zip(source_zip({"../escaped": "x"}), tmp)
 
+    def test_redirect_policy_blocks_untrusted_host_before_network(self):
+        from urllib.request import Request
+        handler = client.AllowlistedHTTPSRedirect({"go.dev", "dl.google.com"})
+        request = Request("https://go.dev/dl/fake")
+        for redirected in (
+            "https://evil.example.com/go.tar.gz",
+            "http://dl.google.com/go.tar.gz",
+            "https://name:password@dl.google.com/go.tar.gz",
+            "https://dl.google.com:444/go.tar.gz",
+        ):
+            with self.subTest(redirected=redirected), self.assertRaises(RuntimeError):
+                handler.redirect_request(request, None, 302, "Found", {}, redirected)
+
     def test_go_toolchain_checksum_and_download_host_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(RuntimeError):
