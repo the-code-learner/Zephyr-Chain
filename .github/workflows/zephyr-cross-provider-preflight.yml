@@ -1,0 +1,47 @@
+name: Zephyr cross-provider Internet preflight (offline tests)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - 'ci/kaggle/zephyr_github_https_probe.py'
+      - 'ci/kaggle/test_zephyr_github_https_probe.py'
+      - '.github/workflows/zephyr-cross-provider-preflight.yml'
+  pull_request:
+    paths:
+      - 'ci/kaggle/zephyr_github_https_probe.py'
+      - 'ci/kaggle/test_zephyr_github_https_probe.py'
+      - '.github/workflows/zephyr-cross-provider-preflight.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-cross-provider-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Validate strict no-secret Kaggle internet probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m compileall -q ci/kaggle
+          python -m unittest discover -s ci/kaggle \
+            -p 'test_zephyr_github_https_probe.py' -v
+      - name: Record scope
+        run: |
+          echo "This is an OFFLINE harness unit test, not a provider connectivity result."
+          echo "Kaggle/MCP job submission is separate and requires exact SHA approval."
+          echo "No provider secrets, workloads, validator keys or network port opening."
