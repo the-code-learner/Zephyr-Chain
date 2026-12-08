@@ -7,11 +7,12 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from zephyr_live_tunnel_server import (
-    ChallengeState, MAX_REQUEST_BYTES, expected_ack, make_handler,
+    ChallengeState, MAX_REQUEST_BYTES, MAX_REQUESTS, expected_ack, make_handler,
 )
 
 RUN_SHA = "1" * 40
@@ -92,6 +93,27 @@ class TunnelServerTests(unittest.TestCase):
             self.post(too_large)
         self.assertEqual(ctx.exception.code, 400)
         self.assertFalse(self.path.exists())
+
+    def test_rejects_ambiguous_duplicate_json_keys(self):
+        # A JSON parser may silently overwrite the first occurrence of an
+        # important identity field. No ambiguous ACK can enter evidence.
+        raw = json.dumps(ack()).encode()
+        raw = raw.replace(b'"kind":', b'"kind":"wrong","kind":', 1)
+        request = urllib.request.Request(
+            self.base + "/ack", data=raw,
+            headers={"Content-Type": "application/json"}, method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(request, timeout=3)
+        self.assertEqual(ctx.exception.code, 400)
+        self.assertFalse(self.path.exists())
+
+    def test_concurrent_requests_never_exceed_resource_budget(self):
+        with ThreadPoolExecutor(max_workers=32) as pool:
+            outcomes = list(pool.map(
+                lambda _: self.state.valid(), range(MAX_REQUESTS * 4)))
+        self.assertEqual(sum(outcomes), MAX_REQUESTS)
+        self.assertEqual(self.state.request_count, MAX_REQUESTS)
+        self.assertFalse(self.state.valid())
 
     def test_rejects_bad_path_and_invalid_source(self):
         with self.assertRaises(urllib.error.HTTPError):
