@@ -41,7 +41,8 @@ jobs:
             ./cmd/v2-observer \
             -count=1 -timeout=8m
       - name: Lab P-256 private-key directory, symlink and pathname-swap regression
-        run: go test -race ./cmd/v2-lab-validator -run '^TestReadLabPrivateKeyRejectsUnprotectedParentAndSymlinkPaths
+        run: go test -race ./cmd/v2-lab-validator -run TestReadLabPrivateKeyRejectsUnprotectedParentAndSymlinkPaths -count=10 -timeout=3m
+      - name: Host-fenced validator journal real cross-process double-sign and custody root regression
         run: go test -race ./internal/v2/consensus -run '^TestHostFencedSigningGuard' -count=10 -timeout=4m
       - name: Durable validator consensus signing journal live custody integrity and poisoning
         run: go test -race ./internal/v2/consensus -run '^TestDurableSigningGuard' -count=10 -timeout=4m
