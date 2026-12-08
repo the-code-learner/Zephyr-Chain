@@ -1,12 +1,12 @@
 # Zephyr isolated Kaggle + Modal compute onboarding (2026-12-08)
 
-Status: **Kaggle CPU provider COMPLETED + independently verified PASS (5/5 tests, 7/7 verifier tests). Modal CPU source prepared and manual-only; secondary-scoped API tokens still required.** Mainnet is still **NO-GO** (#42). This work tracks #252 and [draft PR #251](https://github.com/the-code-learner/Zephyr-Chain/pull/251).
+Status: **Kaggle CPU provider COMPLETED + independently verified PASS (5/5 tests, 7/7 verifier tests). Cloudflare Modal authorization for Zephyr enabled (1 concurrent legacy admission), but no Zephyr source-pinned Modal Workbench deployment yet. No Modal tokens are required or stored in the Zephyr repository.** Mainnet is still **NO-GO** (#42). This work tracks #252 and [draft PR #251](https://github.com/the-code-learner/Zephyr-Chain/pull/251).
 
 ## Isolation boundary (CORTEX and other projects)
 
 This onboarding does **not** change the Postmaster Worker deployment, the CORTEX Modal Workbench image, any CORTEX source pin or project record, any Modal workspace settings, or any shared CPU/GPU budget. Cloudflare account credentials remain secret and are **not copied** into GitHub or this repository.
 
-Only a new, independent `compute_projects` row was added to the existing shared `JOBS_DB` D1 database:
+Only the independent Zephyr `compute_projects` row was created and later updated within the existing shared `JOBS_DB` D1 database:
 
 | Field | Registered value |
 |---|---|
@@ -16,10 +16,10 @@ Only a new, independent `compute_projects` row was added to the existing shared 
 | `enabled` | `1` |
 | `allow_internet` | `0` |
 | `max_kaggle_gpu_seconds` | `0` |
-| `allow_modal` | `0` |
-| `max_modal_jobs` | `0` |
+| `allow_modal` | `1` |
+| `max_modal_jobs` | `1` |
 
-Live before/after D1 checks at registration showed all **25 existing projects**, shared budgets and Modal workspace records unchanged. Keep this isolation invariant when onboarding new tests.
+Original registration checks showed the then-existing **25 projects** unchanged. A later exact-row D1 update changed only Zephyr's `allow_modal: 0 -> 1` and `max_modal_jobs: 0 -> 1` after the user's explicit authorization. Independent readback verified **all other 27 project records** then present unchanged, and confirmed the global compute budget, both Modal workspaces and registered Modal Workbench apps unchanged. These limits **do not create or deploy** a Zephyr Modal application.
 
 ## Kaggle CPU — bounded single-source test
 
@@ -46,20 +46,15 @@ Zephyr provides an **independent** `ci/modal/zephyr_cpu_lab.py` app named `zephy
 - exactly one CPU function invocation, 1 CPU, 2 GiB RAM, 240-second remote hard timeout, no GPU;
 - no validator private keys, witness secrets or external network acceptance claims.
 
-The GitHub workflow `.github/workflows/zephyr-modal-cpu.yml` is **workflow_dispatch-only** (no push / PR triggers, no automatic Modal spend). It uses standard public runners only for a thin source-pinned trigger, and **only** the following Zephyr-repository secrets:
+**No Modal tokens in Zephyr:** the previous token-dependent GitHub workflows (`zephyr-modal-cpu.yml` and `zephyr-modal-auth-preflight.yml`) were removed from the experimental branch. They are superseded by Cloudflare account-authenticated orchestration and must not be reintroduced without an explicit user request. Historical GitHub preflights found only generic primary-workspace tokens and did not launch a Modal job.
 
-- `MODAL_SECONDARY_TOKEN_ID`
-- `MODAL_SECONDARY_TOKEN_SECRET`
-
-**Required user connection before Modal execution:** create/authorize a Modal API token for the enabled `andanotheroneandanotherone` secondary workspace, then save these two secrets in **Zephyr-Chain → Settings → Secrets and variables → Actions**. Do not paste token values into issues, chat, shell logs or git. The already-present generic `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` on Zephyr resolved to the **primary** workspace `the-code-learner`, which is disabled for this period. Preflight deliberately denied its use before any remote Modal job; never bypass it or change CORTEX's billing/workspace configuration to make it pass.
-
-Source/workspace preflights run **before** Modal submission; require a verified credit balance and provider-side spend limit as well as explicit fixed timeout. The GH workflow has bounded runtime and is not attached to every general push.
+**Next operational gate:** create/deploy and verify a separately SHA-pinned Zephyr image/entrypoint on the already-authorized secondary workspace using the Cloudflare-side/Modal-side authenticated integration. The current Modal Workbench app is CORTEX-specific, pinned to a different source tree: setting `allow_modal=1` and `max_modal_jobs=1` permits the Zephyr project at admission level but does NOT authorize borrowing or altering that Workbench, nor prove Zephyr jobs can run. Require independent app identity, exact source and manifest SHA, credential isolation, budget quote, timeout, provider receipt and validated results before submitting any work. The original CORTEX Workbench app and shared quotas remain unchanged.
 
 ## Preferred low-cost execution
 
 - **GitHub standard public Actions:** exact Go 1.27 ML-DSA sign/verify, race, unit/fuzz, CI and reference-model tests. Public standard runner minutes are free under current GitHub policy; paid larger runners/GPU remain separate.
 - **Kaggle CPU:** source-pinned single-file external Python checks. GPU budget remains 0 for Zephyr until a reviewed GPU implementation exists and quota admission is explicit.
-- **Modal CPU:** dedicated multi-process/Go runtime only when secondary-scoped credentials, spending safeguards, bounded provenance and independent result evidence are ready.
+- **Modal CPU:** launch only through the existing account-authorized Cloudflare/Modal control plane after an independently registered and reviewed Zephyr-only app, spending safeguards, bounded provenance and independent result evidence are ready. **No Zephyr repository secrets.**
 - **Multi-host/independent custody:** not solved by this test control plane. A few Modal/Kaggle containers cannot be counted as genuinely independent validator signers or witnesses.
 
 The mainnet #42 NO-GO gate, #211 independent-host requirements, #226 cross-round safety and #54/#55 witness custody stay OPEN.
