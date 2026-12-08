@@ -48,3 +48,55 @@ jobs:
           echo 'OFFLINE SOURCE PROTOCOL VALIDATION ONLY'
           echo 'No Kaggle compute launched. No Modal jobs and no credentials.'
           echo 'No two-provider libp2p or signed cross-provider BFT assertion.'
+
+  public-source-archive:
+    name: Rebuild WSS client from exact public GitHub SHA (no Kaggle)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      PINNED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Independently download exact GitHub commit archive and build lab Go peer
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import importlib.util
+          import os
+          import pathlib
+          import subprocess
+          import tempfile
+
+          source = pathlib.Path("ci/kaggle/zephyr_live_libp2p_wss.py")
+          spec = importlib.util.spec_from_file_location("zephyr_kaggle_wss", source)
+          bridge = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(bridge)
+          sha = os.environ["PINNED_SOURCE_SHA"]
+          with tempfile.TemporaryDirectory(prefix="zephyr-packaging-preflight-") as workdir:
+              binary = pathlib.Path(bridge.compile_probe(sha, workdir))
+              if not binary.is_file() or binary.stat().st_size <= 100_000:
+                  raise RuntimeError("approved SHA did not compile a valid Go lab client")
+              actual_version = subprocess.check_output(["go", "version"], text=True).strip()
+              print("ZEPHYR_KAGGLE_BUILD_PREFLIGHT_JSON=" + __import__("json").dumps({
+                  "status": "PASS",
+                  "source_sha": sha,
+                  "go_toolchain": actual_version,
+                  "compiled_binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+                  "scope": "public_source_download_and_build_on_github_only_no_kaggle_execution",
+              }, sort_keys=True))
+          PY
+      - name: Explicitly bound scope
+        run: |
+          echo 'This job downloads the public Zephyr source archive from GitHub.'
+          echo 'No Kaggle compute, GPU/TPU, Modal, Cloudflare D1 write or BFT/QC proof.'
