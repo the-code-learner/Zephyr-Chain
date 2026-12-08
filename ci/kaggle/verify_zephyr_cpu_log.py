@@ -16,15 +16,45 @@ EXPECTED_SOURCE = "ci/kaggle/zephyr_offline_cpu_smoke.py"
 EXPECTED_KIND = "ZEPHYR_KAGGLE_OFFLINE_CPU_ADMISSION_V1"
 
 
+def _provider_stdout_lines(log: str):
+    """Unwrap Kaggle JSON-stream events rather than trusting source echoes.
+
+    Kaggle CLI 2.x returns one event per line, often prefixed with a comma.
+    An event's `data` string is the executed notebook output. A marker
+    appearing only in another JSON field or code cell is not admissible.
+    """
+    for line in log.splitlines():
+        stripped = line.strip()
+        candidate = stripped.lstrip(",[ ")
+        if candidate.startswith("{"):
+            try:
+                event, remainder = json.JSONDecoder().raw_decode(candidate)
+            except json.JSONDecodeError:
+                event = None
+                remainder = ""
+            if isinstance(event, dict) and remainder.strip(", ]") == "":
+                if event.get("stream_name") == "stdout" and isinstance(event.get("data"), str):
+                    for output_line in event["data"].splitlines():
+                        yield output_line
+                # A non-stdout event is not a trusted receipt, even if it
+                # happens to contain the marker in its source/trace fields.
+                continue
+        # Older Kaggle CLI versions can return bare captured stdout.
+        if stripped.startswith(MARKER):
+            yield stripped
+
+
 def verify_receipt(log: str, approved_sha: str) -> dict:
     if not re.fullmatch(r"[a-f0-9]{40}", approved_sha):
         raise ValueError("invalid pinned Git SHA")
+    if len(log.encode("utf-8")) > 2 * 1024 * 1024:
+        raise ValueError("provider log exceeds verified size limit")
     receipts = []
     decoder = json.JSONDecoder()
-    for line in log.splitlines():
-        if MARKER not in line:
+    for line in _provider_stdout_lines(log):
+        if not line.startswith(MARKER):
             continue
-        value = line.split(MARKER, 1)[1].strip()
+        value = line[len(MARKER):].strip()
         try:
             candidate, remainder = decoder.raw_decode(value)
         except (json.JSONDecodeError, TypeError):
