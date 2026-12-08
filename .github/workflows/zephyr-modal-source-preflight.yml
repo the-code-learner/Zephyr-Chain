@@ -1,0 +1,45 @@
+name: Zephyr-only Modal image source admission (offline, no tokens)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - 'ci/modal/**'
+      - '.github/workflows/zephyr-modal-source-preflight.yml'
+  pull_request:
+    paths:
+      - 'ci/modal/**'
+      - '.github/workflows/zephyr-modal-source-preflight.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-modal-image-source-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-manifest:
+    name: Reject unapproved files in isolated Zephyr Modal image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Static syntax, exact source roster and adversarial tampering
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile ci/modal/zephyr_cpu_lab.py ci/modal/test_zephyr_cpu_manifest.py
+          python -m unittest discover -s ci/modal -p 'test_*.py' -v
+      - name: Confirm zero provider access
+        shell: bash
+        run: |
+          echo 'OFFLINE admission check only; no Modal credentials, jobs or charges'
+          echo 'App deployment is blocked until distinct Zephyr SHA-pinned image and provider spend gate are reviewed'
