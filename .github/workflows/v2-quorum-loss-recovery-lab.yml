@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   signed-quorum-loss:
-    name: ${{ matrix.validators }} real V2 validators ${{ matrix.transport }}; minority fails, rejoin commits 3
+    name: ${{ matrix.validators }} V2 validators ${{ matrix.transport }}; minority, rejoin and true signer restart h4
     runs-on: ubuntu-24.04
     timeout-minutes: 27
     strategy:
@@ -81,7 +81,7 @@ jobs:
             -dir "$PRIVATE_ROOT/keys" -validators ${{ matrix.validators }} \
             > "$PRIVATE_ROOT/manifest.json"
           python3 scripts/v2-lab-qc-smoke.py \
-            --transport ${{ matrix.transport }} --fault-injection \
+            --transport ${{ matrix.transport }} --fault-injection --restart-recovery \
             --binary "$RUNNER_TEMP/v2-lab-validator" \
             --observer-binary "$RUNNER_TEMP/v2-observer" \
             --manifest "$PRIVATE_ROOT/manifest.json" \
@@ -105,11 +105,21 @@ jobs:
           assert summary["faultInjectionEnabled"]
           assert summary["recoveredNonvotingObserver"]["height"] == 3
           assert summary["independentNonvotingObserver"]["height"] == 2
+          restart = json.load(open("evidence/v2-true-process-restart-recovery.json"))
+          assert summary["restartRecoveryEnabled"] and summary["restartedValidator"] == restart
+          assert restart["status"] == "PASS" and restart["providerCount"] == 1
+          assert restart["physicalHostCount"] == 1 and not restart["separateOperatorCustody"]
+          assert restart["replayedLocalHeight"] == 3 and restart["recoveredStatusHTTP"] == 503
+          assert restart["replayedStatusExplicitlyNotLiveQC"]
+          assert restart["newVerifiedSignedHeight"] == 4 and restart["newQCIncludesRestartedKey"]
+          assert restart["newQCVoteCount"] >= q
+          assert restart["independentNonvotingObserverConfirmed"]
+          assert summary["restartedNonvotingObserver"]["height"] == 4
           PY
 
           network="$(jq -er '.networkId' "$PRIVATE_ROOT/manifest.json")"
           root="$(jq -er '.validatorRoot' "$PRIVATE_ROOT/manifest.json")"
-          for height in 1 2 3; do
+          for height in 1 2 3 4; do
             case "$height" in
               1) snapshot="evidence/v2-height-1-snapshot.json"
                  hash="$(jq -er '.heightOneHeaderHash' evidence/v2-four-process-qc-summary.json)" ;;
@@ -117,6 +127,8 @@ jobs:
                  hash="$(jq -er '.headerHash' evidence/v2-four-process-qc-summary.json)" ;;
               3) snapshot="evidence/v2-height-3-recovered-snapshot.json"
                  hash="$(jq -er '.recoveredHeaderHash' evidence/v2-quorum-loss-recovery.json)" ;;
+              4) snapshot="evidence/v2-height-4-after-true-process-restart.json"
+                 hash="$(jq -er '.newCertifiedHeaderHash' evidence/v2-true-process-restart-recovery.json)" ;;
             esac
             "$RUNNER_TEMP/v2-lab-qc-verify" \
               -genesis "$PRIVATE_ROOT/keys/genesis.json" \
@@ -150,6 +162,31 @@ jobs:
           fi
           echo "PASS: independently rejected tampered minority QC" \
             >> evidence/height-3-minority-forgery-rejection.txt
+
+          # A recovered process MUST NOT make a forged post-restart
+          # height-4 QC possible using fewer than the threshold signers.
+          python3 - <<'PY'
+          import json
+          src = json.load(open("evidence/v2-height-4-after-true-process-restart.json"))
+          q = (2 * ${{ matrix.validators }}) // 3 + 1
+          votes = src["Certificate"]["Votes"]
+          assert len(votes) >= q
+          src["Certificate"]["Votes"] = votes[:q-1]
+          with open("evidence/height-4-restart-minority-forgery.json", "w") as out:
+              json.dump(src, out, sort_keys=True)
+          PY
+          if "$RUNNER_TEMP/v2-lab-qc-verify" \
+            -genesis "$PRIVATE_ROOT/keys/genesis.json" \
+            -snapshot evidence/height-4-restart-minority-forgery.json \
+            -expected-height 4 -network-id "$network" \
+            -validator-root "$root" \
+            -header-hash "$(jq -er '.newCertifiedHeaderHash' evidence/v2-true-process-restart-recovery.json)" \
+            > evidence/height-4-restart-minority-rejection.txt 2>&1; then
+            echo "::error::Signed V2 QC verifier accepted minority votes after process restart"
+            exit 1
+          fi
+          echo "PASS: independently rejected post-restart minority QC" \
+            >> evidence/height-4-restart-minority-rejection.txt
           echo "end_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> evidence/environment.txt
       - name: Preserve only public signed certificates, negative evidence and nonsecret diagnostics
         if: always()
