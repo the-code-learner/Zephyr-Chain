@@ -1,0 +1,50 @@
+name: Zephyr Kaggle CPU real libp2p WSS source preflight (offline only)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - '.github/workflows/zephyr-kaggle-libp2p-wss-preflight.yml'
+      - 'ci/kaggle/zephyr_live_libp2p_wss.py'
+      - 'ci/kaggle/test_zephyr_live_libp2p_wss.py'
+  pull_request:
+    paths:
+      - '.github/workflows/zephyr-kaggle-libp2p-wss-preflight.yml'
+      - 'ci/kaggle/zephyr_live_libp2p_wss.py'
+      - 'ci/kaggle/test_zephyr_live_libp2p_wss.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-kaggle-wss-offline-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-admission:
+    name: Kaggle source and receipt adversarial tests, zero provider calls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Syntax, allowlisted source and hostile archive checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            ci/kaggle/zephyr_live_libp2p_wss.py \
+            ci/kaggle/test_zephyr_live_libp2p_wss.py
+          python -m unittest discover -s ci/kaggle \
+            -p 'test_zephyr_live_libp2p_wss.py' -v
+      - name: Strict acceptance scope
+        run: |
+          echo 'OFFLINE SOURCE PROTOCOL VALIDATION ONLY'
+          echo 'No Kaggle compute launched. No Modal jobs and no credentials.'
+          echo 'No two-provider libp2p or signed cross-provider BFT assertion.'
