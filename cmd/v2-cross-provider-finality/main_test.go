@@ -67,6 +67,25 @@ func TestRealV2TwoHeightCrossHostDriverRoundTripLocalWSS(t *testing.T) {
 	if err := verifyEvidence(proof); err != nil {
 		t.Fatalf("independent real V2 Snapshot/Certificate validation: %v", err)
 	}
+	// Independent verification must refuse a single-signature certificate,
+	// a second-height parent rewrite and a reused first-height certificate.
+	// These mutations do not alter the evidence originally captured by the
+	// two locally authenticated libp2p peers.
+	changed := proof
+	changed.HeightTwo.Certificate.Votes = changed.HeightTwo.Certificate.Votes[:1]
+	if verifyEvidence(changed) == nil {
+		t.Fatal("single-signer certificate accepted as two-provider finality")
+	}
+	changed = proof
+	changed.HeightTwo.Header.ParentHash = proof.HeightOne.Header.ParentHash
+	if verifyEvidence(changed) == nil {
+		t.Fatal("wrong parent linkage accepted as second committed height")
+	}
+	changed = proof
+	changed.HeightTwo.Certificate = proof.HeightOne.Certificate
+	if verifyEvidence(changed) == nil {
+		t.Fatal("height-one certificate replay accepted at height two")
+	}
 	if proof.ActualFinalizedBlocks != 2 || !proof.NoQuorumVerified ||
 		proof.IndependentOperatorCustody || proof.DurableBlockRecoveryProven {
 		t.Fatal("invalid 2-height real V2/signer-custody proof scope")
