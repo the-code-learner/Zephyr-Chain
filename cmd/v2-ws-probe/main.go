@@ -43,10 +43,10 @@ var (
 )
 
 type challenge struct {
-	Kind     string `json:"kind"`
-	RunSHA   string `json:"run_sha"`
-	RunID    uint64 `json:"run_id"`
-	Nonce    string `json:"nonce"`
+	Kind   string `json:"kind"`
+	RunSHA string `json:"run_sha"`
+	RunID  uint64 `json:"run_id"`
+	Nonce  string `json:"nonce"`
 }
 
 type receipt struct {
@@ -92,7 +92,7 @@ func makeReceipt(c challenge, serverID, clientID peer.ID) receipt {
 	}, "\x00"))
 	return receipt{
 		Kind: probeKind, Status: "PASS",
-		Scope: "authenticated_libp2p_ws_transport_only_no_bft_or_independent_operator",
+		Scope:  "authenticated_libp2p_ws_transport_only_no_bft_or_independent_operator",
 		RunSHA: c.RunSHA, RunID: c.RunID,
 		NetworkID: networkID().String(), ServerPeerID: serverID.String(),
 		ClientPeerID: clientID.String(), NonceSHA256: digest(c.Nonce), ProofSHA256: proof,
@@ -150,7 +150,7 @@ func server(ctx context.Context, c challenge, evidence string) error {
 	node, err = p2p.New(p2p.Config{
 		Network: networkID(), MaxMessageBytes: maxProbeBytes,
 		StreamTimeout: 8 * time.Second,
-		ListenAddrs: []string{"/ip4/127.0.0.1/tcp/18891/ws"},
+		ListenAddrs:   []string{"/ip4/127.0.0.1/tcp/18891/ws"},
 		Handlers: p2p.Handlers{Consensus: func(_ context.Context, remote peer.ID, payload []byte) ([]byte, error) {
 			if !bytes.Equal(payload, request) || remote == "" {
 				return nil, errInvalidProbe
@@ -173,12 +173,12 @@ func server(ctx context.Context, c challenge, evidence string) error {
 		return errInvalidProbe
 	}
 	boot := struct {
-		Kind string `json:"kind"`
-		RunSHA string `json:"run_sha"`
-		RunID uint64 `json:"run_id"`
+		Kind         string `json:"kind"`
+		RunSHA       string `json:"run_sha"`
+		RunID        uint64 `json:"run_id"`
 		ServerPeerID string `json:"server_peer_id"`
-		NetworkID string `json:"network_id"`
-		Listen string `json:"listen"`
+		NetworkID    string `json:"network_id"`
+		Listen       string `json:"listen"`
 	}{probeKind, c.RunSHA, c.RunID, node.ID().String(), networkID().String(), addresses[0].String()}
 	raw, _ := json.Marshal(boot)
 	fmt.Println("ZEPHYR_LAB_WS_SERVER_READY_JSON=" + string(raw))
@@ -215,7 +215,7 @@ func client(ctx context.Context, c challenge, dialAddr string, expectedPeer peer
 	node, err := p2p.New(p2p.Config{
 		Network: networkID(), MaxMessageBytes: maxProbeBytes,
 		StreamTimeout: 12 * time.Second,
-		ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0/ws"},
+		ListenAddrs:   []string{"/ip4/127.0.0.1/tcp/0/ws"},
 	})
 	if err != nil {
 		return err
