@@ -1,0 +1,215 @@
+name: V2 coherent disk rollback refused by separately located LOCAL V2 QC floor (one host)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - '.github/workflows/v2-local-anchor-rollback-rejection.yml'
+      - 'scripts/v2-lab-qc-smoke.py'
+      - 'scripts/test_v2_lab_tcp_transport.py'
+  pull_request:
+    paths:
+      - '.github/workflows/v2-local-anchor-rollback-rejection.yml'
+      - 'scripts/v2-lab-qc-smoke.py'
+      - 'scripts/test_v2_lab_tcp_transport.py'
+      - 'internal/v2/consensus/**'
+      - 'cmd/v2-lab-validator/**'
+      - 'cmd/v2-lab-qc-verify/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-local-high-water-rollback-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-quorum-loss:
+    name: ${{ matrix.validators }} V2 ${{ matrix.transport }} validators; h3 disk rollback refused after h4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        validators: [4, 7]
+        transport: [tcp, quic]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Validate fail-closed lab transport and quorum controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/v2-lab-qc-smoke.py
+          python3 -m unittest discover -s scripts \
+            -p 'test_v2_lab_tcp_transport.py' -v
+      - name: Build genuine protected V2 P-256 validator, observer and external verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-validator" ./cmd/v2-lab-validator
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-fixture" ./cmd/v2-lab-fixture
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-observer" ./cmd/v2-observer
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-qc-verify" ./cmd/v2-lab-qc-verify
+          {
+            echo "sha=$GITHUB_SHA"
+            echo "run=$GITHUB_RUN_ID"
+            echo "go=$(go version)"
+            echo "validator_count=${{ matrix.validators }}"
+            echo "transport=${{ matrix.transport }}"
+            echo "scope=ONE GitHub VM, independent OS processes; NO cloud partition or mainnet BFT claims"
+            echo "operator_count=1"
+            sha256sum "$RUNNER_TEMP/v2-lab-validator" "$RUNNER_TEMP/v2-observer" "$RUNNER_TEMP/v2-lab-qc-verify"
+          } > evidence/environment.txt
+      - name: Make 2/3+ QC fail at height 3; restore same-pinned peers and finalize 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          PRIVATE_ROOT="$(mktemp -d)"
+          chmod 700 "$PRIVATE_ROOT"
+          trap 'rm -rf "$PRIVATE_ROOT"' EXIT
+          "$RUNNER_TEMP/v2-lab-fixture" -acknowledge-lab-only \
+            -dir "$PRIVATE_ROOT/keys" -validators ${{ matrix.validators }} \
+            > "$PRIVATE_ROOT/manifest.json"
+          python3 scripts/v2-lab-qc-smoke.py \
+            --transport ${{ matrix.transport }} --fault-injection --restart-recovery --abrupt-crash-recovery --rollback-proof \
+            --external-anchor-root "$PRIVATE_ROOT/anchors" \
+            --binary "$RUNNER_TEMP/v2-lab-validator" \
+            --observer-binary "$RUNNER_TEMP/v2-observer" \
+            --manifest "$PRIVATE_ROOT/manifest.json" \
+            --evidence evidence
+          python3 - <<'PY'
+          import json, os
+          n = ${{ matrix.validators }}
+          q = (2 * n) // 3 + 1
+          f = json.load(open("evidence/v2-quorum-loss-recovery.json"))
+          summary = json.load(open("evidence/v2-four-process-qc-summary.json"))
+          assert f["status"] == "PASS"
+          assert f["validatorCount"] == n and f["minimumQuorumVotes"] == q
+          assert f["maximumAvailableVotesDuringLoss"] == q - 1
+          assert f["rejectedNoQuorum"] and f["allValidatorsHeldHeightTwo"]
+          assert f["observerHeldHeightTwo"] and f["recoveredSignedHeight"] == 3
+          assert f["recoveredVoteCount"] >= q
+          assert f["independentNonvotingObserverConfirmed"]
+          assert not f["crossProviderConsensus"] and not f["certifiedBFTUnlockImplemented"]
+          assert f["physicalHostCount"] == 1 and f["providerCount"] == 1
+          assert summary["certifiedHeights"] == [1, 2]
+          assert summary["faultInjectionEnabled"]
+          assert summary["recoveredNonvotingObserver"]["height"] == 3
+          assert summary["independentNonvotingObserver"]["height"] == 2
+          restart = json.load(open("evidence/v2-true-process-restart-recovery.json"))
+          assert summary["restartRecoveryEnabled"] and summary["restartedValidator"] == restart
+          assert restart["status"] == "PASS" and restart["providerCount"] == 1
+          assert restart["restartMode"] == "SIGKILL" and restart["staleOwnerOnlyLabSocketCleaned"]
+          assert summary["abruptCrashRecoveryEnabled"]
+          assert summary["fullMutableDirectoryRollbackProofEnabled"]
+          assert summary["separateLocalAnchorEnabled"]
+          assert not summary["localHighWaterIndependentOperator"]
+          assert restart["physicalHostCount"] == 1 and not restart["separateOperatorCustody"]
+          assert restart["replayedLocalHeight"] == 3 and restart["recoveredStatusHTTP"] == 503
+          assert restart["replayedStatusExplicitlyNotLiveQC"]
+          assert restart["newVerifiedSignedHeight"] == 4 and restart["newQCIncludesRestartedKey"]
+          assert restart["newQCVoteCount"] >= q
+          assert restart["independentNonvotingObserverConfirmed"]
+          rollback = json.load(open("evidence/v2-local-external-anchor-rollback-refusal.json"))
+          assert restart["rollbackAttempt"] == rollback
+          assert rollback["kind"] == "ZEPHYR_V2_LAB_LOCAL_EXTERNAL_ANCHOR_ROLLBACK_FENCE_V1"
+          assert rollback["status"] == "PASS" and rollback["restoredMutableStateHeight"] == 3
+          assert rollback["externalLocalHighWaterHeight"] == 4
+          assert rollback["postH4RollbackStartupRefused"] and rollback["refusalWasAnchorOrCertifiedRecovery"]
+          assert len(rollback["separateLocalAnchorSHA256"]) == 64
+          assert rollback["sameHostProviderCount"] == 1
+          assert not rollback["externallyMonotonicWitnessProven"]
+          assert not rollback["independentOperatorCustody"]
+          assert not rollback["wholePhysicalVolumeRollbackProtected"]
+          assert summary["restartedNonvotingObserver"]["height"] == 4
+          PY
+
+          network="$(jq -er '.networkId' "$PRIVATE_ROOT/manifest.json")"
+          root="$(jq -er '.validatorRoot' "$PRIVATE_ROOT/manifest.json")"
+          for height in 1 2 3 4; do
+            case "$height" in
+              1) snapshot="evidence/v2-height-1-snapshot.json"
+                 hash="$(jq -er '.heightOneHeaderHash' evidence/v2-four-process-qc-summary.json)" ;;
+              2) snapshot="evidence/v2-height-2-snapshot.json"
+                 hash="$(jq -er '.headerHash' evidence/v2-four-process-qc-summary.json)" ;;
+              3) snapshot="evidence/v2-height-3-recovered-snapshot.json"
+                 hash="$(jq -er '.recoveredHeaderHash' evidence/v2-quorum-loss-recovery.json)" ;;
+              4) snapshot="evidence/v2-height-4-after-true-process-restart.json"
+                 hash="$(jq -er '.newCertifiedHeaderHash' evidence/v2-true-process-restart-recovery.json)" ;;
+            esac
+            "$RUNNER_TEMP/v2-lab-qc-verify" \
+              -genesis "$PRIVATE_ROOT/keys/genesis.json" \
+              -snapshot "$snapshot" \
+              -expected-height "$height" -network-id "$network" \
+              -validator-root "$root" -header-hash "$hash" \
+              > "evidence/height-$height-independent-signed-qc.txt" 2>&1
+          done
+
+          # A malicious copy with < 2/3+1 signed votes MUST NEVER verify.
+          python3 - <<'PY'
+          import json
+          src = json.load(open("evidence/v2-height-3-recovered-snapshot.json"))
+          n = ${{ matrix.validators }}
+          quorum = (2 * n) // 3 + 1
+          votes = src["Certificate"]["Votes"]
+          assert len(votes) >= quorum
+          src["Certificate"]["Votes"] = votes[:quorum-1]
+          with open("evidence/height-3-minority-forgery.json", "w") as out:
+              json.dump(src, out, sort_keys=True)
+          PY
+          if "$RUNNER_TEMP/v2-lab-qc-verify" \
+            -genesis "$PRIVATE_ROOT/keys/genesis.json" \
+            -snapshot evidence/height-3-minority-forgery.json \
+            -expected-height 3 -network-id "$network" \
+            -validator-root "$root" \
+            -header-hash "$(jq -er '.recoveredHeaderHash' evidence/v2-quorum-loss-recovery.json)" \
+            > evidence/height-3-minority-forgery-rejection.txt 2>&1; then
+            echo "::error::Signed V2 QC verifier accepted minority voting power"
+            exit 1
+          fi
+          echo "PASS: independently rejected tampered minority QC" \
+            >> evidence/height-3-minority-forgery-rejection.txt
+
+          # A recovered process MUST NOT make a forged post-restart
+          # height-4 QC possible using fewer than the threshold signers.
+          python3 - <<'PY'
+          import json
+          src = json.load(open("evidence/v2-height-4-after-true-process-restart.json"))
+          q = (2 * ${{ matrix.validators }}) // 3 + 1
+          votes = src["Certificate"]["Votes"]
+          assert len(votes) >= q
+          src["Certificate"]["Votes"] = votes[:q-1]
+          with open("evidence/height-4-restart-minority-forgery.json", "w") as out:
+              json.dump(src, out, sort_keys=True)
+          PY
+          if "$RUNNER_TEMP/v2-lab-qc-verify" \
+            -genesis "$PRIVATE_ROOT/keys/genesis.json" \
+            -snapshot evidence/height-4-restart-minority-forgery.json \
+            -expected-height 4 -network-id "$network" \
+            -validator-root "$root" \
+            -header-hash "$(jq -er '.newCertifiedHeaderHash' evidence/v2-true-process-restart-recovery.json)" \
+            > evidence/height-4-restart-minority-rejection.txt 2>&1; then
+            echo "::error::Signed V2 QC verifier accepted minority votes after process restart"
+            exit 1
+          fi
+          echo "PASS: independently rejected post-restart minority QC" \
+            >> evidence/height-4-restart-minority-rejection.txt
+          echo "end_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> evidence/environment.txt
+      - name: Preserve only public signed certificates, negative evidence and nonsecret diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-local-anchor-rollback-rejected-${{ matrix.validators }}-${{ matrix.transport }}-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
