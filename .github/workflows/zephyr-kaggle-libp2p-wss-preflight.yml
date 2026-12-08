@@ -108,3 +108,51 @@ jobs:
         run: |
           echo 'This job downloads the public Zephyr source archive from GitHub.'
           echo 'No Kaggle compute, GPU/TPU, Modal, Cloudflare D1 write or BFT/QC proof.'
+
+  official-go-fallback:
+    name: Kaggle no-Go-host fallback with verified official Go toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Fetch and verify official Go tarball without installing a package manager
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import importlib.util
+          import json
+          import pathlib
+          import subprocess
+          import tempfile
+
+          source = pathlib.Path("ci/kaggle/zephyr_live_libp2p_wss.py")
+          spec = importlib.util.spec_from_file_location("zephyr_kaggle_wss", source)
+          bridge = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(bridge)
+          payload = bridge.fetch_limited(
+              bridge.GO_URL,
+              {"go.dev", "dl.google.com", "storage.googleapis.com"},
+              bridge.MAX_ARCHIVE_BYTES, timeout=70,
+          )
+          with tempfile.TemporaryDirectory(prefix="zephyr-pin-go-") as workdir:
+              binary = bridge.safe_unpack_go(payload, pathlib.Path(workdir))
+              version = subprocess.check_output([binary, "version"], text=True, timeout=20).strip()
+              if bridge.GO_VERSION not in version:
+                  raise RuntimeError("verified Go toolchain cannot execute required version")
+              print("ZEPHYR_KAGGLE_PINNED_GO_FALLBACK_JSON=" + json.dumps({
+                  "status": "PASS",
+                  "go_toolchain": version,
+                  "pinned_tar_sha256": hashlib.sha256(payload).hexdigest(),
+                  "scope": "github_cpu_offline_provider_preflight_no_kaggle_execution",
+              }, sort_keys=True))
+          PY
+      - name: Provider budget guard
+        run: |
+          echo 'Only public official Go archive downloaded. No Kaggle or Modal execution.'
