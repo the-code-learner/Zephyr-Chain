@@ -82,9 +82,9 @@ jobs:
                   re.fullmatch(r"itsameeee/mcp-zephyr-[a-z0-9-]{5,80}", kernel)):
               raise SystemExit("unapproved pinned provider request")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as file:
-              file.write("LIVE_SERVER_RUN_ID=" + str(run) + "\\n")
-              file.write("PINNED_SHA=" + sha + "\\n")
-              file.write("KERNEL_SLUG=" + kernel + "\\n")
+              file.write("LIVE_SERVER_RUN_ID=" + str(run) + chr(10))
+              file.write("PINNED_SHA=" + sha + chr(10))
+              file.write("KERNEL_SLUG=" + kernel + chr(10))
           PY
       - name: Require offline adversarial independent proof parser first
         shell: bash
