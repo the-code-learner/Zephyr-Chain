@@ -2,6 +2,9 @@
 """Real same-host V2 QUIC or TCP 4/7-process signed QC lab; not production."""
 import argparse
 import http.client
+import os
+import signal
+import stat
 import json
 from pathlib import Path
 import selectors
@@ -178,7 +181,7 @@ def inject_bounded_quorum_loss(sockets, addresses, observer_socket,
 def restart_validator_and_finalize_height_four(
         processes, handles, infos, nodes, sockets, addresses,
         observer_socket, observer_address, fixture, binary, transport,
-        evidence, count, quorum):
+        evidence, count, quorum, abrupt_crash=False):
     """Restart ONE actual signer OS process from QC history and journal.
 
     Crucially, a verified local historical replay MUST NOT be represented as
@@ -193,18 +196,50 @@ def restart_validator_and_finalize_height_four(
     old_pid = old.pid
     old_peer = infos[index]["peerId"]
     assert old.poll() is None, "cannot claim restart of an already-dead validator"
-    old.terminate()
+    if abrupt_crash:
+        old.kill()  # SIGKILL: no signal handler, no graceful fsync or socket cleanup.
+    else:
+        old.terminate()
     try:
         old.wait(timeout=12)
     except subprocess.TimeoutExpired:
         old.kill()
         old.wait(timeout=5)
     assert old.returncode is not None
+    if abrupt_crash:
+        assert old.returncode == -signal.SIGKILL, "unexpected crash mode"
     if old.stdout:
         old.stdout.close()
     handles[index].close()
     node = nodes[index]
     socket_path = sockets[index]
+    stale_socket_cleaned = False
+    if abrupt_crash:
+        # The private Unix lab-control socket is unlinked by a graceful
+        # Go shutdown, but not by SIGKILL.  Never remove an arbitrary
+        # file/path: refuse if the exact owner-only socket and private
+        # state directory identities do not match the caller's fixture.
+        parent = Path(node["dataDir"])
+        sock = Path(socket_path)
+        parent_info = parent.lstat()
+        sock_info = sock.lstat()
+        assert sock == parent / "lab-control.sock"
+        assert parent.resolve() == parent and parent_info.st_uid == os.geteuid()
+        assert stat.S_ISDIR(parent_info.st_mode) and not (parent_info.st_mode & 0o077)
+        assert stat.S_ISSOCK(sock_info.st_mode) and sock_info.st_uid == os.geteuid()
+        assert stat.S_IMODE(sock_info.st_mode) == 0o600
+        # The original listener died with its only owner process; a live
+        # socket owned by any unrelated server is NEVER admissible.
+        with socket.socket(socket.AF_UNIX) as probe:
+            probe.settimeout(.4)
+            try:
+                probe.connect(socket_path)
+            except (ConnectionRefusedError, FileNotFoundError):
+                pass
+            else:
+                raise AssertionError("SIGKILL lab socket is still actively served")
+        sock.unlink()
+        stale_socket_cleaned = True
     command = [
         binary, "-acknowledge-lab-only", "-genesis", fixture["genesisFile"],
         "-expected-network-id", fixture["networkId"],
@@ -305,6 +340,8 @@ def restart_validator_and_finalize_height_four(
         "restartedValidatorIndex": index,
         "previousPID": old_pid,
         "restartedPID": replacement.pid,
+        "restartMode": "SIGKILL" if abrupt_crash else "SIGTERM",
+        "staleOwnerOnlyLabSocketCleaned": stale_socket_cleaned,
         "persistedPinnedPeerID": old_peer,
         "replayedLocalHeight": 3,
         "recoveredStatusHTTP": status_code,
@@ -337,9 +374,13 @@ def main():
                         help="ONE-host proposer minority-votes and signed-QC height-3 recovery")
     parser.add_argument("--restart-recovery", action="store_true",
                         help="after fault recovery, restart an actual validator OS process and require signed height 4")
+    parser.add_argument("--abrupt-crash-recovery", action="store_true",
+                        help="SIGKILL instead of SIGTERM; strictly clean stale owner-only lab control socket")
     args = parser.parse_args()
     if args.restart_recovery and not args.fault_injection:
         parser.error("--restart-recovery requires --fault-injection and signed height 3")
+    if args.abrupt_crash_recovery and not args.restart_recovery:
+        parser.error("--abrupt-crash-recovery requires --restart-recovery")
     evidence = Path(args.evidence)
     evidence.mkdir(parents=True, exist_ok=True)
     with open(args.manifest) as f:
@@ -488,7 +529,8 @@ def main():
                 restart_validator_and_finalize_height_four(
                     processes, handles, infos, nodes, sockets, addresses,
                     observer_socket, observer_address, fixture, args.binary,
-                    args.transport, evidence, count, quorum))
+                    args.transport, evidence, count, quorum,
+                    abrupt_crash=args.abrupt_crash_recovery))
             assert restarted["height"] == 4 and restarted["qcVerified"]
             assert restarted["headerHash"] not in {
                 certified_by_height[1]["headerHash"],
@@ -526,6 +568,7 @@ def main():
                 "recoveredNonvotingObserver": recovered_observer_state,
                 "faultInjectionEnabled": args.fault_injection,
                 "restartRecoveryEnabled": args.restart_recovery,
+                "abruptCrashRecoveryEnabled": args.abrupt_crash_recovery,
                 "restartedValidator": restored_restart,
                 "restartedNonvotingObserver": restarted_observer_state,
                 "recoveredHeightFourHeaderHash": (
@@ -551,7 +594,8 @@ def main():
         if args.fault_injection:
             print(f"PASS: ONE-host {count}-validator scheduled proposer failed with {quorum - 1} vote ceiling; after pinned rejoin committed REAL signed V2 height 3 with independent observer (NOT cross-provider)")
         if args.restart_recovery:
-            print(f"PASS: ONE-host {count} validator actual OS restart, recovered QC history at 3 with HTTP 503 no-live-QC fencing, then fresh signed height-4 QC INCLUDING restarted key and independent observer")
+            mode = "SIGKILL" if args.abrupt_crash_recovery else "SIGTERM"
+            print(f"PASS: ONE-host {count} validator actual {mode} OS restart, recovered QC history at 3 with HTTP 503 no-live-QC fencing, then fresh signed height-4 QC INCLUDING restarted key and independent observer")
     finally:
         if observer is not None and observer.poll() is None:
             observer.terminate()
