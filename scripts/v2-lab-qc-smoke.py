@@ -181,7 +181,7 @@ def inject_bounded_quorum_loss(sockets, addresses, observer_socket,
 def restart_validator_and_finalize_height_four(
         processes, handles, infos, nodes, sockets, addresses,
         observer_socket, observer_address, fixture, binary, transport,
-        evidence, count, quorum, abrupt_crash=False):
+        evidence, count, quorum, abrupt_crash=False, anchor_path=None):
     """Restart ONE actual signer OS process from QC history and journal.
 
     Crucially, a verified local historical replay MUST NOT be represented as
@@ -250,6 +250,8 @@ def restart_validator_and_finalize_height_four(
         "-listen", listen_for_node(node, transport),
         "-lab-control-socket", socket_path,
     ]
+    if anchor_path is not None:
+        command.extend(["-external-anchor", anchor_path])
     log = (evidence / f'qc-node-{node["index"]:02d}-RESTART.stderr.log').open("w")
     handles[index] = log
     replacement = subprocess.Popen(
@@ -376,6 +378,8 @@ def main():
                         help="after fault recovery, restart an actual validator OS process and require signed height 4")
     parser.add_argument("--abrupt-crash-recovery", action="store_true",
                         help="SIGKILL instead of SIGTERM; strictly clean stale owner-only lab control socket")
+    parser.add_argument("--external-anchor-root",
+                        help="separate private absolute local high-water directory; cannot prove independent custody")
     args = parser.parse_args()
     if args.restart_recovery and not args.fault_injection:
         parser.error("--restart-recovery requires --fault-injection and signed height 3")
@@ -389,6 +393,21 @@ def main():
     assert fixture["mode"] == "ephemeral-ci-keys-not-mainnet" and len(nodes) in (4, 7)
     count = len(nodes)
     quorum = (2 * count) // 3 + 1
+    anchor_paths = None
+    if args.external_anchor_root:
+        root = Path(args.external_anchor_root)
+        if not root.is_absolute() or str(root) != str(root.resolve(strict=False)):
+            raise ValueError("external local anchor path must be canonical absolute")
+        root.mkdir(mode=0o700, parents=False, exist_ok=True)
+        pinned = root.lstat()
+        if not stat.S_ISDIR(pinned.st_mode) or stat.S_IMODE(pinned.st_mode) != 0o700 or (
+                pinned.st_uid != os.geteuid()):
+            raise ValueError("external local anchor root must be owner-only directory")
+        anchor_paths = [str(root / f"qc-high-water-{i:02d}.anchor") for i in range(count)]
+        for node, location in zip(nodes, anchor_paths):
+            relative = os.path.relpath(location, node["dataDir"])
+            if relative == "." or not relative.startswith(".."+os.sep):
+                raise ValueError("high-water anchor must be outside mutable validator data")
     processes, handles, infos = [], [], []
     observer = None
     observer_log = None
@@ -407,6 +426,8 @@ def main():
                 "-listen", listen_for_node(node, args.transport),
                 "-lab-control-socket", socket_path,
             ]
+            if anchor_paths is not None:
+                command.extend(["-external-anchor", anchor_paths[node["index"]]])
             log = (evidence / f'qc-node-{node["index"]:02d}.stderr.log').open("w")
             handles.append(log)
             processes.append(subprocess.Popen(command, stdout=subprocess.PIPE,
@@ -530,7 +551,8 @@ def main():
                     processes, handles, infos, nodes, sockets, addresses,
                     observer_socket, observer_address, fixture, args.binary,
                     args.transport, evidence, count, quorum,
-                    abrupt_crash=args.abrupt_crash_recovery))
+                    abrupt_crash=args.abrupt_crash_recovery,
+                    anchor_path=anchor_paths[count - 1] if anchor_paths else None))
             assert restarted["height"] == 4 and restarted["qcVerified"]
             assert restarted["headerHash"] not in {
                 certified_by_height[1]["headerHash"],
@@ -568,6 +590,8 @@ def main():
                 "recoveredNonvotingObserver": recovered_observer_state,
                 "faultInjectionEnabled": args.fault_injection,
                 "restartRecoveryEnabled": args.restart_recovery,
+                "separateLocalAnchorEnabled": anchor_paths is not None,
+                "localHighWaterIndependentOperator": False,
                 "abruptCrashRecoveryEnabled": args.abrupt_crash_recovery,
                 "restartedValidator": restored_restart,
                 "restartedNonvotingObserver": restarted_observer_state,
