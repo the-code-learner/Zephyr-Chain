@@ -1,0 +1,67 @@
+name: V2 operator-pinned public checkpoint fail-closed lab preflight
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - '.github/workflows/v2-operator-pinned-checkpoint-preflight.yml'
+      - 'cmd/v2-lab-validator/**'
+  pull_request:
+    paths:
+      - '.github/workflows/v2-operator-pinned-checkpoint-preflight.yml'
+      - 'cmd/v2-lab-validator/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-operator-public-floor-preflight-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pinned-checkpoint:
+    name: Canonical owner-only checkpoint, tamper tests, source-built V2 signer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Emit exact gofmt results in public test-only source (NO keys)
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -w cmd/v2-lab-validator/main.go \
+            cmd/v2-lab-validator/trusted_checkpoint.go \
+            cmd/v2-lab-validator/trusted_checkpoint_test.go
+          for name in main.go trusted_checkpoint.go trusted_checkpoint_test.go; do
+            case "$name" in
+              main.go) marker=MAIN ;;
+              trusted_checkpoint.go) marker=HELPER ;;
+              trusted_checkpoint_test.go) marker=TEST ;;
+            esac
+            echo "ZEPHYR_V2_PINNED_${marker}_B64=$(base64 -w0 "cmd/v2-lab-validator/$name")"
+          done
+      - name: Enforce provenance, canonical pinned SHA and anti-symlink negative controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./cmd/v2-lab-validator \
+            -run '^(TestPinnedPublicCheckpoint|TestOperatorPinnedCheckpoint)' \
+            -count=1 -timeout=90s -v
+      - name: Build actual V2 signer without source modification or any private keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -trimpath \
+            -o "$RUNNER_TEMP/zephyr-v2-private-lab-signer" \
+            ./cmd/v2-lab-validator
+          test -s "$RUNNER_TEMP/zephyr-v2-private-lab-signer"
+          echo "ZEPHYR_V2_OPERATOR_PINNED_PUBLIC_FLOOR_PREFLIGHT=PASS"
+          echo "scope=on-one-GitHub-runner-operator-trust-input-not-remote-witness"
