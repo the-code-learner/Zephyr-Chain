@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,6 +20,16 @@ from pathlib import Path
 MAX_REQUEST_BYTES = 4096
 MAX_REQUESTS = 100
 TTL_SECONDS = 15 * 60
+
+
+def reject_duplicate_json_keys(pairs):
+    """Fail closed on ambiguous JSON rather than accepting last-key-wins."""
+    decoded = {}
+    for key, value in pairs:
+        if key in decoded:
+            raise ValueError("duplicate JSON key")
+        decoded[key] = value
+    return decoded
 
 
 def expected_ack(nonce: str, run_sha: str, source_sha: str) -> str:
@@ -41,12 +52,17 @@ class ChallengeState:
             raise ValueError("invalid challenge nonce")
         self.started = time.time() if now is None else now
         self.request_count = 0
+        self._request_lock = threading.Lock()
 
     def valid(self):
-        self.request_count += 1
-        return (self.request_count <= MAX_REQUESTS and
-                time.time() < self.started + TTL_SECONDS and
-                not self.ack_file.exists())
+        # ThreadingHTTPServer handles requests concurrently. A request cap
+        # without an atomic check/increment can be exceeded under contention.
+        with self._request_lock:
+            if self.request_count >= MAX_REQUESTS:
+                return False
+            self.request_count += 1
+            return (time.time() < self.started + TTL_SECONDS and
+                    not self.ack_file.exists())
 
     def accept_ack(self, body):
         if not isinstance(body, dict) or set(body) != {
@@ -124,7 +140,10 @@ def make_handler(state):
                 size = int(raw_size)
                 if size <= 0 or size > MAX_REQUEST_BYTES:
                     raise ValueError("request size")
-                body = json.loads(self.rfile.read(size).decode("utf-8", errors="strict"))
+                body = json.loads(
+                    self.rfile.read(size).decode("utf-8", errors="strict"),
+                    object_pairs_hook=reject_duplicate_json_keys,
+                )
                 if not state.accept_ack(body):
                     raise ValueError("invalid acknowledgement")
                 state.record(body)
