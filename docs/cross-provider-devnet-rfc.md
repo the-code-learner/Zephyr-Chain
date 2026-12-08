@@ -149,6 +149,46 @@ The physical host count and provider count remain **1** for each matrix job; all
 
 `cmd/v2-lab-validator/control.go` and `cmd/v2-observer/lab_control.go` previously returned a misleading live `height=0` on a restarted process after `OpenObserver` had successfully QC-replayed its durable certified history, because no in-memory `LatestSnapshot` existed yet. The updated read-only **Unix-socket-only** controls now report HTTP **503** with the exact *locally replayed* height, `qcVerified=false`, `localCertifiedHistoryReplayed=true` and `liveCertificateUnavailable=true`. No live QC or external witness freshness is inferred. New Go tests check both the validator and nonvoting observer contracts. This is a conservative reporting fix, **not** proof of recovery after an independently witnessed machine failure.
 
+## Stage B5: REAL V2 validator OS process termination, local certified-history replay and fresh signed QC — PASS (2026-12-08)
+
+This stage extends the **single-GitHub-runner** 4/7 validator TCP/QUIC lab after successful minority no-quorum and same-height recovery at height 3, using **real V2 `Runtime.Commit` and protected P-256 signer journals**, not synthetic votes. A new `scripts/v2-lab-qc-smoke.py --fault-injection --restart-recovery` path:
+
+1. Select one actually running validator process (a member of the genesis signing roster), record its PID and authenticated libp2p PeerID, and **terminate with SIGTERM**. The process executes orderly shutdown and releases its local locks.
+2. Restart a **new OS process** with the same P-256 private key file (0600, never emitted), the same separately protected signing-journal directory and the same mutable node state directory, same independently pinned genesis/root and same node identity; require the PID to change, `finalizedHeight=3` from certified-history replay, and the same authenticated libp2p PeerID.
+3. Before any new live commit, the local Unix-socket `GET /status` must **fail closed with HTTP 503**, `height=3`, `qcVerified=false`, `localCertifiedHistoryReplayed=true` and `liveCertificateUnavailable=true`. No synthetic `height=0` or false live-QC claim is tolerated. The independent scheduled proposer helper must report the next correct height, 4.
+4. Redial all peers by their pinned PeerIDs, using the restarted process's new exact TCP or QUIC socket. Propose a genuine V2 block at height 4 and require a QC above the 2/3 threshold **including a real signature from the restarted validator's unchanged P-256 key**. All validators and the independent nonvoting observer must converge on the same height-4 certified header. The external `cmd/v2-lab-qc-verify` must accept heights 1/2/3/4 and **reject** a tampered height-4 QC with only `quorum-1` votes.
+5. The public `v2-true-process-restart-recovery.json` receipt identifies the old/new PID, persistent PeerID, recovered height and the signed height-4 participant. It explicitly records physical host/provider count 1, `separateOperatorCustody=false`, `externallyMonotonicWitnessProven=false` and `certifiedBFTUnlockImplemented=false`.
+
+[Run #48176619122](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48176619122) at exact PR head `c5557fd36c0c488b59617cf050ea6df9b74d38cf`: **COMPLETED/SUCCESS, 4/4**.
+
+| Validators | Transport | Public artifact ID | Outcome |
+| --- | --- | --- | --- |
+| 4 | TCP | `16224113019` | signed height 4 includes real restarted signer, observer, independent QC and forged minority rejection PASS |
+| 4 | QUIC | `16224876982` | same |
+| 7 | TCP | `16224916723` | same |
+| 7 | QUIC | `16225230942` | same |
+
+This stage demonstrates **orderly process restart** and bounded local replay under one machine's disk and key custody. It does NOT prove hard-crash recovery, full disk rollback resistance, externally witnessed freshness or restart across an independent cloud provider. The next stage separately tests SIGKILL.
+
+## Stage B6: abrupt SIGKILL without orderly shutdown — real signed V2 crash recovery PASS (2026-12-08)
+
+The `--abrupt-crash-recovery` flag requires `--restart-recovery` and `--fault-injection` and upgrades the previous test to an actual **SIGKILL** of the selected V2 validator process after finalizing real signed height 3. No Go signal handler, graceful fsync, transport `Close` or Unix control-plane cleanup runs. The test verifies exit due to SIGKILL, then reopens **the exact existing** signer key, protected signing-intent journal, certified history and node state from a newly launched OS process.
+
+- SIGKILL leaves a stale **lab-only** Unix control socket. The test driver removes it only after asserting exact `<node-data-dir>/lab-control.sock`, a private owner-only directory, socket file type, mode 0600, matching local UID and no server accepting connections; unexpected paths/symlinks/active sockets are refused. This is a safe temporary lab harness cleanup, **NOT a generic production admin endpoint recovery policy**.
+- A restarted node must reappear with the **original authenticated libp2p PeerID** and replay local certified history at height 3 without claiming fresh live QC. The local status returns HTTP 503 with the restored height; the next proposed signed height 4 must include that **actual restarted validator's P-256 signature**. All 4 or 7 validator processes, plus a nonvoting observer, converge on the same QC. A separately built Go verifier accepts heights 1/2/3/4 but rejects a tampered below-quorum height-4 certificate.
+- The public `v2-true-process-restart-recovery.json` explicitly includes `restartMode=SIGKILL`, `staleOwnerOnlyLabSocketCleaned=true` and `newQCIncludesRestartedKey=true`, with `physicalHostCount=1`, `providerCount=1`, `separateOperatorCustody=false`, `externallyMonotonicWitnessProven=false`. **No false multi-provider crash-recovery claim.**
+
+[Run #48177096108](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48177096108), source `167f4c5040b88729407e6e09dd69644174b16eca`, **COMPLETED/SUCCESS, 4/4**.
+
+| Validators | Transport | Public artifact ID | Outcome |
+| --- | --- | --- | --- |
+| 4 | TCP | `16224941960` | true SIGKILL, verified local h3 replay, signed h4 and minority QC refusal |
+| 4 | QUIC | `16226316090` | same |
+| 7 | TCP | `16226155652` | same |
+| 7 | QUIC | `16223998569` | same |
+
+**Still unmet mainnet release requirements:** real 4/7 V2 signers on *independently administered provider hosts*, physical partitions, whole-directory rollback attack and external monotonic witness, operator-exclusive custody/fencing across crashes and key cloning, certified multi-round BFT unlock/lock with safety and liveness, transaction workload finalized TPS, PQ integration and production release audit. The 2-provider signed real finality proof in B3 and the one-host 4/7 process-crash matrix in B6 are **distinct experiments**; combining their results does not prove a distributed 4/7-validator committee or mainnet GO. #211, #226, #54/#55 and #42 remain OPEN.
+
 ## Stage B: remaining independently operated cross-provider network and BFT requirements
 
 1. Deploy a **new Zephyr-only ephemeral TCP relay/bootnode** on Modal's enabled secondary workspace via the existing Cloudflare-side/Modal-side authorized provider integration. Do **not** put provider credentials in this public GitHub repository. Require app identity, immutable source/manifest SHA, no cross-project borrowing, runtime/parallelism ceilings and a prechecked cost reserve.
