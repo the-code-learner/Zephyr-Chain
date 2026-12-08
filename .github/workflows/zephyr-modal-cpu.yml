@@ -1,0 +1,70 @@
+name: Zephyr Modal CPU (isolated, source-pinned)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - 'ci/modal/zephyr_cpu_lab.py'
+      - '.github/workflows/zephyr-modal-cpu.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-modal-cpu-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-modal-cpu:
+    name: Zephyr Go 1.27 and Python CPU on isolated Modal App
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - name: Checkout exact source commit
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Setup Python for Modal SDK
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Preflight source, credentials and approved workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile ci/modal/zephyr_cpu_lab.py
+          if [[ -z "${MODAL_TOKEN_ID}" || -z "${MODAL_TOKEN_SECRET}" ]]; then
+            echo "::error::Missing Zephyr repository MODAL_TOKEN_ID / MODAL_TOKEN_SECRET secrets"
+            exit 1
+          fi
+          python -m pip install --disable-pip-version-check 'modal>=1.0,<2'
+          python - <<'PY'
+          import modal
+          workspace = modal.Workspace.from_context().name()
+          # Fail closed if secrets point to CORTEX's disabled primary workspace.
+          if workspace != "andanotheroneandanotherone":
+              raise SystemExit("Modal workspace is not the approved secondary; refusing to run")
+          print("Modal workspace allowlist preflight PASS (secondary only)")
+          PY
+      - name: Bind exact committed source manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY' > "$RUNNER_TEMP/zephyr-manifest-sha256"
+          from pathlib import Path
+          from ci.modal.zephyr_cpu_lab import manifest
+          print(manifest(Path.cwd()))
+          PY
+          test "$(wc -c < "$RUNNER_TEMP/zephyr-manifest-sha256")" -eq 65
+      - name: Run one bounded CPU-only proof on isolated Zephyr Modal App
+        shell: bash
+        run: |
+          set -euo pipefail
+          modal run --quiet ci/modal/zephyr_cpu_lab.py \
+            --source-sha "$GITHUB_SHA" \
+            --expected-manifest-sha256 "$(cat "$RUNNER_TEMP/zephyr-manifest-sha256")"
