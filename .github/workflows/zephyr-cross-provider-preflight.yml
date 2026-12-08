@@ -40,6 +40,8 @@ jobs:
           python -m compileall -q ci/kaggle
           python -m unittest discover -s ci/kaggle \
             -p 'test_zephyr_github_https_probe.py' -v
+          python -m unittest discover -s ci/kaggle \
+            -p 'test_verify_zephyr_github_https_log.py' -v
       - name: Record scope
         run: |
           echo "This is an OFFLINE harness unit test, not a provider connectivity result."
