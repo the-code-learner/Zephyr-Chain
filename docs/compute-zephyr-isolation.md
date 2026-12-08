@@ -1,6 +1,6 @@
 # Zephyr isolated Kaggle + Modal compute onboarding (2026-12-08)
 
-Status: **Kaggle CPU provider COMPLETED + independently verified PASS (5/5 tests, 7/7 verifier tests). Modal CPU source prepared and manual-only; secondary-scoped API tokens still required.** Mainnet is still **NO-GO** (#42). This work tracks #252 and [draft PR #251](https://github.com/the-code-learner/Zephyr-Chain/pull/251).
+Status (2026-12-08, later follow-up): **Kaggle CPU independently verified 5/5 PASS; a distinct Zephyr Modal *project admission* has been registered and enabled in Cloudflare D1 (CPU-only, zero GPU, max one job). Modal execution is NOT yet available through the existing CORTEX-only Worker: the isolated Zephyr Modal app still needs a secondary-workspace deployment and a reviewed project-specific dispatch route.** No Zephyr Modal job was launched, and mainnet remains **NO-GO** (#42). This work tracks #252 and [draft PR #251](https://github.com/the-code-learner/Zephyr-Chain/pull/251).
 
 ## Isolation boundary (CORTEX and other projects)
 
@@ -54,6 +54,56 @@ The GitHub workflow `.github/workflows/zephyr-modal-cpu.yml` is **workflow_dispa
 **Required user connection before Modal execution:** create/authorize a Modal API token for the enabled `andanotheroneandanotherone` secondary workspace, then save these two secrets in **Zephyr-Chain → Settings → Secrets and variables → Actions**. Do not paste token values into issues, chat, shell logs or git. The already-present generic `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` on Zephyr resolved to the **primary** workspace `the-code-learner`, which is disabled for this period. Preflight deliberately denied its use before any remote Modal job; never bypass it or change CORTEX's billing/workspace configuration to make it pass.
 
 Source/workspace preflights run **before** Modal submission; require a verified credit balance and provider-side spend limit as well as explicit fixed timeout. The GH workflow has bounded runtime and is not attached to every general push.
+
+## 2026-12-08 follow-up: separate Modal control-plane permission registered
+
+The user explicitly authorized extending the shared Kaggle/Modal compute access to Zephyr. The authenticated Cloudflare D1 registry `postmaster-compute-mcp` now holds a **second Zephyr row**, deliberately separate from the already-tested Kaggle CPU project:
+
+| Field | Zephyr Kaggle CPU (unchanged) | Zephyr Modal CPU (new) |
+| --- | --- | --- |
+| `project_id` | `zephyr-chain-v3-cpu` | `zephyr-chain-v3-modal` |
+| `github_repo` | `the-code-learner/Zephyr-Chain` | `the-code-learner/Zephyr-Chain` |
+| `approved_sha` | `ae06bbf4fea74e2f04e47e52e7113fc98459f9ba` | `3d0d82ed64ff1675fc393aca16332de285763c8e` |
+| `enabled` | `1` | `1` |
+| `allow_internet` | `0` | `0` |
+| `max_kaggle_gpu_seconds` | `0` | `0` |
+| `allow_modal` | `0` | `1` |
+| `max_modal_jobs` | `0` | `1` |
+
+Both SHA values are **full immutable 40-character Git commits**. Modal admission pins Zephyr's reviewed feature-branch HEAD at the time of registration; it does not point to a floating branch or borrow CORTEX's SHA.
+
+**Resource and isolation preflight / postflight:** the global Kaggle GPU cap stayed `108000` seconds, the global Modal concurrent-job cap stayed `1`, no workspace budget was raised, the Modal primary workspace remained disabled, and the independently verified secondary workspace remained enabled. The existing `cortex-24b` source pin `126cb20122df832ea97f89d6bebb1db2b9c31b59` and per-project limits were **unchanged**. The previously registered Zephyr Kaggle source/job were not mutated. At postflight there were **zero Zephyr Modal `compute_jobs` or Workbench jobs**, and no Modal provider expenditure was caused by this registration. No GitHub Actions were triggered.
+
+### Distinguish D1 authorization from runnable Modal access
+
+The deployed Cloudflare Worker (`postmaster-v10-kaggle-autolaunch`, version `316c318e-a00a-4ea7-b9aa-585efb756a95` at last inspection) still intentionally **rejects non-CORTEX Modal jobs**:
+
+- Its legacy `compute_jobs` Modal validator enforces `project_id='cortex-24b'`, an exact CORTEX source and a CPU canary payload.
+- The separate Modal Workbench `compute_modal_workbench_jobs` validator also enforces `project_id='cortex-24b'` and accepts only its own baked CORTEX source tree.
+- The existing secondary Modal Workbench URL identifies a **CORTEX** app, never a Zephyr code deployment.
+- Thus changing `allow_modal` does **not** make a Zephyr Go test executable, and intentionally cannot be used to circumvent the existing source/isolation checks. No speculative endpoint or job ID was registered.
+
+For a **real executable Zephyr Modal path**: deploy the separately reviewed `ci/modal/zephyr_cpu_lab.py` from an exact Zephyr Git checkout to the approved `andanotheroneandanotherone` secondary workspace, using **secondary-scoped Modal credentials**; assert workspace identity, content manifest, bounded one-CPU/2-GiB/240-second execution and spending limit **before** running. The existing `workflow_dispatch` workflow supports this only after `MODAL_SECONDARY_TOKEN_ID` and `MODAL_SECONDARY_TOKEN_SECRET` have been configured securely in Zephyr's GitHub Actions secrets. It is also possible to invoke `modal run` from an independently trusted local checkout with an authorized secondary Modal profile, **without GitHub Actions**. Never reuse the disabled primary token; never paste credentials into chat, repo files or issue comments.
+
+If execution must happen **through the shared Cloudflare MCP**, first build and deploy a **Zephyr-only** source-pinned Modal app and a reviewed project-specific bridge/allowlist that checks its distinct app identity, SHA, verified workspace, provider-side cost quote, original Git source manifest and output evidence. Leave CORTEX Workbench app/dispatcher untouched. A D1 row by itself is **only administrative permission**, not a claim that the Modal SDK is already reachable through the bridge.
+
+The experimental Zephyr mainnet #42 remains **NO-GO**; Go crypto regressions on one provider are not independent validator/key custody or cross-round finality proofs.
+
+### Read-only D1 validation
+
+```sql
+SELECT project_id,github_repo,approved_sha,enabled,allow_internet,
+       max_kaggle_gpu_seconds,allow_modal,max_modal_jobs
+FROM compute_projects
+WHERE project_id IN ('cortex-24b','zephyr-chain-v3-cpu','zephyr-chain-v3-modal');
+
+SELECT job_id,state,provider,profile,source_path,approved_sha
+FROM compute_jobs
+WHERE project_id IN ('zephyr-chain-v3-cpu','zephyr-chain-v3-modal');
+
+SELECT id,max_modal_jobs,max_kaggle_gpu_seconds,legacy_reserved_gpu_seconds
+FROM compute_global_budget WHERE id=1;
+```
 
 ## Preferred low-cost execution
 
