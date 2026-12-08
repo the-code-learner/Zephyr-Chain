@@ -14,6 +14,11 @@ on:
       - 'ci/kaggle/test_zephyr_live_signed_votes_wss.py'
       - 'ci/kaggle/verify_zephyr_signed_votes_log.py'
       - 'ci/kaggle/test_verify_zephyr_signed_votes_log.py'
+      - 'ci/kaggle/zephyr_live_real_finality_wss.py'
+      - 'ci/kaggle/test_zephyr_live_real_finality_wss.py'
+      - 'ci/kaggle/verify_zephyr_real_finality_log.py'
+      - 'ci/kaggle/test_verify_zephyr_real_finality_log.py'
+      - 'cmd/v2-cross-provider-finality/**'
       - 'cmd/v2-cross-provider-votes/**'
   pull_request:
     paths:
@@ -26,6 +31,11 @@ on:
       - 'ci/kaggle/test_zephyr_live_signed_votes_wss.py'
       - 'ci/kaggle/verify_zephyr_signed_votes_log.py'
       - 'ci/kaggle/test_verify_zephyr_signed_votes_log.py'
+      - 'ci/kaggle/zephyr_live_real_finality_wss.py'
+      - 'ci/kaggle/test_zephyr_live_real_finality_wss.py'
+      - 'ci/kaggle/verify_zephyr_real_finality_log.py'
+      - 'ci/kaggle/test_verify_zephyr_real_finality_log.py'
+      - 'cmd/v2-cross-provider-finality/**'
       - 'cmd/v2-cross-provider-votes/**'
   workflow_dispatch:
 
@@ -60,7 +70,11 @@ jobs:
             ci/kaggle/zephyr_live_signed_votes_wss.py \
             ci/kaggle/test_zephyr_live_signed_votes_wss.py \
             ci/kaggle/verify_zephyr_signed_votes_log.py \
-            ci/kaggle/test_verify_zephyr_signed_votes_log.py
+            ci/kaggle/test_verify_zephyr_signed_votes_log.py \
+            ci/kaggle/zephyr_live_real_finality_wss.py \
+            ci/kaggle/test_zephyr_live_real_finality_wss.py \
+            ci/kaggle/verify_zephyr_real_finality_log.py \
+            ci/kaggle/test_verify_zephyr_real_finality_log.py
           python -m unittest discover -s ci/kaggle \
             -p 'test_zephyr_live_libp2p_wss.py' -v
           python -m unittest discover -s ci/kaggle \
@@ -69,6 +83,10 @@ jobs:
             -p 'test_zephyr_live_signed_votes_wss.py' -v
           python -m unittest discover -s ci/kaggle \
             -p 'test_verify_zephyr_signed_votes_log.py' -v
+          python -m unittest discover -s ci/kaggle \
+            -p 'test_zephyr_live_real_finality_wss.py' -v
+          python -m unittest discover -s ci/kaggle \
+            -p 'test_verify_zephyr_real_finality_log.py' -v
       - name: Strict acceptance scope
         run: |
           echo 'OFFLINE SOURCE PROTOCOL VALIDATION ONLY'
@@ -125,6 +143,16 @@ jobs:
               )
               if signing_binary.stat().st_size <= 100_000:
                   raise RuntimeError("approved SHA signed lab binary was not compiled")
+              finality_binary = pathlib.Path(workdir) / "zephyr-real-finality"
+              subprocess.run(
+                  ["go", "build", "-trimpath", "-o", str(finality_binary),
+                   "./cmd/v2-cross-provider-finality"],
+                  cwd=pathlib.Path(workdir) / "source",
+                  env=dict(os.environ, GOTOOLCHAIN="local", GOFLAGS="-mod=readonly"),
+                  check=True, timeout=360,
+              )
+              if finality_binary.stat().st_size <= 100_000:
+                  raise RuntimeError("approved SHA V2 real-block finality binary not compiled")
               actual_version = subprocess.check_output(["go", "version"], text=True).strip()
               print("ZEPHYR_KAGGLE_BUILD_PREFLIGHT_JSON=" + __import__("json").dumps({
                   "status": "PASS",
@@ -132,6 +160,7 @@ jobs:
                   "go_toolchain": actual_version,
                   "compiled_binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                   "synthetic_vote_binary_sha256": hashlib.sha256(signing_binary.read_bytes()).hexdigest(),
+                  "real_finality_binary_sha256": hashlib.sha256(finality_binary.read_bytes()).hexdigest(),
                   "scope": "public_source_download_and_build_on_github_only_no_kaggle_execution",
               }, sort_keys=True))
           PY
