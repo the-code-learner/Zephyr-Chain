@@ -1,0 +1,58 @@
+name: V2 two-provider synthetic signed votes (offline/local only)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - '.github/workflows/v2-cross-provider-votes-preflight.yml'
+      - 'cmd/v2-cross-provider-votes/**'
+  pull_request:
+    paths:
+      - '.github/workflows/v2-cross-provider-votes-preflight.yml'
+      - 'cmd/v2-cross-provider-votes/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-two-provider-synthetic-votes-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-votes-local:
+    name: 2-of-2 durable P-256 votes, 2 synthetic heights on ONE GH VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Format Go files in an ephemeral check-only workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -w cmd/v2-cross-provider-votes/main.go cmd/v2-cross-provider-votes/main_test.go
+          echo "ZEPHYR_FORMATTED_VOTE_MAIN_B64=$(base64 -w0 cmd/v2-cross-provider-votes/main.go)"
+          echo "ZEPHYR_FORMATTED_VOTE_TEST_B64=$(base64 -w0 cmd/v2-cross-provider-votes/main_test.go)"
+      - name: Execute cryptographic vote and WebSocket identity regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./cmd/v2-cross-provider-votes -run '^Test' -count=1 -timeout=90s -v
+      - name: Build source-pinned signing demo without any provider keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/zephyr-two-host-synthetic-votes" ./cmd/v2-cross-provider-votes
+          test -s "$RUNNER_TEMP/zephyr-two-host-synthetic-votes"
+      - name: Strict proof scope
+        run: |
+          echo "Only TWO ephemeral signing keys generated on ONE runner for local testing."
+          echo "Synthetic header hashes, no ledger, no certified block finality."
+          echo "Real cross-provider QC and signer custody NOT established."
