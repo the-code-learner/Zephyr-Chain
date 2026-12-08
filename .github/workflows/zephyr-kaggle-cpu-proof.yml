@@ -47,6 +47,24 @@ jobs:
           kernel="$KAGGLE_USERNAME/mcp-zephyr-pq-cpu-smoke-dec08a"
           kaggle kernels status "$kernel"
           kaggle kernels logs "$kernel" > "$RUNNER_TEMP/zephyr-kaggle-authenticated.log"
+          mkdir -p "$RUNNER_TEMP/zephyr-kaggle-output"
+          kaggle kernels output "$kernel" -p "$RUNNER_TEMP/zephyr-kaggle-output" \
+            > "$RUNNER_TEMP/zephyr-output-download.log" 2>&1 || true
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          root = Path(os.environ["RUNNER_TEMP"])
+          log = (root / "zephyr-kaggle-authenticated.log").read_text(
+              encoding="utf-8", errors="replace")
+          print("Authenticated provider log bytes:", len(log.encode()))
+          print("Receipt marker occurrences:", log.count("ZEPHYR_CPU_ADMISSION_RECEIPT_JSON="))
+          for p in sorted((root / "zephyr-kaggle-output").rglob("*")):
+              if p.is_file():
+                  print("Provider output file:", p.name, "bytes:", p.stat().st_size)
+          status = (root / "zephyr-output-download.log").read_text(
+              encoding="utf-8", errors="replace")
+          print("Provider output API diagnostic:", status[-300:].replace("\\n", " "))
+          PY
           python ci/kaggle/verify_zephyr_cpu_log.py \
             --approved-sha ae06bbf4fea74e2f04e47e52e7113fc98459f9ba \
             --log "$RUNNER_TEMP/zephyr-kaggle-authenticated.log"
