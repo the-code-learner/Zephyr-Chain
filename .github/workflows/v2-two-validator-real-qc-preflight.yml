@@ -1,0 +1,56 @@
+name: V2 two real signed blocks over WSS, local 2-of-2 preflight (NOT multi-host)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - '.github/workflows/v2-two-validator-real-qc-preflight.yml'
+      - 'internal/v2/node/service_two_provider_ready_test.go'
+  pull_request:
+    paths:
+      - '.github/workflows/v2-two-validator-real-qc-preflight.yml'
+      - 'internal/v2/node/service_two_provider_ready_test.go'
+      - 'internal/v2/node/**'
+      - 'internal/v2/network/p2p/**'
+      - 'internal/v2/consensus/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-two-real-block-wss-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real-v2-two-height:
+    name: 2-of-2 independent ephemeral keys, REAL V2 Runtime.Commit on ONE VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Require gofmt of the new real-block test
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -d internal/v2/node/service_two_provider_ready_test.go
+          test -z "$(gofmt -l internal/v2/node/service_two_provider_ready_test.go)"
+      - name: Two real consensus finality heights and no-quorum refusal, local WebSockets
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./internal/v2/node -run '^TestTwoRealV2LabValidators' \
+            -count=1 -timeout=90s -v
+      - name: Explicitly distinguish real local commit from two-provider quorum
+        run: |
+          echo 'Real Protocol V2 signed GlobalHeader, state execution and Runtime.Commit at two heights.'
+          echo 'One GitHub VM, two local independently generated ephemeral signing keys.'
+          echo 'NOT two cloud providers and NOT independently administered validators.'
+          echo 'NO BFT certified unlock, cross-provider witness or mainnet GO assertion.'
