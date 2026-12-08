@@ -1,6 +1,6 @@
 # Zephyr isolated Kaggle + Modal compute onboarding (2026-12-08)
 
-Status: **Kaggle CPU registered and provider COMPLETED; exact output PASS not yet independently verified. Modal CPU app source prepared; secondary-scoped API tokens required.** Mainnet is still **NO-GO** (#42). This work tracks #252 and [draft PR #251](https://github.com/the-code-learner/Zephyr-Chain/pull/251).
+Status: **Kaggle CPU provider COMPLETED + independently verified PASS (5/5 tests, 7/7 verifier tests). Modal CPU source prepared and manual-only; secondary-scoped API tokens still required.** Mainnet is still **NO-GO** (#42). This work tracks #252 and [draft PR #251](https://github.com/the-code-learner/Zephyr-Chain/pull/251).
 
 ## Isolation boundary (CORTEX and other projects)
 
@@ -29,9 +29,9 @@ One job was admitted on the shared queue, using no GPU seconds:
 - `job_id = zephyr-pq-cpu-smoke-dec08a`
 - `provider = kaggle`, `profile = cpu`, `timeout_seconds = 300`, `planned_gpu_seconds = 0`
 - [Provider notebook](https://www.kaggle.com/code/itsameeee/mcp-zephyr-pq-cpu-smoke-dec08a), `receipt_version = 1`.
-- D1 reported `COMPLETE` after authenticating the provider status. **COMPLETE does not assert that the five Python tests passed**. Do not mark `CPU_PROOF_VERIFIED` without inspecting the actual run output and matching `approved_sha`, source path and tests.
+- D1 reported `COMPLETE` after authenticating the provider status. A separate [standard GitHub Actions verification run 48138846489](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48138846489) fetched the actual **authenticated provider stdout JSON events**, verified **5/5 Kaggle CPU tests PASS**, exact source path and immutable SHA, and passed **7/7 adversarial verifier unit tests**. Structured proof: `kind=ZEPHYR_KAGGLE_CPU_AUTHENTICATED_LOG_PROOF_V1`, `receipt_sha256=07ff05ad38600dd92870c2179c8d9488ce52147360efef7d18d2c9a1c207fb70`, `log_sha256=45a1adada440234818458921a7bb686f53296464a3e73930c32e2c152f4b5c76`. This independently verified result is **limited to five offline Python numeric checks**, not Go consensus or ML-DSA. A generic D1 `COMPLETE` alone is never PASS.
 
-The strict verifier lives at `ci/kaggle/verify_zephyr_cpu_log.py`; the read-only retrieval workflow is `.github/workflows/zephyr-kaggle-cpu-proof.yml`, using the existing `KAGGLE_API_TOKEN` GitHub secret (without printing or copying it). Kaggle CLI 2.2.5 is required for `kaggle kernels logs`. This proof workflow downloads provider evidence only; it **does not submit any new Kaggle job**.
+The strict verifier lives at `ci/kaggle/verify_zephyr_cpu_log.py`; the read-only retrieval workflow is `.github/workflows/zephyr-kaggle-cpu-proof.yml`, using the existing `KAGGLE_API_TOKEN` GitHub secret (without printing or copying it). Kaggle CLI 2.2.5 is required for `kaggle kernels logs`. This proof workflow downloads provider evidence only; it **does not submit any new Kaggle job**. It supports Kaggle CLI 2.x JSON log streams and strictly rejects non-stdout source echoes, duplicate receipts, wrong SHA, failed tests and false claims of Go/GPU/QC coverage.
 
 For future Go source-exact Kaggle tests, design a reviewed offline source-bundle/adapter **before** claiming Go/PQ coverage. The five numeric Python checks are not consensus or ML-DSA verification.
 
@@ -46,7 +46,7 @@ Zephyr provides an **independent** `ci/modal/zephyr_cpu_lab.py` app named `zephy
 - exactly one CPU function invocation, 1 CPU, 2 GiB RAM, 240-second remote hard timeout, no GPU;
 - no validator private keys, witness secrets or external network acceptance claims.
 
-The GitHub workflow `.github/workflows/zephyr-modal-cpu.yml` uses standard public runners only for a thin source-pinned trigger, and **only** the following Zephyr-repository secrets:
+The GitHub workflow `.github/workflows/zephyr-modal-cpu.yml` is **workflow_dispatch-only** (no push / PR triggers, no automatic Modal spend). It uses standard public runners only for a thin source-pinned trigger, and **only** the following Zephyr-repository secrets:
 
 - `MODAL_SECONDARY_TOKEN_ID`
 - `MODAL_SECONDARY_TOKEN_SECRET`
