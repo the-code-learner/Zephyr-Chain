@@ -89,13 +89,13 @@ func TestIndependentRealV2ProofRefusesSyntheticAndTamperedAttributes(t *testing.
 		t.Fatal("unverified plain fields accepted without real certificates")
 	}
 	for name, mutate := range map[string]func(*evidence){
-		"not-finalized": func(x *evidence) { x.ActualFinalizedBlocks = 0 },
-		"operator-custody": func(x *evidence) { x.IndependentOperatorCustody = true },
+		"not-finalized":          func(x *evidence) { x.ActualFinalizedBlocks = 0 },
+		"operator-custody":       func(x *evidence) { x.IndependentOperatorCustody = true },
 		"durable-block-recovery": func(x *evidence) { x.DurableBlockRecoveryProven = true },
-		"missing-negative": func(x *evidence) { x.NoQuorumVerified = false },
-		"replayed-nonce": func(x *evidence) { x.Challenge.Nonce = "ffffffffffffffffffffffffffffffff" },
-		"wrong-scope": func(x *evidence) { x.Scope = "mainnet-go" },
-		"untrusted-proposer": func(x *evidence) { x.NoQuorumProposer = "mainnet" },
+		"missing-negative":       func(x *evidence) { x.NoQuorumVerified = false },
+		"replayed-nonce":         func(x *evidence) { x.Challenge.Nonce = "ffffffffffffffffffffffffffffffff" },
+		"wrong-scope":            func(x *evidence) { x.Scope = "mainnet-go" },
+		"untrusted-proposer":     func(x *evidence) { x.NoQuorumProposer = "mainnet" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			mutated := test
