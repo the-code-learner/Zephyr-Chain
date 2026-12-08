@@ -1,0 +1,66 @@
+name: Experimental V3 Post-Quantum Checks
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - 'experiments/pq-go127/**'
+      - 'scripts/experiments/**'
+      - '.github/workflows/v3-pq-experimental.yml'
+  pull_request:
+    paths:
+      - 'experiments/pq-go127/**'
+      - 'scripts/experiments/**'
+      - '.github/workflows/v3-pq-experimental.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-pq-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pq-go127:
+    name: Offline real ML-DSA-65 / QC regression (Go 1.27)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: experiments/pq-go127
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Validate isolated Go 1.27 module
+        run: |
+          set -euo pipefail
+          go version
+          GOTOOLCHAIN=local go vet ./...
+          GOTOOLCHAIN=local go test -race -count=2 -timeout=8m ./...
+          GOTOOLCHAIN=local go run . -iterations 100
+
+  shard-model:
+    name: Offline epoch / shard and PQ size model (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: false
+      - name: Strict offline reference-model tests
+        run: |
+          set -euo pipefail
+          python -m compileall -q scripts/experiments
+          python -m unittest discover -s scripts/experiments -p 'test_*.py' -v
+          python scripts/experiments/pq_capacity_budget.py --tps 1000000 --shards 16 --committee-size 7
