@@ -45,9 +45,11 @@ jobs:
           python -m pip install --disable-pip-version-check 'modal>=1.0,<2'
           python - <<'PY'
           import modal
-          workspace = modal.Workspace.from_context().name()
+          ws = modal.Workspace.from_context()
+          ws.hydrate()
+          workspace = ws.name
           # Fail closed if secrets point to CORTEX's disabled primary workspace.
-          if workspace != "andanotheroneandanotherone":
+          if not isinstance(workspace, str) or workspace != "andanotheroneandanotherone":
               raise SystemExit("Modal workspace is not the approved secondary; refusing to run")
           print("Modal workspace allowlist preflight PASS (secondary only)")
           PY
