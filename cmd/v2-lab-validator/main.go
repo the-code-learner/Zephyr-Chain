@@ -149,6 +149,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	var pinnedCheckpoint *v2node.FinalityCheckpoint
 	if *trustedCheckpoint != "" {
+		if !trustedCheckpointOutsideMutableState(*stateDir, *trustedCheckpoint) {
+			return errPinnedCheckpoint
+		}
 		pinnedCheckpoint, err = loadPinnedCheckpoint(*trustedCheckpoint, *trustedCheckpointSHA,
 			types.NetworkID(netHash), rootHash)
 		if err != nil {
