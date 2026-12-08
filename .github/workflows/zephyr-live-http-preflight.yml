@@ -1,0 +1,47 @@
+name: Zephyr cross-provider LIVE HTTPS protocol preflight (offline)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - 'ci/network/**'
+      - 'ci/kaggle/zephyr_live_runner_https_probe.py'
+      - 'ci/kaggle/test_zephyr_live_runner_https_probe.py'
+      - '.github/workflows/zephyr-live-http-preflight.yml'
+  pull_request:
+    paths:
+      - 'ci/network/**'
+      - 'ci/kaggle/zephyr_live_runner_https_probe.py'
+      - 'ci/kaggle/test_zephyr_live_runner_https_probe.py'
+      - '.github/workflows/zephyr-live-http-preflight.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-live-http-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-live-handshake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Validate loopback challenge and Kaggle bridge protocol
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m compileall -q ci/network ci/kaggle
+          python -m unittest discover -s ci/network \
+            -p 'test_zephyr_live_tunnel_server.py' -v
+          python -m unittest discover -s ci/kaggle \
+            -p 'test_zephyr_live_runner_https_probe.py' -v
+          echo "This is an offline protocol check; not a live devnet PASS."
