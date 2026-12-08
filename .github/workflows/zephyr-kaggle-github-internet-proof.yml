@@ -1,0 +1,76 @@
+name: Zephyr Kaggle to GitHub Internet proof (provider receipt)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - '.github/workflows/zephyr-kaggle-github-internet-proof.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-kaggle-internet-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-live-provider-log:
+    name: Kaggle CPU HTTPS -> GitHub verified by exact-source receipt
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      KAGGLE_USERNAME: itsameeee
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Validate receipt parser offline first (no external services)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s ci/kaggle \
+            -p 'test_verify_zephyr_github_https_log.py' -v
+      - name: Read-only provider status and authenticated exact notebook output
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$KAGGLE_API_TOKEN" ]]; then
+            echo "::error::Existing Kaggle API secret is unavailable"
+            exit 1
+          fi
+          python -m pip install --disable-pip-version-check \
+            'kaggle==2.2.5' 'six>=1.16,<2' > /dev/null
+          kernel="$KAGGLE_USERNAME/mcp-zephyr-gh-kaggle-net-dec08a"
+          finished=0
+          for i in $(seq 1 36); do
+            if kaggle kernels status "$kernel" > "$RUNNER_TEMP/zephyr-kaggle-status.log" 2>&1; then
+              if grep -q 'KernelWorkerStatus.COMPLETE' "$RUNNER_TEMP/zephyr-kaggle-status.log"; then
+                finished=1
+                break
+              fi
+              if grep -Eq 'KernelWorkerStatus.(ERROR|CANCELLED)' "$RUNNER_TEMP/zephyr-kaggle-status.log"; then
+                echo "::error::Kaggle provider execution did not complete successfully"
+                exit 1
+              fi
+            fi
+            sleep 15
+          done
+          if [[ "$finished" -ne 1 ]]; then
+            echo "::error::Kaggle provider did not report COMPLETE inside bounded window"
+            exit 1
+          fi
+          kaggle kernels logs "$kernel" > "$RUNNER_TEMP/zephyr-cross-provider-log.txt"
+          python ci/kaggle/verify_zephyr_github_https_log.py \
+            --approved-sha 715b40463d69b475ec853fcf8d0a474f5757a172 \
+            --log "$RUNNER_TEMP/zephyr-cross-provider-log.txt"
+      - name: Scope reminder
+        if: success()
+        run: |
+          echo "PASS: Kaggle CPU can reach the pinned public GitHub Actions REST endpoint."
+          echo "NOT PROVEN: live P2P, public inbound TCP/UDP, QC-finalized cross-provider BFT."
