@@ -118,7 +118,7 @@ func TestEvidenceRejectsForgedSignerAndWrongScope(t *testing.T){
 		func(x *evidence){x.ActualFinalizedBlocks=2},
 		func(x *evidence){x.IndependentOperatorCustody=true},
 		func(x *evidence){x.ServerPeerID=x.ClientPeerID},
-		func(x *evidence){x.ValidatorRoot="f"+x.ValidatorRoot[1:]},
+		func(x *evidence){if x.ValidatorRoot[0]=='f' {x.ValidatorRoot="0"+x.ValidatorRoot[1:]} else {x.ValidatorRoot="f"+x.ValidatorRoot[1:]}},
 		func(x *evidence){x.HeightOneCertificateHex=x.HeightTwoCertificateHex},
 		func(x *evidence){x.ClientPublic=x.ServerPublic},
 		func(x *evidence){x.Challenge.Nonce="ffffffffffffffffffffffffffffffff"},
