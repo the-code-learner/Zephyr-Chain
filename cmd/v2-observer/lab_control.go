@@ -51,6 +51,7 @@ func startLabObserverControl(path, dataDir string, obs *bootstrap.Observer) (*la
 		_ = os.Remove(path)
 		return nil, err
 	}
+	recoveredHeight := obs.Runtime.Height
 	mux := http.NewServeMux()
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -59,9 +60,11 @@ func startLabObserverControl(path, dataDir string, obs *bootstrap.Observer) (*la
 		}
 		snapshot, err := obs.Service.LatestSnapshot()
 		if errors.Is(err, v2node.ErrNoSnapshot) {
-			writeObserverStatus(w, http.StatusOK, map[string]any{
-				"height": 0, "qcVerified": false, "isValidator": false,
-			})
+			// A recovered local certified history does NOT make an in-memory
+			// latest snapshot available. Report its verified replayed height
+			// explicitly but fail closed rather than pretending to be at 0.
+			status, body := observerNoLiveSnapshotStatus(recoveredHeight)
+			writeObserverStatus(w, status, body)
 			return
 		}
 		if err != nil || snapshot.Validate() != nil {
@@ -86,4 +89,21 @@ func writeObserverStatus(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+// Local recovered height has been replayed against pinned genesis/QCs
+// by OpenObserver, but is NOT a fresh independent witness checkpoint.
+func observerNoLiveSnapshotStatus(recoveredHeight uint64) (int, map[string]any) {
+	if recoveredHeight == 0 {
+		return http.StatusOK, map[string]any{
+			"height": uint64(0), "qcVerified": false, "isValidator": false,
+		}
+	}
+	return http.StatusServiceUnavailable, map[string]any{
+		"height":                        recoveredHeight,
+		"qcVerified":                    false,
+		"isValidator":                   false,
+		"localCertifiedHistoryReplayed": true,
+		"liveCertificateUnavailable":    true,
+	}
 }
