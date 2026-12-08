@@ -1,6 +1,15 @@
 name: Zephyr GitHub ↔ Kaggle CPU live libp2p WSS SERVER (transport only)
 
 on:
+  # The workflow is intentionally draft-branch-only until the lab is audited.
+  # workflow_dispatch alone requires a workflow file on the default branch;
+  # a deliberately created trigger-file commit permits verified testing
+  # without merging a public devnet experiment into protected main.
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - 'ci/kaggle/launch_wss_probe.trigger'
   workflow_dispatch:
 
 permissions:
