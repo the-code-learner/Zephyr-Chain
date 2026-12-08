@@ -1,0 +1,136 @@
+name: V2 lab signed-QC over real TCP processes (single host)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - '.github/workflows/v2-tcp-signed-qc-lab.yml'
+      - 'scripts/v2-lab-qc-smoke.py'
+      - 'scripts/test_v2_lab_tcp_transport.py'
+  pull_request:
+    paths:
+      - '.github/workflows/v2-tcp-signed-qc-lab.yml'
+      - 'scripts/v2-lab-qc-smoke.py'
+      - 'scripts/test_v2_lab_tcp_transport.py'
+      - 'internal/v2/network/p2p/**'
+      - 'cmd/v2-lab-validator/**'
+      - 'cmd/v2-observer/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-tcp-signed-qc-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tcp-qc:
+    name: ${{ matrix.validators }} real TCP validators, 2-height signed QC (ONE host)
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        validators: [4, 7]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Validate fail-closed lab transport selection
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts             -p 'test_v2_lab_tcp_transport.py' -v
+      - name: Build genuine V2 validator, observer and external verifier
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-validator" ./cmd/v2-lab-validator
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-fixture" ./cmd/v2-lab-fixture
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-observer" ./cmd/v2-observer
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-qc-verify" ./cmd/v2-lab-qc-verify
+          {
+            echo "source_sha=$GITHUB_SHA"
+            echo "runner=$RUNNER_OS/$RUNNER_ARCH"
+            echo "go_version=$(go version)"
+            echo "topology=${{ matrix.validators }} separate V2 OS processes on ONE GitHub hosted VM"
+            echo "transport=libp2p TCP loopback"
+            echo "independent_operators=false"
+            echo "cross_provider_p2p=false"
+            echo "scope=real TCP, real signatures and independently verified QC; not a multi-host devnet"
+            sha256sum "$RUNNER_TEMP/v2-lab-validator" "$RUNNER_TEMP/v2-observer" "$RUNNER_TEMP/v2-lab-qc-verify"
+          } > evidence/environment.txt
+      - name: Cross-process signed QC at heights one and two, pinned TCP identities
+        shell: bash
+        run: |
+          set -euo pipefail
+          PRIVATE_ROOT="$(mktemp -d)"
+          chmod 700 "$PRIVATE_ROOT"
+          trap 'rm -rf "$PRIVATE_ROOT"' EXIT
+          "$RUNNER_TEMP/v2-lab-fixture" -acknowledge-lab-only \
+            -dir "$PRIVATE_ROOT/keys" -validators ${{ matrix.validators }} \
+            > "$PRIVATE_ROOT/manifest.json"
+          python3 scripts/v2-lab-qc-smoke.py \
+            --transport tcp \
+            --binary "$RUNNER_TEMP/v2-lab-validator" \
+            --observer-binary "$RUNNER_TEMP/v2-observer" \
+            --manifest "$PRIVATE_ROOT/manifest.json" \
+            --evidence evidence
+          python3 - <<'PY'
+          import json
+          summary = json.load(open("evidence/v2-four-process-qc-summary.json"))
+          assert summary["transport"] == "tcp"
+          assert summary["physicalHostCount"] == 1
+          assert summary["independentOperators"] is False
+          assert summary["crossProviderP2P"] is False
+          assert summary["certifiedHeights"] == [1, 2]
+          assert summary["allReplicasCommittedSameHeader"] is True
+          assert summary["independentNonvotingObserver"]["qcVerified"] is True
+          PY
+          network="$(jq -er '.networkId' "$PRIVATE_ROOT/manifest.json")"
+          root="$(jq -er '.validatorRoot' "$PRIVATE_ROOT/manifest.json")"
+          for height in 1 2; do
+            if [[ "$height" == "1" ]]; then
+              snap="evidence/v2-height-1-snapshot.json"
+              hash="$(jq -er '.heightOneHeaderHash' evidence/v2-four-process-qc-summary.json)"
+            else
+              snap="evidence/v2-finalized-snapshot.json"
+              hash="$(jq -er '.headerHash' evidence/v2-four-process-qc-summary.json)"
+            fi
+            "$RUNNER_TEMP/v2-lab-qc-verify" \
+              -genesis "$PRIVATE_ROOT/keys/genesis.json" \
+              -snapshot "$snap" \
+              -expected-height "$height" -network-id "$network" \
+              -validator-root "$root" -header-hash "$hash" \
+              > "evidence/tcp-height-${height}-independent-qc.txt" 2>&1
+          done
+          # A valid transcript MUST fail verification under a false
+          # network anchor; a wrong-network certificate is not finality.
+          if "$RUNNER_TEMP/v2-lab-qc-verify" \
+            -genesis "$PRIVATE_ROOT/keys/genesis.json" \
+            -snapshot evidence/v2-finalized-snapshot.json \
+            -expected-height 2 \
+            -network-id "$(printf '%064d' 0)" \
+            -validator-root "$root" \
+            -header-hash "$(jq -er '.headerHash' evidence/v2-four-process-qc-summary.json)" \
+            > evidence/tcp-wrong-network-negative.txt 2>&1; then
+            echo "::error::QC verifier accepted wrong network anchor"
+            exit 1
+          fi
+          echo 'PASS: wrong-network QC negative control rejected' \
+            >> evidence/tcp-wrong-network-negative.txt
+          echo "finished_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> evidence/environment.txt
+      - name: Preserve only public signed certificates and nonsecret diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-tcp-signed-qc-${{ matrix.validators }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
