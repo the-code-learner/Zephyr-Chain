@@ -1,12 +1,9 @@
 name: Zephyr Modal CPU (isolated, source-pinned)
 
 on:
+  # No automatic Modal provider spending on source pushes or pull requests.
+  # Only an explicitly authorized manual invocation is permitted.
   workflow_dispatch:
-  push:
-    branches:
-      - feature/250-pq-dynamic-sharding-foundation
-    paths:
-      - 'ci/modal/zephyr_cpu_lab.py'
 
 permissions:
   contents: read
