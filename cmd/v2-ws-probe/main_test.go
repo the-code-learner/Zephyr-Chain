@@ -38,10 +38,10 @@ func TestProbeChallengeFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, modify := range map[string]func(*challenge){
-		"wrong-sha": func(c *challenge) { c.RunSHA = strings.ToUpper(c.RunSHA) },
+		"wrong-sha":   func(c *challenge) { c.RunSHA = strings.ToUpper(c.RunSHA) },
 		"missing-run": func(c *challenge) { c.RunID = 0 },
-		"bad-nonce": func(c *challenge) { c.Nonce = "1234" },
-		"wrong-kind": func(c *challenge) { c.Kind = "V2_MAINNET" },
+		"bad-nonce":   func(c *challenge) { c.Nonce = "1234" },
+		"wrong-kind":  func(c *challenge) { c.Kind = "V2_MAINNET" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			test := c
