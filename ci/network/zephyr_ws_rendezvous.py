@@ -62,7 +62,10 @@ def find(comments, sha, run_id, now=None):
         raise ValueError("invalid comment response")
     now = time.time() if now is None else now
     for comment in reversed(comments):
-        if not isinstance(comment, dict) or comment.get("user", {}).get("login") != "github-actions[bot]":
+        if not isinstance(comment, dict):
+            continue
+        actor = comment.get("user")
+        if not isinstance(actor, dict) or actor.get("login") != "github-actions[bot]":
             continue
         body = comment.get("body")
         if not isinstance(body, str) or not body.startswith(PREFIX):
