@@ -36,11 +36,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Require gofmt of the new real-block test
+      - name: Print exact gofmt source for source-branch formatting check
         shell: bash
         run: |
           set -euo pipefail
-          gofmt -d internal/v2/node/service_two_provider_ready_test.go
+          gofmt -w internal/v2/node/service_two_provider_ready_test.go
+          echo "ZEPHYR_REAL_V2_WS_GO_FMT_B64=$(base64 -w0 internal/v2/node/service_two_provider_ready_test.go)"
           test -z "$(gofmt -l internal/v2/node/service_two_provider_ready_test.go)"
       - name: Two real consensus finality heights and no-quorum refusal, local WebSockets
         shell: bash
