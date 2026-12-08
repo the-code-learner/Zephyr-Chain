@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real, same-host V2 QUIC 4/7-process finalized QC lab; not production."""
+"""Real same-host V2 QUIC or TCP 4/7-process signed QC lab; not production."""
 import argparse
 import http.client
 import json
@@ -43,11 +43,30 @@ def ready(proc, timeout=45):
     return json.loads(line)
 
 
-def endpoint(info):
+def endpoint(info, transport="quic"):
+    """Fail closed: do not accidentally report QUIC proof as a TCP result."""
+    if transport not in ("quic", "tcp"):
+        raise ValueError("unapproved lab transport")
+    prefix = "/ip4/127.0.0.1/tcp/" if transport == "tcp" else "/ip4/127.0.0.1/udp/"
     for address in info["addresses"]:
-        if address.startswith("/ip4/127.0.0.1/udp/"):
-            return address
-    raise AssertionError(f"missing loopback-pinned QUIC multiaddr: {info}")
+        if not isinstance(address, str) or not address.startswith(prefix):
+            continue
+        if transport == "quic" and "/quic-v1/p2p/" not in address:
+            continue
+        if transport == "tcp" and "/p2p/" not in address:
+            continue
+        return address
+    raise AssertionError(f"missing pinned loopback {transport} multiaddr: {info}")
+
+
+def listen_for_node(node, transport):
+    if transport == "tcp":
+        # Restrict listening to loopback; real multi-provider ingress is NOT
+        # part of this test. Each OS process still owns its own TCP socket.
+        return "/ip4/127.0.0.1/tcp/0"
+    if transport == "quic":
+        return node["listen"]
+    raise ValueError("unsupported transport")
 
 
 def main():
@@ -56,6 +75,8 @@ def main():
     parser.add_argument("--observer-binary", required=True)
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--evidence", required=True)
+    parser.add_argument("--transport", choices=("quic", "tcp"), default="quic",
+                        help="lab-only loopback transport; default preserves QUIC CI")
     args = parser.parse_args()
     evidence = Path(args.evidence)
     evidence.mkdir(parents=True, exist_ok=True)
@@ -80,7 +101,7 @@ def main():
                 "-data-dir", node["dataDir"],
                 "-signing-journal-dir", node["journalDir"],
                 "-private-key-der", node["keyFile"],
-                "-listen", node["listen"],
+                "-listen", listen_for_node(node, args.transport),
                 "-lab-control-socket", socket_path,
             ]
             log = (evidence / f'qc-node-{node["index"]:02d}.stderr.log').open("w")
@@ -107,7 +128,8 @@ def main():
             "-expected-network-id", fixture["networkId"],
             "-expected-validator-root", fixture["validatorRoot"],
             "-data-dir", observer_dir,
-            "-listen", "/ip4/127.0.0.1/udp/0/quic-v1",
+            "-listen", ("/ip4/127.0.0.1/tcp/0" if args.transport == "tcp"
+                        else "/ip4/127.0.0.1/udp/0/quic-v1"),
             "-lab-control-socket", observer_socket,
         ], stdout=subprocess.PIPE, stderr=observer_log, text=True, bufsize=1)
         observer_info = ready(observer)
@@ -115,14 +137,14 @@ def main():
         assert observer_info["networkId"] == fixture["networkId"]
         assert observer_info["validatorRoot"] == fixture["validatorRoot"]
         assert observer_info["peerId"] not in {info["peerId"] for info in infos}
-        observer_address = endpoint(observer_info)
+        observer_address = endpoint(observer_info, args.transport)
         code, starting_observer = control(observer_socket, "GET", "/status")
         assert code == 200 and starting_observer == {
             "height": 0, "qcVerified": False, "isValidator": False
         }, (code, starting_observer)
 
         sockets = [str(Path(node["dataDir"]) / "lab-control.sock") for node in nodes]
-        addresses = [endpoint(info) for info in infos]
+        addresses = [endpoint(info, args.transport) for info in infos]
         for i, socket_path in enumerate(sockets):
             peers = [address for j, address in enumerate(addresses) if i != j] + [observer_address]
             status, result = control(socket_path, "POST", "/connect", {"peers": peers})
@@ -130,7 +152,8 @@ def main():
 
         # Negative case: no anonymous peers without /p2p identity proof.
         status, _ = control(sockets[0], "POST", "/connect",
-                            {"peers": ["/ip4/127.0.0.1/udp/19001/quic-v1"]})
+                            {"peers": [("/ip4/127.0.0.1/tcp/19001" if args.transport == "tcp"
+                                       else "/ip4/127.0.0.1/udp/19001/quic-v1")]})
         assert status == 400, "unbound peer address admitted"
 
         certified_by_height = {}
@@ -192,7 +215,14 @@ def main():
             json.dump(certified["snapshot"], f, sort_keys=True)
         with (evidence / "v2-four-process-qc-summary.json").open("w") as f:
             json.dump({
-                "scope": f"{count} libp2p QUIC validator OS processes on ONE GitHub runner; real signed QC; no independent provider",
+                "scope": (
+                    f"{count} libp2p {args.transport.upper()} validator OS processes "
+                    "on ONE GitHub runner; real signed QC; no independent provider"
+                ),
+                "transport": args.transport,
+                "physicalHostCount": 1,
+                "independentOperators": False,
+                "crossProviderP2P": False,
                 "validatorCount": count,
                 "minimumQuorumVotes": quorum,
                 "commit": "use workflow artifact exact SHA",
@@ -216,7 +246,7 @@ def main():
                 },
                 "signedQCExternalVerifierRequired": True,
             }, f, indent=2, sort_keys=True)
-        print(f"PASS: {count} V2 validators plus nonvoting observer finalized SAME signed-QC headers at heights 1 and 2")
+        print(f"PASS: {count} V2 {args.transport.upper()} validator OS processes plus nonvoting observer finalized SAME signed-QC headers at heights 1 and 2 on ONE host")
     finally:
         if observer is not None and observer.poll() is None:
             observer.terminate()
