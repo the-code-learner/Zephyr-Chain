@@ -116,27 +116,12 @@ func TestPinnedPublicCheckpointRejectsUnreviewedBytesEvenWithMatchingDigest(t *t
 
 func TestPinnedPublicCheckpointRejectsWorldReadableSymlinkAndPathSwaps(t *testing.T) {
 	path, _, sha, network, validatorRoot := testLabCheckpoint(t)
-	for name, mutate := range map[string]func(t *testing.T){
-		"file world readable": func(t *testing.T) {
-			if err := os.Chmod(path, 0644); err != nil { t.Fatal(err) }
-		},
-		"parent group readable": func(t *testing.T) {
-			if err := os.Chmod(filepath.Dir(path), 0750); err != nil { t.Fatal(err) }
-		},
-		"symlinked source file": func(t *testing.T) {
-			old := path + ".real"
-			if err := os.Rename(path, old); err != nil { t.Fatal(err) }
-			if err := os.Symlink(old, path); err != nil { t.Fatal(err) }
-		},
+	for _, name := range []string{
+		"file world readable", "parent group readable", "symlinked source file",
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Independent fixture per adversarial case avoids mutating other tests.
-			local, data, digest, net, root := testLabCheckpoint(t)
-			_ = data
-			_ = digest
-			_ = net
-			_ = root
-			// Each mutation closure needs the correct local fixture path.
+			local, _, _, _, _ := testLabCheckpoint(t)
 			switch name {
 			case "file world readable":
 				if err := os.Chmod(local, 0644); err != nil { t.Fatal(err) }
@@ -146,7 +131,6 @@ func TestPinnedPublicCheckpointRejectsWorldReadableSymlinkAndPathSwaps(t *testin
 				old := local + ".real"
 				if err := os.Rename(local, old); err != nil { t.Fatal(err) }
 				if err := os.Symlink(old, local); err != nil { t.Fatal(err) }
-			default: mutate(t)
 			}
 			if _, err := loadPinnedCheckpoint(local, sha, network, validatorRoot);
 				!errors.Is(err, errPinnedCheckpoint) {
@@ -160,5 +144,38 @@ func TestPinnedPublicCheckpointRejectsWorldReadableSymlinkAndPathSwaps(t *testin
 			!errors.Is(err, errPinnedCheckpoint) {
 			t.Fatalf("noncanonical checkpoint location accepted: %s", bad)
 		}
+	}
+}
+
+func TestOperatorPinnedCheckpointMustStayOutsideMutableState(t *testing.T) {
+	workspace := t.TempDir()
+	dataDir := filepath.Join(workspace, "mutable-v2-state")
+	externalDir := filepath.Join(workspace, "operator-public-floor")
+	if err := os.Mkdir(dataDir, 0700); err != nil { t.Fatal(err) }
+	if err := os.Mkdir(externalDir, 0700); err != nil { t.Fatal(err) }
+	checkpoint := filepath.Join(externalDir, "checkpoint.json")
+	if !trustedCheckpointOutsideMutableState(dataDir, checkpoint) {
+		t.Fatal("separately placed public checkpoint rejected")
+	}
+	internal := filepath.Join(dataDir, "hidden", "checkpoint.json")
+	if trustedCheckpointOutsideMutableState(dataDir, internal) {
+		t.Fatal("mutable rollback tree could replace its own trust input")
+	}
+	if trustedCheckpointOutsideMutableState(dataDir, filepath.Join(dataDir, "checkpoint.json")) {
+		t.Fatal("same directory accepted as independent checkpoint")
+	}
+	if trustedCheckpointOutsideMutableState("relative", checkpoint) {
+		t.Fatal("nonabsolute mutable directory accepted")
+	}
+	symlinkDir := filepath.Join(workspace, "alias-data")
+	if err := os.Symlink(dataDir, symlinkDir); err != nil { t.Fatal(err) }
+	if trustedCheckpointOutsideMutableState(dataDir, filepath.Join(symlinkDir, "checkpoint.json")) {
+		t.Fatal("symlinked external checkpoint parent resolved INSIDE mutable state")
+	}
+	// The signer bootstrap allows a first-run empty dataDir whose parent
+	// already exists. That path is still compared canonically.
+	if err := os.Remove(dataDir); err != nil { t.Fatal(err) }
+	if !trustedCheckpointOutsideMutableState(dataDir, checkpoint) {
+		t.Fatal("first-boot mutable dir falsely rejected")
 	}
 }
