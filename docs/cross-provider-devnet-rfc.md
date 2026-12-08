@@ -214,6 +214,33 @@ The actual V2 validator bootstrap already supports a **separately located local 
 
 **Security boundary:** an operator able to roll back both the mutable directory **and the local anchor file** can defeat a single-host high-water. A copied signing key with an independent journal is another unproven custody boundary. Therefore this stage is **NOT** globally monotonic custody, cross-provider rollback fencing, genuine adversarial 4/7 multi-host BFT, certified view-change or mainnet GO. #211/#226/#54/#55/#42 remain OPEN.
 
+## Stage B8: coupled LOCAL state + anchor rollback versus a SHA-pinned PUBLIC checkpoint — VERIFIED ONE-HOST PASS (2026-12-08)
+
+Stage B7 demonstrated that a separately *located* but owner-controlled local `FinalityAnchorStore` can fence an old mutable state directory while the local high-water file survives. The stronger attack rolls back **BOTH the fully coherent local certified history and the high-water file**, so their mutually matching height-three state would otherwise erase local proof of the finalized height-four successor.
+
+This stage connects the already-existing `bootstrap.Config.TrustedCheckpoint` / `Runtime.RecoverCertifiedHistoryWithCheckpoint` ancestor check to the strictly gated lab-only validator CLI using `-trusted-checkpoint-json <absolute-file>` AND `-trusted-checkpoint-sha256 <64-lower-hex>`. The new `cmd/v2-lab-validator/trusted_checkpoint.go` requires a canonical byte-exact public JSON object containing `headerHash`, `height`, `networkId` and `validatorRoot`; its SHA-256 must match the operator's separately supplied pin. The reader rejects duplicate/unknown JSON members, whitespace or encoding changes, missing/zero hash or height, incorrect genesis network/roster, oversized input, unsafe relative/symlinked/world-readable file or parent, and a checkpoint physically inside the mutable state/backup directory. This is an **untrusted input parser and deterministic trust-parameter contract**, not an independent authentication authority.
+
+`scripts/v2-lab-qc-smoke.py --fault-injection --restart-recovery --abrupt-crash-recovery --rollback-proof --coupled-anchor-rollback-proof --external-anchor-root <private-dir>` drives the following on ONE GitHub Actions VM per job:
+
+1. Generate separate protected P-256 signer keys/journals and run 4 or 7 authentic V2 validator OS processes plus an independent *nonvoting* observer over TCP or QUIC. Obtain real signed-QC commits h1/h2, provoke a below-quorum h3 failure and restore exactly pinned peers to certify h3.
+2. SIGKILL one real signer, snapshot its coherent h3 mutable state and local h3 high-water **while that owner process is dead**, then restart with identical key/journal/libp2p PeerID; verify recovered h3 as local-only, HTTP 503 not a fresh QC. Form a real signed h4 QC **containing that restarted key's vote**, confirmed by all validators, the nonvoting observer and a separate Go QC verifier. Independently refuse forged h4 QCs with fewer than 2/3+1 signatures.
+3. Produce an owner-only public h4 checkpoint JSON and compute its exact SHA-256 *outside the mutable state directory*. This lab controls that trust pin on the same VM; **no independent remote operator/provider has attested it**.
+4. Force a SECOND SIGKILL; revert BOTH the complete mutable state directory and its separately located but LOCAL high-water file to the exact earlier h3 versions. Keep only the public h4 checkpoint and SHA pin outside the rollback tree. Retry the original exact-source signer with `-trusted-checkpoint-json` and `-trusted-checkpoint-sha256`. Its certified-history replay MUST fail specifically with `ErrFinalityCheckpoint` (`untrusted or unproven external finalized checkpoint`), not an unrelated process/parse error or a 0-height false green. The receipt explicitly records **local state h3, local anchor h3, out-of-band public pin h4** and NO remote authentication.
+5. The public artifacts contain only signed QC snapshots, digest-bound public receipt, the refusal event and nonsecret provenance. Private signer DER files, journals, mutable state snapshots and any provider credential are NOT uploaded.
+
+[Source-built Go checkpoint admission preflight #48181992180](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48181992180) **COMPLETED/SUCCESS**, including adversarial canonicality, malformed input, symlink, permissions and first-boot parent checks. The matching source Go files were then gofmt-normalized on the branch by atomic commit `102e4dee858f05ad914af80ed7e142e7761485df` (format-only changes).
+
+[Real 4/7×TCP/QUIC coupled rollback workflow #48181992256](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48181992256) **COMPLETED/SUCCESS 4/4** on the PR's test merge snapshot, with source branch at `6c74160bf3ef6a42fef14516d0348df157da71b0` prior to the later gofmt-only normalization:
+
+| Actual validator OS processes | Transport | Public artifact ID | Accepted result |
+| --- | --- | --- | --- |
+| 4 | TCP | `16228027097` | both local h3 state+anchor rolled back; pinned h4 ancestor refused |
+| 4 | QUIC | `16228480077` | same |
+| 7 | TCP | `16228290306` | same |
+| 7 | QUIC | `16227116590` | same |
+
+The owner-controlled trust input **is not a remotely attested freshness guarantee**. In fact, the negative Go tests explicitly show that an operator who changes the canonical checkpoint and also supplies a matching replacement SHA can choose an earlier valid height; no local checksum can distinguish such a malicious rollback without a separately maintained monotonic trust root. **NOT proven:** independent distributed witness/HSM custody, globally monotonic remote floor, operator key isolation, rollback of the trusted pin or whole physical VM, multi-round certified BFT unlocking, live multi-operator 4/7 quorum or mainnet GO. #211/#226/#54/#55/#42 remain OPEN. The two-provider Kaggle/GH V2 h1/h2 finality test (B3) and this same-host 4/7 crash test are separate exercises, not a proof of 4/7 signer independence.
+
 ## Stage B: remaining independently operated cross-provider network and BFT requirements
 
 1. Deploy a **new Zephyr-only ephemeral TCP relay/bootnode** on Modal's enabled secondary workspace via the existing Cloudflare-side/Modal-side authorized provider integration. Do **not** put provider credentials in this public GitHub repository. Require app identity, immutable source/manifest SHA, no cross-project borrowing, runtime/parallelism ceilings and a prechecked cost reserve.
