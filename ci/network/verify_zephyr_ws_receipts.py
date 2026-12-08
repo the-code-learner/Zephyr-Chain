@@ -11,7 +11,10 @@ import json
 from pathlib import Path
 import re
 import sys
-from . import zephyr_ws_rendezvous as rendezvous
+if __package__:
+    from . import zephyr_ws_rendezvous as rendezvous
+else:
+    import zephyr_ws_rendezvous as rendezvous
 
 EXPECTED_RECEIPT_FIELDS = {
     "kind", "status", "scope", "run_sha", "run_id", "network_id",
@@ -94,11 +97,6 @@ def main():
 
 if __name__ == "__main__":
     try:
-        # Valid for both package and direct-file CLI execution.
-        if not __package__:
-            import os
-            sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-            from network import zephyr_ws_rendezvous as rendezvous
         main()
     except (ValueError, KeyError, TypeError, OSError) as exc:
         print("WSS proof rejected:", exc, file=sys.stderr)
