@@ -1,0 +1,52 @@
+name: Zephyr Kaggle CPU independent receipt proof
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - 'ci/kaggle/verify_zephyr_cpu_log.py'
+      - '.github/workflows/zephyr-kaggle-cpu-proof.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-kaggle-cpu-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-pinned-provider-receipt:
+    name: Authenticated Kaggle CPU log and 5-test receipt check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      KAGGLE_USERNAME: ${{ vars.KAGGLE_USERNAME }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Fetch exact private Zephyr Kaggle notebook logs (read only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$KAGGLE_API_TOKEN" || -z "$KAGGLE_USERNAME" ]]; then
+            echo "::error::Missing Kaggle secret/username (never put tokens into logs)"
+            exit 1
+          fi
+          if [[ "$KAGGLE_USERNAME" != "itsameeee" ]]; then
+            echo "::error::Kaggle account mismatch for approved Zephyr notebook"
+            exit 1
+          fi
+          python -m pip install --disable-pip-version-check 'kaggle>=1.7,<2'
+          kernel="$KAGGLE_USERNAME/mcp-zephyr-pq-cpu-smoke-dec08a"
+          kaggle kernels status "$kernel"
+          kaggle kernels logs "$kernel" > "$RUNNER_TEMP/zephyr-kaggle-authenticated.log"
+          python ci/kaggle/verify_zephyr_cpu_log.py \
+            --approved-sha ae06bbf4fea74e2f04e47e52e7113fc98459f9ba \
+            --log "$RUNNER_TEMP/zephyr-kaggle-authenticated.log"
