@@ -112,7 +112,44 @@ Success for this Stage B1 has proved **real two-provider libp2p WSS transport** 
 
 **Next stage B3 acceptance:** instantiate real independent V2 validator processes using protected per-host signer custody and a *shared independently pinned public genesis*, use real consensus proposals, certified `GlobalHeader` and `Runtime.Commit` for two consecutive heights over source-/PeerID-bound libp2p WSS on GitHub and Kaggle, verify on a separate non-voting observer, prove no quorum after a provider disappears, perform restart/journal recovery and fault injection. Distinguish such a controlled devnet from independently managed mainnet validators or a formal BFT audit.
 
-## Stage B: cross-provider TCP/WSS and distributed signed V2 consensus (not yet run)
+## Stage B3: LIVE two-provider real Protocol V2 signed empty-block finality — VERIFIED PASS (2026-12-08)
+
+**Acceptance is actual V2 `Runtime.Commit` on two separately executed cloud hosts, not merely a signed synthetic hash.** Both ephemeral validators generate their P-256 voting keys locally and execute real V2 empty-shard `GlobalHeader`, signed proposals, signed votes, QCs and `Runtime.Commit` at heights 1 and 2, using an authenticated libp2p WSS stream and an ephemeral Cloudflare Quick Tunnel. The genesis roster was recomputed from independently generated public keys on both hosts. This remains a deliberately restricted **two-key, two-provider lab**; it is not independently operated validator custody, BFT certified unlock, a tested history restore, real transaction throughput or mainnet readiness.
+
+- Source SHA: `ba6b7aee974e6247afc4e6ee869010a47c592666`, the *exact shared source* used by the GitHub/Kaggle live server and Kaggle CPU notebook.
+- [GitHub two-host signing/finality server #48174429748](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48174429748) produced an actual nonsecret two-height signed V2 receipt; a Kaggle CPU notebook under the guarded Zephyr D1 project ran independently from the approved immutable SHA and produced a matching public-genesis receipt. The job used zero GPU reservation; no provider credentials were copied into the Zephyr repository and Cortex was not modified.
+- [Independent real V2 two-block finality verifier #48175012557](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48175012557) **COMPLETED/SUCCESS** with 7/7 adversarial receipt tests. The verifier obtained authenticated Kaggle notebook stdout and the exact GitHub server artifact, independently rebuilt the *source-pinned* Go V2 verifier, and verified both real headers/QCs plus parent linkage. Final `ZEPHYR_TWO_PROVIDER_V2_REAL_TWO_BLOCK_FINALITY_VERIFIED_JSON`: `kind=ZEPHYR_TWO_PROVIDER_V2_REAL_TWO_BLOCK_FINALITY_PROOF_V1`, `status=PASS`, `provider_count=2`, `height_count=2`, `finalized_blocks=2`, `exact_source_v2_cryptographic_finality_verified=true`, `no_quorum_verified=true`, `durable_block_recovery_proven=false`, `independent_operator_custody=false`. External proof artifact **`16224830727`**.
+- Authenticated Kaggle stdout SHA-256 `3cc4850c914b1a8fc4219265a83c3c1eddcedc7b7ccd40c9b533ca30bc39fb6f`; authenticated GitHub proof artifact SHA-256 `8127355ca3c35ca68e79ea9ae7011b95a87f5e637f3cf7f4b4ee6045d55a5339`.
+- Negative controls included loss of the other provider's 2-of-2 vote, forged parent linkage, replayed height-one certificate at height two, wrong source/run/genesis and fake provider stdout. Such failures were refused without a finalized claim.
+
+**NOT proven:** independent long-term signing custody, durability across physical restart/crash, an operational 4/7-provider validator committee, malicious proposer BFT view change, checkpoint witness monotonicity, sustained TPS, or PQ integration. Mainnet #42 remains NO-GO; P0 #211 and #226 remain open.
+
+## Stage B4: scheduled-proposer quorum loss and signed height-three recovery — ONE HOST, VERIFIED PASS (2026-12-08)
+
+New `scripts/v2-lab-qc-smoke.py --fault-injection` drives genuinely separate **4 or 7 V2 validator OS processes** (one protected P-256 signer journal per process) on a **single GitHub Actions host**, plus a separate nonvoting observer. For both TCP and QUIC, this is a real signed Protocol V2 QC and state transition test, but **not** a physical-host partition or cross-provider operator test.
+
+1. Finalize and externally verify real signed QCs at heights 1 and 2, including the independent observer.
+2. Independently query every validator's exact scheduled proposer for height 3, and restrict *only that proposer* to an explicit peer allowlist of `quorum-2` remote voters: **maximum possible signatures including self is `quorum-1`** (4 validators → threshold 3, max 2; 7 validators → threshold 5, max 4).
+3. Call the real lab validator `POST /propose`: the genuine signed voting path **must return HTTP 503 `ErrNoQuorum`**. Every replica and the nonvoting observer must stay on certified height 2; the failed attempt must not produce any finalized height-3 block.
+4. Restore the exact previously pinned remote validator+observer peer identities. Retry the **same height and round**: the durable signer journal must allow only its previously persisted *same target*, while the other validators re-sign that same target. Require a real >2/3 signed height-3 QC, all replicas converging to the same header and the observer independently verifying the recovered commit.
+5. A separately built `cmd/v2-lab-qc-verify` must accept heights **1, 2 and 3**, but reject a mutated height-3 certificate containing only `quorum-1` signatures. Public evidence includes `v2-quorum-loss-recovery.json`, `v2-height-3-recovered-snapshot.json`, and the positive/negative verifier outputs.
+
+[New workflow #48175683646](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48175683646), exact source `b208fa721ad065b53db2cdb4a1c91581f9f5355e`, **COMPLETED/SUCCESS, 4/4 matrix jobs**:
+
+| Real validator OS processes | Transport | GitHub artifact ID | Evidence |
+| --- | --- | --- | --- |
+| 4 | TCP | `16224332125` | no quorum, signed height 3 on restored peers, external QC and negative control PASS |
+| 4 | QUIC | `16224671493` | same |
+| 7 | TCP | `16224901080` | same |
+| 7 | QUIC | `16223894223` | same |
+
+The physical host count and provider count remain **1** for each matrix job; all evidence explicitly records `crossProviderConsensus=false`, `certifiedBFTUnlockImplemented=false` and `independentOperators=false`. The process peer allowlist simulates vote unavailability: **no real network impairment, crash/restart or adversarial cross-provider partition was injected**.
+
+### Restart-status correctness tranche (pending exact-head checks)
+
+`cmd/v2-lab-validator/control.go` and `cmd/v2-observer/lab_control.go` previously returned a misleading live `height=0` on a restarted process after `OpenObserver` had successfully QC-replayed its durable certified history, because no in-memory `LatestSnapshot` existed yet. The updated read-only **Unix-socket-only** controls now report HTTP **503** with the exact *locally replayed* height, `qcVerified=false`, `localCertifiedHistoryReplayed=true` and `liveCertificateUnavailable=true`. No live QC or external witness freshness is inferred. New Go tests check both the validator and nonvoting observer contracts. This is a conservative reporting fix, **not** proof of recovery after an independently witnessed machine failure.
+
+## Stage B: remaining independently operated cross-provider network and BFT requirements
 
 1. Deploy a **new Zephyr-only ephemeral TCP relay/bootnode** on Modal's enabled secondary workspace via the existing Cloudflare-side/Modal-side authorized provider integration. Do **not** put provider credentials in this public GitHub repository. Require app identity, immutable source/manifest SHA, no cross-project borrowing, runtime/parallelism ceilings and a prechecked cost reserve.
 2. Establish two authenticated, **outbound TCP** connections to the relay: a short-lived GitHub Actions client and a Kaggle CPU client with Internet. The relay is a **transport-only** node and must never carry voting power or custody validators' keys. Use exact trusted PeerIDs, NetworkID and bounded protocol frames; reject replay, invalid peer, wrong network and excessive traffic.
