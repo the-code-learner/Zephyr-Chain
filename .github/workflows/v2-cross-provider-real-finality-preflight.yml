@@ -60,6 +60,11 @@ jobs:
           CGO_ENABLED=0 go build -trimpath \
             -o "$RUNNER_TEMP/zephyr-v2-real-two-host-finality" ./cmd/v2-cross-provider-finality
           test -s "$RUNNER_TEMP/zephyr-v2-real-two-host-finality"
+      - name: Record immutable local lab revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "ZEPHYR_V2_REAL_LOCAL_LAB_SOURCE_SHA=$GITHUB_SHA"
       - name: Explicit source scope
         run: |
           echo 'Real GlobalHeader, state execution and Runtime.Commit on ONE GitHub VM.'
