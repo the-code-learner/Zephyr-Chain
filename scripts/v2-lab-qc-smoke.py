@@ -269,11 +269,14 @@ def reject_full_directory_rollback_with_external_anchor(
         command, capture_output=True, text=True, timeout=30, check=False)
     if attempt.returncode == 0 or attempt.stdout.strip():
         raise AssertionError("coherent local history rollback started untrusted validator")
+    # Specifically bind the refusal to the external high-water ancestor,
+    # rather than accepting an unrelated bad path, parse error or journal
+    # lock failure as an antirollback proof.
+    expected = "untrusted or unproven external finalized checkpoint"
     if ("v2 lab validator startup refused:" not in attempt.stderr or
-            not any(term in attempt.stderr.lower() for term in
-                    ("anchor", "certified", "recovery"))):
+            expected not in attempt.stderr.lower()):
         raise AssertionError(
-            "rollback refused for an unrelated error, not verified high-water anchor: " +
+            "rollback was not denied by its independent local checkpoint floor: " +
             attempt.stderr[-400:])
     return {
         "kind": "ZEPHYR_V2_LAB_LOCAL_EXTERNAL_ANCHOR_ROLLBACK_FENCE_V1",
