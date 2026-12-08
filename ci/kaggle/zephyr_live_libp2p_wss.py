@@ -239,7 +239,9 @@ def wait_for_runner(source_sha, fetcher=fetch_limited, window=MAX_WAIT_SECONDS):
     raise RuntimeError("no live exact-SHA GitHub WSS peer within bounded interval")
 
 
-def compile_probe(source_sha, root, fetcher=fetch_limited):
+def compile_probe(source_sha, root, fetcher=fetch_limited, target="./cmd/v2-ws-probe"):
+    if target not in ("./cmd/v2-ws-probe", "./cmd/v2-cross-provider-votes"):
+        raise ValueError("unapproved signed-vote lab executable")
     root = Path(root)
     source = root / "source"
     source.mkdir(mode=0o700)
@@ -262,7 +264,7 @@ def compile_probe(source_sha, root, fetcher=fetch_limited):
                GOPROXY="https://proxy.golang.org", GOSUMDB="sum.golang.org",
                GOCACHE=str(root / "go-build-cache"))
     built = subprocess.run(
-        [go_tool, "build", "-trimpath", "-o", binary, "./cmd/v2-ws-probe"],
+        [go_tool, "build", "-trimpath", "-o", binary, target],
         cwd=source, env=env, capture_output=True, text=True, timeout=360,
         check=False,
     )
