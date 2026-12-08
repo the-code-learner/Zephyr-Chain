@@ -48,6 +48,25 @@ jobs:
         run: |
           set -euo pipefail
           go test ./cmd/v2-cross-provider-finality -run '^Test' -count=1 -timeout=90s -v
+      - name: Race detector for two concurrent libp2p V2 finality clients
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -race ./cmd/v2-cross-provider-finality \
+            -run '^TestRealV2TwoHeightCrossHostDriverRoundTripLocalWSS
+        shell: bash
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -trimpath \
+            -o "$RUNNER_TEMP/zephyr-v2-real-two-host-finality" ./cmd/v2-cross-provider-finality
+          test -s "$RUNNER_TEMP/zephyr-v2-real-two-host-finality"
+      - name: Explicit source scope
+        run: |
+          echo 'Real GlobalHeader, state execution and Runtime.Commit on ONE GitHub VM.'
+          echo 'No Kaggle compute, no independent operator/signer custody or blockchain mainnet.'
+          echo 'The cross-provider signed finality test must be independently authenticated later.'
+ \
+            -count=2 -timeout=90s -v
       - name: Build exact source binary, no provider credentials
         shell: bash
         run: |
