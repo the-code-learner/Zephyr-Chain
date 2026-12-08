@@ -46,10 +46,10 @@ func TestPinnedPublicCheckpointRequiresCanonicalDigestAndExactTrustAnchor(t *tes
 		t.Fatalf("valid exactly source-pinned operator checkpoint rejected: %#v %v", got, err)
 	}
 	for name, modify := range map[string]func(*pinnedPublicCheckpoint){
-		"wrong network": func(p *pinnedPublicCheckpoint) { p.NetworkID = (types.NetworkID{9}).String() },
-		"wrong roster": func(p *pinnedPublicCheckpoint) { p.ValidatorRoot = (types.Hash{9}).String() },
-		"zero height": func(p *pinnedPublicCheckpoint) { p.Height = 0 },
-		"zero header": func(p *pinnedPublicCheckpoint) { p.HeaderHash = (types.Hash{}).String() },
+		"wrong network":    func(p *pinnedPublicCheckpoint) { p.NetworkID = (types.NetworkID{9}).String() },
+		"wrong roster":     func(p *pinnedPublicCheckpoint) { p.ValidatorRoot = (types.Hash{9}).String() },
+		"zero height":      func(p *pinnedPublicCheckpoint) { p.Height = 0 },
+		"zero header":      func(p *pinnedPublicCheckpoint) { p.HeaderHash = (types.Hash{}).String() },
 		"uppercase header": func(p *pinnedPublicCheckpoint) { p.HeaderHash = "A" + p.HeaderHash[1:] },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -85,13 +85,11 @@ func TestPinnedPublicCheckpointRejectsUnreviewedBytesEvenWithMatchingDigest(t *t
 		sum := sha256.Sum256(bad)
 		if !bytes.Equal(bad, bytes.Replace(raw, []byte(`"height":4`), []byte(`"height":3`), 1)) {
 			// Tampered but re-pinned noncanonical or incomplete bytes MUST fail.
-			if _, err := decodePinnedCheckpoint(bad, hex.EncodeToString(sum[:]), network, root);
-				!errors.Is(err, errPinnedCheckpoint) {
+			if _, err := decodePinnedCheckpoint(bad, hex.EncodeToString(sum[:]), network, root); !errors.Is(err, errPinnedCheckpoint) {
 				t.Fatalf("unreviewed or ambiguous canonical checkpoint accepted: %q", bad[:min(len(bad), 96)])
 			}
 		}
-		if _, err := decodePinnedCheckpoint(bad, good, network, root);
-			!errors.Is(err, errPinnedCheckpoint) {
+		if _, err := decodePinnedCheckpoint(bad, good, network, root); !errors.Is(err, errPinnedCheckpoint) {
 			t.Fatal("digest mismatch accepted: operators could swap checkpoint bytes")
 		}
 	}
@@ -124,24 +122,30 @@ func TestPinnedPublicCheckpointRejectsWorldReadableSymlinkAndPathSwaps(t *testin
 			local, _, _, _, _ := testLabCheckpoint(t)
 			switch name {
 			case "file world readable":
-				if err := os.Chmod(local, 0644); err != nil { t.Fatal(err) }
+				if err := os.Chmod(local, 0644); err != nil {
+					t.Fatal(err)
+				}
 			case "parent group readable":
-				if err := os.Chmod(filepath.Dir(local), 0750); err != nil { t.Fatal(err) }
+				if err := os.Chmod(filepath.Dir(local), 0750); err != nil {
+					t.Fatal(err)
+				}
 			case "symlinked source file":
 				old := local + ".real"
-				if err := os.Rename(local, old); err != nil { t.Fatal(err) }
-				if err := os.Symlink(old, local); err != nil { t.Fatal(err) }
+				if err := os.Rename(local, old); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(old, local); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if _, err := loadPinnedCheckpoint(local, sha, network, validatorRoot);
-				!errors.Is(err, errPinnedCheckpoint) {
+			if _, err := loadPinnedCheckpoint(local, sha, network, validatorRoot); !errors.Is(err, errPinnedCheckpoint) {
 				t.Fatalf("insecure source accepted: %s %v", name, err)
 			}
 		})
 	}
 	// A path which is not an immutable absolute canonical file must refuse.
 	for _, bad := range []string{"checkpoint.json", "", path + "/../checkpoint.json"} {
-		if _, err := loadPinnedCheckpoint(bad, sha, network, validatorRoot);
-			!errors.Is(err, errPinnedCheckpoint) {
+		if _, err := loadPinnedCheckpoint(bad, sha, network, validatorRoot); !errors.Is(err, errPinnedCheckpoint) {
 			t.Fatalf("noncanonical checkpoint location accepted: %s", bad)
 		}
 	}
@@ -151,8 +155,12 @@ func TestOperatorPinnedCheckpointMustStayOutsideMutableState(t *testing.T) {
 	workspace := t.TempDir()
 	dataDir := filepath.Join(workspace, "mutable-v2-state")
 	externalDir := filepath.Join(workspace, "operator-public-floor")
-	if err := os.Mkdir(dataDir, 0700); err != nil { t.Fatal(err) }
-	if err := os.Mkdir(externalDir, 0700); err != nil { t.Fatal(err) }
+	if err := os.Mkdir(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(externalDir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	checkpoint := filepath.Join(externalDir, "checkpoint.json")
 	if !trustedCheckpointOutsideMutableState(dataDir, checkpoint) {
 		t.Fatal("separately placed public checkpoint rejected")
@@ -168,13 +176,17 @@ func TestOperatorPinnedCheckpointMustStayOutsideMutableState(t *testing.T) {
 		t.Fatal("nonabsolute mutable directory accepted")
 	}
 	symlinkDir := filepath.Join(workspace, "alias-data")
-	if err := os.Symlink(dataDir, symlinkDir); err != nil { t.Fatal(err) }
+	if err := os.Symlink(dataDir, symlinkDir); err != nil {
+		t.Fatal(err)
+	}
 	if trustedCheckpointOutsideMutableState(dataDir, filepath.Join(symlinkDir, "checkpoint.json")) {
 		t.Fatal("symlinked external checkpoint parent resolved INSIDE mutable state")
 	}
 	// The signer bootstrap allows a first-run empty dataDir whose parent
 	// already exists. That path is still compared canonically.
-	if err := os.Remove(dataDir); err != nil { t.Fatal(err) }
+	if err := os.Remove(dataDir); err != nil {
+		t.Fatal(err)
+	}
 	if !trustedCheckpointOutsideMutableState(dataDir, checkpoint) {
 		t.Fatal("first-boot mutable dir falsely rejected")
 	}

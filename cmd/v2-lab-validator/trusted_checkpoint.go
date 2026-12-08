@@ -121,7 +121,6 @@ func loadPinnedCheckpoint(path, expectedSHA string, network types.NetworkID, val
 	return decodePinnedCheckpoint(data, expectedSHA, network, validatorRoot)
 }
 
-
 // trustedCheckpointOutsideMutableState verifies that the checkpoint's
 // physically resolved containing directory cannot be restored by a normal
 // mutable-state-dir rollback. This checks only path placement, NOT

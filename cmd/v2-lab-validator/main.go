@@ -171,7 +171,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			Genesis: g, ExpectedNetwork: types.NetworkID(netHash),
 			ExpectedValidatorRoot: rootHash, DataDir: *stateDir,
 			ExternalAnchorPath: *externalAnchor,
-			TrustedCheckpoint:   pinnedCheckpoint,
+			TrustedCheckpoint:  pinnedCheckpoint,
 			ListenAddrs:        []string{*listen}, Workers: 2,
 		},
 		Key: key, SigningJournalDir: *journalDir,
