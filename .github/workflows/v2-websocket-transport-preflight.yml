@@ -1,0 +1,52 @@
+name: V2 libp2p WebSocket transport security preflight (local only)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - '.github/workflows/v2-websocket-transport-preflight.yml'
+      - 'internal/v2/network/p2p/**'
+  pull_request:
+    paths:
+      - '.github/workflows/v2-websocket-transport-preflight.yml'
+      - 'internal/v2/network/p2p/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-ws-transport-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ws-network-security:
+    name: Pinned PeerID and NetworkID over libp2p WebSocket (ONE runner)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Require gofmt for added transport test
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -d internal/v2/network/p2p/node_test.go
+          test -z "$(gofmt -l internal/v2/network/p2p/node_test.go)"
+      - name: Authenticated WS protocol, bad PeerID, wrong network and frame bounds
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./internal/v2/network/p2p -run '^TestWebSocketNodesNetworkScopedAndPeerIDPinned$' -count=1 -timeout=90s -v
+      - name: Scope disclosure
+        run: |
+          echo 'PASS means REAL libp2p WebSocket on localhost only'
+          echo 'Does NOT assert Cloudflare Quick Tunnel accepted a WS upgrade'
+          echo 'Does NOT assert two GitHub VMs, Kaggle or Modal were connected'
+          echo 'Does NOT prove signed BFT QC across independent hosts'
