@@ -37,14 +37,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gofmt -w cmd/v2-lab-validator/main.go \
+          # A CI checkout must be tested byte-for-byte, never rewritten by gofmt.
+          files=(cmd/v2-lab-validator/main.go \
             cmd/v2-lab-validator/trusted_checkpoint.go \
-            cmd/v2-lab-validator/trusted_checkpoint_test.go
-          for name in main.go trusted_checkpoint.go trusted_checkpoint_test.go; do
+            cmd/v2-lab-validator/trusted_checkpoint_test.go \
+            cmd/v2-lab-validator/lab_private_key_test.go)
+          unformatted="$(gofmt -l "${files[@]}")"
+          if [ -n "$unformatted" ]; then
+            printf '::error::Unformatted Go sources: %s\\n' "$unformatted"
+            exit 1
+          fi
+          for name in main.go trusted_checkpoint.go trusted_checkpoint_test.go lab_private_key_test.go; do
             case "$name" in
               main.go) marker=MAIN ;;
               trusted_checkpoint.go) marker=HELPER ;;
               trusted_checkpoint_test.go) marker=TEST ;;
+              lab_private_key_test.go) marker=KEY_TEST ;;
             esac
             echo "ZEPHYR_V2_PINNED_${marker}_B64=$(base64 -w0 "cmd/v2-lab-validator/$name")"
           done
@@ -53,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           go test ./cmd/v2-lab-validator \
-            -run '^(TestPinnedPublicCheckpoint|TestOperatorPinnedCheckpoint)' \
+            -run '^(TestPinnedPublicCheckpoint|TestOperatorPinnedCheckpoint|TestReadLabPrivateKey)' \
             -count=1 -timeout=90s -v
       - name: Build actual V2 signer without source modification or any private keys
         shell: bash

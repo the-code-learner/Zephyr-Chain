@@ -53,6 +53,15 @@ func readLabPrivateKey(path string) (*ecdsa.PrivateKey, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errLabCommand
 	}
+	// The ephemeral lab key must be provisioned inside an owner-only
+	// real directory. A symlinked or shared parent lets a separate local
+	// actor redirect the private-key pathname between launches.
+	parentPath := filepath.Dir(path)
+	parent, err := os.Lstat(parentPath)
+	if err != nil || !parent.IsDir() || parent.Mode().Perm() != 0700 ||
+		parent.Mode()&os.ModeSymlink != 0 {
+		return nil, errLabCommand
+	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 ||
 		info.Size() <= 0 || info.Size() > maxLabKeyBytes {
@@ -69,6 +78,18 @@ func readLabPrivateKey(path string) (*ecdsa.PrivateKey, error) {
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, maxLabKeyBytes+1))
 	if err != nil || len(raw) == 0 || len(raw) > maxLabKeyBytes {
+		return nil, errLabCommand
+	}
+	// Verify the name and its parent STILL identify the opened inode
+	// after reading. This narrows path-swap races; it is not an HSM or
+	// protection against a malicious same-user process editing the inode.
+	after, err := os.Lstat(path)
+	if err != nil || !os.SameFile(info, after) {
+		return nil, errLabCommand
+	}
+	parentAfter, err := os.Lstat(parentPath)
+	if err != nil || !parentAfter.IsDir() || parentAfter.Mode() != parent.Mode() ||
+		!os.SameFile(parent, parentAfter) {
 		return nil, errLabCommand
 	}
 	key, err := x509.ParseECPrivateKey(raw)
