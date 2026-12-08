@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
-      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
-      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_SECONDARY_TOKEN_ID || secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_SECONDARY_TOKEN_SECRET || secrets.MODAL_TOKEN_SECRET }}
     steps:
       - name: Checkout exact source commit
         uses: actions/checkout@v6
@@ -50,7 +50,9 @@ jobs:
           workspace = ws.name
           # Fail closed if secrets point to CORTEX's disabled primary workspace.
           if not isinstance(workspace, str) or workspace != "andanotheroneandanotherone":
-              raise SystemExit("Modal workspace is not the approved secondary; refusing to run")
+              category = ("primary" if workspace == "the-code-learner"
+                          else "unresolved" if not workspace else "another-workspace")
+              raise SystemExit("Modal workspace preflight denied (" + category + "); no remote job submitted")
           print("Modal workspace allowlist preflight PASS (secondary only)")
           PY
       - name: Bind exact committed source manifest
