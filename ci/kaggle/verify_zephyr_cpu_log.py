@@ -28,11 +28,11 @@ def _provider_stdout_lines(log: str):
         candidate = stripped.lstrip(",[ ")
         if candidate.startswith("{"):
             try:
-                event, remainder = json.JSONDecoder().raw_decode(candidate)
+                event, end = json.JSONDecoder().raw_decode(candidate)
             except json.JSONDecodeError:
                 event = None
-                remainder = ""
-            if isinstance(event, dict) and remainder.strip(", ]") == "":
+                end = 0
+            if isinstance(event, dict) and candidate[end:].strip(", ]") == "":
                 if event.get("stream_name") == "stdout" and isinstance(event.get("data"), str):
                     for output_line in event["data"].splitlines():
                         yield output_line
@@ -56,10 +56,10 @@ def verify_receipt(log: str, approved_sha: str) -> dict:
             continue
         value = line[len(MARKER):].strip()
         try:
-            candidate, remainder = decoder.raw_decode(value)
+            candidate, end = decoder.raw_decode(value)
         except (json.JSONDecodeError, TypeError):
             continue
-        if remainder.strip() or not isinstance(candidate, dict):
+        if value[end:].strip() or not isinstance(candidate, dict):
             continue
         receipts.append(candidate)
     if len(receipts) != 1:
