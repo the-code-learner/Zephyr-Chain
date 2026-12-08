@@ -69,6 +69,112 @@ def listen_for_node(node, transport):
     raise ValueError("unsupported transport")
 
 
+def inject_bounded_quorum_loss(sockets, addresses, observer_socket,
+                               observer_address, count, quorum, evidence):
+    """Isolate a real scheduled V2 proposer so its vote set cannot reach 2/3+1.
+
+    This controls ONLY the proposer peer allowlist inside ONE host lab. It is
+    not a physical network partition or an independent-cloud failure. All
+    keys remain in their separate V2 processes with signing journals.
+    """
+    assert count in (4, 7) and quorum == 2 * count // 3 + 1
+    scheduled = [control(sock, "GET", "/scheduled-proposer") for sock in sockets]
+    winners = [i for i, (code, state) in enumerate(scheduled)
+               if code == 200 and state == {"height": 3, "scheduled": True}]
+    assert len(winners) == 1, f"not exactly one pinned height-3 proposer: {scheduled!r}"
+    proposer_index = winners[0]
+    other_indices = [i for i in range(count) if i != proposer_index]
+    # The proposer keeps its own vote and <=quorum-2 remote votes;
+    # mathematical upper bound = quorum-1, even if each remote signs.
+    minority = [addresses[i] for i in other_indices[:quorum - 2]]
+    assert len(minority) + 1 == quorum - 1
+    code, reply = control(sockets[proposer_index], "POST", "/connect",
+                          {"peers": minority})
+    assert code == 200 and reply.get("connectedPeers") == quorum - 2, (
+        "unable to restrict the genuine V2 proposer voting peer list", code, reply)
+
+    code, refusal = control(sockets[proposer_index], "POST", "/propose")
+    assert code == 503 and "insufficient signed QC quorum" in refusal.get("error", ""), (
+        "a minority of signed voters illegally committed height 3", code, refusal)
+    for i, sock in enumerate(sockets):
+        code, current = control(sock, "GET", "/status")
+        assert code == 200 and current.get("height") == 2 and current.get("qcVerified"), (
+            "replica finalized the failed minority proposal", i, code, current)
+    code, observer_state = control(observer_socket, "GET", "/status")
+    assert code == 200 and observer_state.get("height") == 2 and observer_state.get("qcVerified"), (
+        "nonvoting observer finalized a no-quorum block", code, observer_state)
+
+    # Reconnect only the previously pinned peers. Retry the identical header
+    # at the same height/round; durable signing guard MUST permit this exact
+    # intent without authorizing any different header after a failed QC.
+    full = [addresses[i] for i in other_indices] + [observer_address]
+    code, reply = control(sockets[proposer_index], "POST", "/connect",
+                          {"peers": full})
+    assert code == 200 and reply.get("connectedPeers") == count, (
+        "proposer could not restore pinned validator and observer peers", code, reply)
+    code, resumed = control(sockets[proposer_index], "POST", "/propose")
+    assert code == 200 and resumed.get("qcVerified") and resumed.get("height") == 3 and (
+        resumed.get("voteCount", 0) >= quorum), (
+        "true V2 quorum did not safely recover same-height signing intent", code, resumed)
+    assert resumed["snapshot"]["Certificate"]["Height"] == 3
+    committed_hash = resumed["headerHash"]
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        states = [control(sock, "GET", "/status") for sock in sockets]
+        if all(code == 200 and value.get("height") == 3 and
+               value.get("qcVerified") and value.get("headerHash") == committed_hash
+               and value.get("voteCount", 0) >= quorum
+               for code, value in states):
+            break
+        time.sleep(.2)
+    else:
+        raise AssertionError(f"V2 validators failed to converge after rejoining: {states!r}")
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        code, observer_state = control(observer_socket, "GET", "/status")
+        if (code == 200 and observer_state.get("height") == 3 and
+                observer_state.get("qcVerified") and
+                observer_state.get("headerHash") == committed_hash and
+                observer_state.get("voteCount", 0) >= quorum and
+                observer_state.get("isValidator") is False):
+            break
+        time.sleep(.2)
+    else:
+        raise AssertionError("independent nonvoting observer missed recovered height-3 QC")
+    with (evidence / "v2-height-3-recovered-snapshot.json").open("w") as output:
+        json.dump(resumed["snapshot"], output, sort_keys=True)
+
+    fault = {
+        "kind": "ZEPHYR_V2_LAB_MINOR_QUORUM_LOSS_AND_REJOIN_V1",
+        "status": "PASS",
+        "scope": "single_github_runner_process_peer_allowlist_only_not_network_partition",
+        "validatorCount": count,
+        "physicalHostCount": 1,
+        "providerCount": 1,
+        "independentOperators": False,
+        "scheduledProposerIndex": proposer_index,
+        "heightAtFailedProposal": 2,
+        "blockedFinalizationHeight": 3,
+        "minimumQuorumVotes": quorum,
+        "allowedRemoteVotersDuringLoss": len(minority),
+        "maximumAvailableVotesDuringLoss": len(minority) + 1,
+        "rejectedNoQuorum": True,
+        "allValidatorsHeldHeightTwo": True,
+        "observerHeldHeightTwo": True,
+        "restoredFullPinnedPeerList": True,
+        "recoveredSignedHeight": 3,
+        "recoveredHeaderHash": committed_hash,
+        "recoveredVoteCount": resumed["voteCount"],
+        "independentNonvotingObserverConfirmed": True,
+        "crossProviderConsensus": False,
+        "certifiedBFTUnlockImplemented": False,
+    }
+    assert fault["maximumAvailableVotesDuringLoss"] < fault["minimumQuorumVotes"]
+    with (evidence / "v2-quorum-loss-recovery.json").open("w") as output:
+        json.dump(fault, output, indent=2, sort_keys=True)
+    return resumed, observer_state, fault
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
@@ -77,6 +183,8 @@ def main():
     parser.add_argument("--evidence", required=True)
     parser.add_argument("--transport", choices=("quic", "tcp"), default="quic",
                         help="lab-only loopback transport; default preserves QUIC CI")
+    parser.add_argument("--fault-injection", action="store_true",
+                        help="ONE-host proposer minority-votes and signed-QC height-3 recovery")
     args = parser.parse_args()
     evidence = Path(args.evidence)
     evidence.mkdir(parents=True, exist_ok=True)
@@ -206,6 +314,18 @@ def main():
             with (evidence / f"v2-height-{target_height}-snapshot.json").open("w") as output:
                 json.dump(certified["snapshot"], output, sort_keys=True)
 
+        recovered_fault = None
+        if args.fault_injection:
+            restored, observer_state, recovered_fault = inject_bounded_quorum_loss(
+                sockets, addresses, observer_socket, observer_address,
+                count, quorum, evidence)
+            assert restored["height"] == 3 and restored["qcVerified"]
+            assert restored["headerHash"] not in {
+                certified_by_height[1]["headerHash"],
+                certified_by_height[2]["headerHash"],
+            }
+            certified_by_height[3] = restored
+
         assert certified_by_height[1]["headerHash"] != certified_by_height[2]["headerHash"]
         certified = certified_by_height[2]
         header_hash = certified["headerHash"]
@@ -231,6 +351,10 @@ def main():
                 "height": 2,
                 "headerHash": header_hash,
                 "certifiedHeights": [1, 2],
+                "faultInjection": recovered_fault,
+                "faultInjectionEnabled": args.fault_injection,
+                "recoveredHeightThreeHeaderHash": (
+                    certified_by_height[3]["headerHash"] if args.fault_injection else None),
                 "heightOneHeaderHash": certified_by_height[1]["headerHash"],
                 "voteCount": certified["voteCount"],
                 "independentProcessIDs": [proc.pid for proc in processes],
@@ -247,6 +371,8 @@ def main():
                 "signedQCExternalVerifierRequired": True,
             }, f, indent=2, sort_keys=True)
         print(f"PASS: {count} V2 {args.transport.upper()} validator OS processes plus nonvoting observer finalized SAME signed-QC headers at heights 1 and 2 on ONE host")
+        if args.fault_injection:
+            print(f"PASS: ONE-host {count}-validator scheduled proposer failed with {quorum - 1} vote ceiling; after pinned rejoin committed REAL signed V2 height 3 with independent observer (NOT cross-provider)")
     finally:
         if observer is not None and observer.poll() is None:
             observer.terminate()
