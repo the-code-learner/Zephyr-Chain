@@ -31,7 +31,7 @@ GO_VERSION = "go1.26.6"
 GO_URL = "https://go.dev/dl/go1.26.6.linux-amd64.tar.gz"
 GO_SHA256 = "708effb774be8237570d0add163225abbdfaf4fca28b2611df167beba4feef89"
 COMMENTS_URL = "https://api.github.com/repos/the-code-learner/Zephyr-Chain/issues/252/comments?per_page=100"
-PREFIX = "ZEPHYR_LIVE_WSS_P2P_V1="
+PREFIX = "ZEPHYR_LIVE_WSS_KAGGLE_CPU_V1="
 PROBE_KIND = "ZEPHYR_V2_LAB_WS_TRANSPORT_V1"
 LAB_SCOPE = "authenticated_libp2p_ws_transport_only_no_bft_or_independent_operator"
 MAX_COMMENT_BYTES = 2 * 1024 * 1024
