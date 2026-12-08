@@ -70,7 +70,11 @@ func startLabControl(path, stateDir string, validator *bootstrap.LabValidator) (
 		}
 		snapshot, err := validator.Service.LatestSnapshot()
 		if errors.Is(err, v2node.ErrNoSnapshot) {
-			writeLabJSON(w, http.StatusOK, map[string]any{"height": 0, "qcVerified": false})
+			// A restarted node can have a fully QC-replayed height while
+			// LatestSnapshot remains absent until a NEW live commit. Never
+			// misrepresent that durable height as fresh genesis height zero.
+			status, body := labNoLiveSnapshotStatus(recoveredHeight)
+			writeLabJSON(w, status, body)
 			return
 		}
 		if err != nil || validator.Service.Validators.VerifyCertificate(snapshot.Certificate) != nil {
@@ -198,3 +202,18 @@ func writeLabJSON(w http.ResponseWriter, status int, value any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
 }
+// labNoLiveSnapshotStatus is strictly a local, opt-in Unix socket contract.
+ // Verified-on-startup certified-history recovery is not a fresh remote QC.
+ // HTTP 503 prevents a monitor from mistaking replayed history for a current
+ // certificate, or silently downgrading an operator's recovered height to 0.
+ func labNoLiveSnapshotStatus(recoveredHeight uint64) (int, map[string]any) {
+ 	if recoveredHeight == 0 {
+ 		return http.StatusOK, map[string]any{"height": uint64(0), "qcVerified": false}
+ 	}
+ 	return http.StatusServiceUnavailable, map[string]any{
+ 		"height": recoveredHeight,
+ 		"qcVerified": false,
+ 		"localCertifiedHistoryReplayed": true,
+ 		"liveCertificateUnavailable": true,
+ 	}
+ }
