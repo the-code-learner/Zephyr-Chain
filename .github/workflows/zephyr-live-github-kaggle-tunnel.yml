@@ -1,0 +1,148 @@
+name: Zephyr live cross-provider HTTPS tunnel (ephemeral LAB)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - '.github/workflows/zephyr-live-github-kaggle-tunnel.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: zephyr-live-https-tunnel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  temporary-http-bridge:
+    name: 15-minute GitHub runner challenge for pinned Kaggle CPU
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    env:
+      PINNED_KAGGLE_SHA: d43ae67197f11bdce15b205ed80f3758920f24ae
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Validate server security regression without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s ci/network \
+            -p 'test_zephyr_live_tunnel_server.py' -v
+      - name: Download SHA-256-pinned official Cloudflare Quick Tunnel binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --retry 3 --connect-timeout 10 -fsSL \
+            'https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64' \
+            -o "$RUNNER_TEMP/zephyr-cloudflared"
+          echo '55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef  '"$RUNNER_TEMP/zephyr-cloudflared" | sha256sum --check
+          chmod 700 "$RUNNER_TEMP/zephyr-cloudflared"
+      - name: Launch limited challenge and public transient HTTPS tunnel
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ack="$RUNNER_TEMP/zephyr-cross-provider-ack.json"
+          python ci/network/zephyr_live_tunnel_server.py \
+            --run-sha "$GITHUB_SHA" \
+            --source-sha "$PINNED_KAGGLE_SHA" \
+            --ack-file "$ack" --port 18889 \
+            > "$RUNNER_TEMP/zephyr-server.log" 2>&1 &
+          server_pid=$!
+          "$RUNNER_TEMP/zephyr-cloudflared" --no-autoupdate tunnel \
+            --url 'http://127.0.0.1:18889' \
+            > "$RUNNER_TEMP/zephyr-tunnel.log" 2>&1 &
+          tunnel_pid=$!
+          trap 'kill "$tunnel_pid" "$server_pid" 2>/dev/null || true' EXIT
+
+          url=""
+          for i in $(seq 1 45); do
+            url="$(grep -oE 'https://[a-z0-9-]+[.]trycloudflare[.]com' "$RUNNER_TEMP/zephyr-tunnel.log" | head -n 1 || true)"
+            if [[ -n "$url" ]]; then break; fi
+            sleep 2
+          done
+          if [[ -z "$url" ]]; then
+            echo "::error::Cloudflare Quick Tunnel did not expose a test URL"
+            exit 1
+          fi
+          reachable=0
+          for i in $(seq 1 25); do
+            if curl --connect-timeout 4 --max-time 8 -fsS \
+               "$url/challenge" > "$RUNNER_TEMP/zephyr-initial-challenge.json"; then
+              reachable=1
+              break
+            fi
+            sleep 3
+          done
+          if [[ "$reachable" -ne 1 ]]; then
+            echo "::error::Transient HTTPS tunnel was not reachable"
+            exit 1
+          fi
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          challenge = json.loads((Path(os.environ["RUNNER_TEMP"]) /
+                                  "zephyr-initial-challenge.json").read_text())
+          if (challenge.get("kind") != "ZEPHYR_LIVE_HTTPS_CHALLENGE_V1"
+              or challenge.get("run_sha") != os.environ["GITHUB_SHA"]
+              or challenge.get("source_sha") != os.environ["PINNED_KAGGLE_SHA"]):
+              raise SystemExit("Tunnel connected to wrong lab challenge")
+          PY
+          export ZEPHYR_TUNNEL_URL="$url"
+          comment_body="$(python - <<'PY'
+          import json, os, time
+          print("ZEPHYR_LIVE_HTTPS_TUNNEL_V1=" +
+                json.dumps({
+                  "url": os.environ["ZEPHYR_TUNNEL_URL"],
+                  "source_sha": os.environ["PINNED_KAGGLE_SHA"],
+                  "run_sha": os.environ["GITHUB_SHA"],
+                  "run_id": int(os.environ["GITHUB_RUN_ID"]),
+                  "expires_at_unix": int(time.time()) + 800,
+                }, sort_keys=True, separators=(",", ":")))
+          PY
+          )"
+          gh issue comment 253 --repo "$GITHUB_REPOSITORY" --body "$comment_body" > /dev/null
+          echo "Temporary lab rendezvous published on Zephyr issue #253 (HTTPS only; no secrets)."
+          echo "Cloudflare Quick Tunnel is time-limited, no BFT/QUIC transport."
+
+          confirmed=0
+          for i in $(seq 1 55); do
+            if [[ -s "$ack" ]]; then confirmed=1; break; fi
+            sleep 14
+          done
+          if [[ "$confirmed" -ne 1 ]]; then
+            echo "::error::No acknowledgement before bounded lab window expired"
+            exit 1
+          fi
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          ack = json.loads((Path(os.environ["RUNNER_TEMP"]) /
+                            "zephyr-cross-provider-ack.json").read_text())
+          if (ack.get("kind") != "ZEPHYR_GITHUB_RUNNER_RECEIVED_KAGGLE_ACK_V1"
+              or ack.get("run_sha") != os.environ["GITHUB_SHA"]
+              or ack.get("source_sha") != os.environ["PINNED_KAGGLE_SHA"]
+              or ack.get("scope") != "live_http_only_not_p2p_or_qc"):
+              raise SystemExit("Invalid receipt bound to this run")
+          print("ZEPHYR_GITHUB_LIVE_HTTP_ACK_JSON=" +
+                json.dumps(ack, sort_keys=True, separators=(",", ":")))
+          PY
+          mkdir -p evidence
+          cp "$ack" evidence/live-github-runner-ack.json
+      - name: Upload nonsecret challenge evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: zephyr-live-http-receipt-${{ github.run_id }}
+          path: evidence/
+          if-no-files-found: ignore
+          retention-days: 7
