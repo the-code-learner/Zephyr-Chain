@@ -80,15 +80,14 @@ def fetch_limited(url, allowed_hosts, max_size, timeout=30, opener=None):
 def verified_repo_archive(source_sha, fetcher=fetch_limited):
     if re.fullmatch(r"[a-f0-9]{40}", source_sha) is None:
         raise ValueError("source SHA invalid")
-    commit = fetcher(
-        "https://api.github.com/repos/the-code-learner/Zephyr-Chain/commits/" + source_sha,
-        {"api.github.com"}, 64 * 1024)
-    commit_json = json.loads(commit.decode("utf-8"), object_pairs_hook=reject_duplicate_keys)
-    if commit_json.get("sha") != source_sha:
-        raise RuntimeError("source GitHub commit mismatch")
+    # A GitHub-hosted CI runner may share the public REST 60/hour IP quota.
+    # An anonymous commit API verification is therefore not reliable for
+    # Kaggle (or GitHub public runners). The immutable full 40-hex commit in
+    # the official codeload path is the trust anchor: do not use branches,
+    # tags, main HEAD, unpinned redirects or anonymous REST quotas.
     return fetcher(
-        "https://api.github.com/repos/the-code-learner/Zephyr-Chain/zipball/" + source_sha,
-        {"api.github.com", "codeload.github.com"}, MAX_ARCHIVE_BYTES, timeout=45)
+        "https://codeload.github.com/the-code-learner/Zephyr-Chain/zip/" + source_sha,
+        {"codeload.github.com"}, MAX_ARCHIVE_BYTES, timeout=45)
 
 
 def safe_unpack_zip(raw, root):
