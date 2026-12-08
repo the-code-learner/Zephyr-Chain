@@ -7,7 +7,6 @@ on:
       - feature/250-pq-dynamic-sharding-foundation
     paths:
       - 'ci/modal/zephyr_cpu_lab.py'
-      - '.github/workflows/zephyr-modal-cpu.yml'
 
 permissions:
   contents: read
@@ -22,8 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
-      MODAL_TOKEN_ID: ${{ secrets.MODAL_SECONDARY_TOKEN_ID || secrets.MODAL_TOKEN_ID }}
-      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_SECONDARY_TOKEN_SECRET || secrets.MODAL_TOKEN_SECRET }}
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_SECONDARY_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_SECONDARY_TOKEN_SECRET }}
     steps:
       - name: Checkout exact source commit
         uses: actions/checkout@v6
@@ -39,7 +38,7 @@ jobs:
           set -euo pipefail
           python -m py_compile ci/modal/zephyr_cpu_lab.py
           if [[ -z "${MODAL_TOKEN_ID}" || -z "${MODAL_TOKEN_SECRET}" ]]; then
-            echo "::error::Missing Zephyr repository MODAL_TOKEN_ID / MODAL_TOKEN_SECRET secrets"
+            echo "::error::Missing Zephyr repository MODAL_SECONDARY_TOKEN_ID / MODAL_SECONDARY_TOKEN_SECRET secrets"
             exit 1
           fi
           python -m pip install --disable-pip-version-check 'modal>=1.0,<2'
