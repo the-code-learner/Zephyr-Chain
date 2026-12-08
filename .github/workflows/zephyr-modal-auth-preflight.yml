@@ -1,0 +1,53 @@
+name: Zephyr Modal secondary authorization preflight (no compute)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - '.github/workflows/zephyr-modal-auth-preflight.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-modal-auth-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-secondary-auth:
+    name: Verify secondary workspace credentials WITHOUT starting Modal compute
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_SECONDARY_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_SECONDARY_TOKEN_SECRET }}
+    steps:
+      - name: Require scoped Zephyr secondary token pair
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$MODAL_TOKEN_ID" || -z "$MODAL_TOKEN_SECRET" ]]; then
+            echo "::error::Zephyr's MODAL_SECONDARY_TOKEN_ID / MODAL_SECONDARY_TOKEN_SECRET are not accessible to this branch."
+            exit 1
+          fi
+          echo "Secondary credentials both present (values undisclosed)."
+      - name: Authenticate read-only against approved Modal secondary
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'modal==1.7.0' > /dev/null
+          python - <<'PY'
+          import modal
+          workspace = modal.Workspace.from_context()
+          workspace.hydrate()
+          value = workspace.name
+          if value != "andanotheroneandanotherone":
+              kind = ("primary" if value == "the-code-learner" else
+                      "unresolved" if not value else "other-workspace")
+              raise SystemExit("Modal workspace authorization DENIED: "+kind+
+                               "; no remote compute was started.")
+          print("Modal secondary workspace authorization PASS.")
+          print("This test did NOT deploy apps, create jobs, or spend Modal compute.")
+          PY
