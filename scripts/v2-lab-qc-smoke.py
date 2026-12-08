@@ -175,6 +175,156 @@ def inject_bounded_quorum_loss(sockets, addresses, observer_socket,
     return resumed, observer_state, fault
 
 
+def restart_validator_and_finalize_height_four(
+        processes, handles, infos, nodes, sockets, addresses,
+        observer_socket, observer_address, fixture, binary, transport,
+        evidence, count, quorum):
+    """Restart ONE actual signer OS process from QC history and journal.
+
+    Crucially, a verified local historical replay MUST NOT be represented as
+    a fresh in-memory QC. After a true process restart, require that signer
+    to vote on an independently verified fresh height-four block.
+    ONE GitHub host, no independent-witness freshness or operator separation.
+    """
+    import base64
+
+    index = count - 1
+    old = processes[index]
+    old_pid = old.pid
+    old_peer = infos[index]["peerId"]
+    assert old.poll() is None, "cannot claim restart of an already-dead validator"
+    old.terminate()
+    try:
+        old.wait(timeout=12)
+    except subprocess.TimeoutExpired:
+        old.kill()
+        old.wait(timeout=5)
+    assert old.returncode is not None
+    if old.stdout:
+        old.stdout.close()
+    handles[index].close()
+    node = nodes[index]
+    socket_path = sockets[index]
+    command = [
+        binary, "-acknowledge-lab-only", "-genesis", fixture["genesisFile"],
+        "-expected-network-id", fixture["networkId"],
+        "-expected-validator-root", fixture["validatorRoot"],
+        "-data-dir", node["dataDir"],
+        "-signing-journal-dir", node["journalDir"],
+        "-private-key-der", node["keyFile"],
+        "-listen", listen_for_node(node, transport),
+        "-lab-control-socket", socket_path,
+    ]
+    log = (evidence / f'qc-node-{node["index"]:02d}-RESTART.stderr.log').open("w")
+    handles[index] = log
+    replacement = subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=log, text=True, bufsize=1)
+    processes[index] = replacement
+    info = ready(replacement, timeout=60)
+    assert info["mode"] == "lab-validator-not-mainnet"
+    assert info["networkId"] == fixture["networkId"]
+    assert info["validatorRoot"] == fixture["validatorRoot"]
+    assert info["peerId"] == old_peer, (
+        "restart silently replaced the persisted libp2p operator transport identity",
+        old_peer, info["peerId"])
+    assert info["finalizedHeight"] == 3, (
+        "crash/restart did not QC-replay height-three certified history", info)
+    assert replacement.pid != old_pid
+    status_code, historical = control(socket_path, "GET", "/status")
+    assert status_code == 503 and historical == {
+        "height": 3,
+        "qcVerified": False,
+        "localCertifiedHistoryReplayed": True,
+        "liveCertificateUnavailable": True,
+    }, ("restarted validator falsely advertised fresh finality", status_code, historical)
+    code, schedule = control(socket_path, "GET", "/scheduled-proposer")
+    assert code == 200 and schedule["height"] == 4, (
+        "restarted validator forgot the last locally certified height", code, schedule)
+
+    # Discard former ephemeral TCP/QUIC socket addresses and redial only
+    # the persisted authenticated PeerID at its new exact local multiaddr.
+    infos[index] = info
+    addresses[index] = endpoint(info, transport)
+    for i, socket_path in enumerate(sockets):
+        pinned = [address for j, address in enumerate(addresses) if j != i]
+        pinned.append(observer_address)
+        code, result = control(socket_path, "POST", "/connect", {"peers": pinned})
+        assert code == 200 and result.get("connectedPeers") == count, (
+            "failed to authenticate/rejoin restarted lab signer", i, code, result)
+
+    scheduled = [control(sock, "GET", "/scheduled-proposer") for sock in sockets]
+    winners = [i for i, (code, obj) in enumerate(scheduled)
+               if code == 200 and obj == {"height": 4, "scheduled": True}]
+    assert len(winners) == 1, (
+        "recovery did not resolve exactly one scheduled height-four proposer", scheduled)
+    proposer = winners[0]
+    code, committed = control(sockets[proposer], "POST", "/propose")
+    assert code == 200 and committed.get("height") == 4 and (
+        committed.get("qcVerified") and committed.get("voteCount", 0) >= quorum), (
+        "recovered V2 validator did not rejoin a live signed height-four QC",
+        code, committed)
+    assert committed["snapshot"]["Certificate"]["Height"] == 4
+    expected_public = json.load(open(fixture["genesisFile"]))["validators"][index]["consensusPublicKey"]
+    votes = committed["snapshot"]["Certificate"]["Votes"]
+    assert any(base64.b64decode(v["PublicKey"], validate=True).hex() == expected_public
+               for v in votes), (
+        "height-four QC finalized WITHOUT an actual vote by the restarted signer")
+    header_hash = committed["headerHash"]
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        observed = [control(sock, "GET", "/status") for sock in sockets]
+        if all(code == 200 and obj.get("height") == 4 and obj.get("qcVerified") and
+               obj.get("headerHash") == header_hash and
+               obj.get("voteCount", 0) >= quorum for code, obj in observed):
+            break
+        time.sleep(.2)
+    else:
+        raise AssertionError(f"all 4/7 validator replicas did not restore fresh QC: {observed!r}")
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        code, final_observer = control(observer_socket, "GET", "/status")
+        if (code == 200 and final_observer.get("height") == 4 and
+                final_observer.get("qcVerified") and
+                final_observer.get("headerHash") == header_hash and
+                final_observer.get("voteCount", 0) >= quorum and
+                final_observer.get("isValidator") is False):
+            break
+        time.sleep(.2)
+    else:
+        raise AssertionError("nonvoting observer missed live signed QC after true process restart")
+
+    with (evidence / "v2-height-4-after-true-process-restart.json").open("w") as output:
+        json.dump(committed["snapshot"], output, sort_keys=True)
+    receipt = {
+        "kind": "ZEPHYR_V2_ONE_HOST_REAL_SIGNER_PROCESS_RESTART_V1",
+        "status": "PASS",
+        "scope": "one_github_host_local_qc_history_replay_and_new_signed_commit_only",
+        "validatorCount": count,
+        "providerCount": 1,
+        "physicalHostCount": 1,
+        "restartedValidatorIndex": index,
+        "previousPID": old_pid,
+        "restartedPID": replacement.pid,
+        "persistedPinnedPeerID": old_peer,
+        "replayedLocalHeight": 3,
+        "recoveredStatusHTTP": status_code,
+        "replayedStatusExplicitlyNotLiveQC": True,
+        "scheduledHeightAfterRestart": 4,
+        "newVerifiedSignedHeight": 4,
+        "newCertifiedHeaderHash": header_hash,
+        "newQCIncludesRestartedKey": True,
+        "newQCVoteCount": committed["voteCount"],
+        "independentNonvotingObserverConfirmed": True,
+        "separateOperatorCustody": False,
+        "independentPhysicalHosts": False,
+        "externallyMonotonicWitnessProven": False,
+        "certifiedBFTUnlockImplemented": False,
+    }
+    with (evidence / "v2-true-process-restart-recovery.json").open("w") as output:
+        json.dump(receipt, output, indent=2, sort_keys=True)
+    return committed, final_observer, receipt
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
@@ -185,7 +335,11 @@ def main():
                         help="lab-only loopback transport; default preserves QUIC CI")
     parser.add_argument("--fault-injection", action="store_true",
                         help="ONE-host proposer minority-votes and signed-QC height-3 recovery")
+    parser.add_argument("--restart-recovery", action="store_true",
+                        help="after fault recovery, restart an actual validator OS process and require signed height 4")
     args = parser.parse_args()
+    if args.restart_recovery and not args.fault_injection:
+        parser.error("--restart-recovery requires --fault-injection and signed height 3")
     evidence = Path(args.evidence)
     evidence.mkdir(parents=True, exist_ok=True)
     with open(args.manifest) as f:
@@ -327,6 +481,22 @@ def main():
             }
             certified_by_height[3] = restored
 
+        restored_restart = None
+        restarted_observer_state = None
+        if args.restart_recovery:
+            restarted, restarted_observer_state, restored_restart = (
+                restart_validator_and_finalize_height_four(
+                    processes, handles, infos, nodes, sockets, addresses,
+                    observer_socket, observer_address, fixture, args.binary,
+                    args.transport, evidence, count, quorum))
+            assert restarted["height"] == 4 and restarted["qcVerified"]
+            assert restarted["headerHash"] not in {
+                certified_by_height[1]["headerHash"],
+                certified_by_height[2]["headerHash"],
+                certified_by_height[3]["headerHash"],
+            }
+            certified_by_height[4] = restarted
+
         assert certified_by_height[1]["headerHash"] != certified_by_height[2]["headerHash"]
         certified = certified_by_height[2]
         header_hash = certified["headerHash"]
@@ -355,6 +525,11 @@ def main():
                 "faultInjection": recovered_fault,
                 "recoveredNonvotingObserver": recovered_observer_state,
                 "faultInjectionEnabled": args.fault_injection,
+                "restartRecoveryEnabled": args.restart_recovery,
+                "restartedValidator": restored_restart,
+                "restartedNonvotingObserver": restarted_observer_state,
+                "recoveredHeightFourHeaderHash": (
+                    certified_by_height[4]["headerHash"] if args.restart_recovery else None),
                 "recoveredHeightThreeHeaderHash": (
                     certified_by_height[3]["headerHash"] if args.fault_injection else None),
                 "heightOneHeaderHash": certified_by_height[1]["headerHash"],
@@ -375,6 +550,8 @@ def main():
         print(f"PASS: {count} V2 {args.transport.upper()} validator OS processes plus nonvoting observer finalized SAME signed-QC headers at heights 1 and 2 on ONE host")
         if args.fault_injection:
             print(f"PASS: ONE-host {count}-validator scheduled proposer failed with {quorum - 1} vote ceiling; after pinned rejoin committed REAL signed V2 height 3 with independent observer (NOT cross-provider)")
+        if args.restart_recovery:
+            print(f"PASS: ONE-host {count} validator actual OS restart, recovered QC history at 3 with HTTP 503 no-live-QC fencing, then fresh signed height-4 QC INCLUDING restarted key and independent observer")
     finally:
         if observer is not None and observer.poll() is None:
             observer.terminate()
