@@ -1,0 +1,263 @@
+name: V2 live libp2p WSS between TWO GitHub VMs (transport only)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - '.github/workflows/v2-live-two-runner-wss.yml'
+      - 'cmd/v2-ws-probe/**'
+      - 'ci/network/zephyr_ws_rendezvous.py'
+      - 'ci/network/verify_zephyr_ws_receipts.py'
+      - 'ci/network/test_zephyr_ws_proof.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-live-wss-two-gh-runners-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Temporary WSS listener on GitHub runner A
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build transport-only test app
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./cmd/v2-ws-probe -count=1 -timeout=90s
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/zephyr-ws-probe" ./cmd/v2-ws-probe
+      - name: Download SHA-pinned Cloudflare temporary tunnel binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --retry 3 --connect-timeout 10 -fsSL \
+            'https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64' \
+            -o "$RUNNER_TEMP/zephyr-cloudflared"
+          echo '55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef  '"$RUNNER_TEMP/zephyr-cloudflared" | sha256sum --check
+          chmod 700 "$RUNNER_TEMP/zephyr-cloudflared"
+      - name: Publish ephemeral peer rendezvous and await authenticated WSS client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          private="$RUNNER_TEMP/zephyr-wss-${GITHUB_RUN_ID}"
+          mkdir -m 700 "$private" evidence
+          nonce="$(openssl rand -hex 16)"
+          "$RUNNER_TEMP/zephyr-ws-probe" \
+            -acknowledge-lab-only -role server \
+            -run-sha "$GITHUB_SHA" -run-id "$GITHUB_RUN_ID" \
+            -nonce "$nonce" -evidence "$private/server.json" \
+            > "$private/server.log" 2>&1 &
+          server_pid=$!
+          "$RUNNER_TEMP/zephyr-cloudflared" --no-autoupdate tunnel \
+            --protocol http2 --url 'http://127.0.0.1:18891' \
+            > "$private/tunnel.log" 2>&1 &
+          tunnel_pid=$!
+          trap 'kill "$tunnel_pid" "$server_pid" 2>/dev/null || true' EXIT
+
+          ready=""
+          for i in $(seq 1 50); do
+            ready="$(grep '^ZEPHYR_LAB_WS_SERVER_READY_JSON=' "$private/server.log" | tail -n 1 | cut -d= -f2- || true)"
+            if [[ -n "$ready" ]]; then break; fi
+            kill -0 "$server_pid" 2>/dev/null || { echo "::error::WS server exited early"; exit 1; }
+            sleep 1
+          done
+          if [[ -z "$ready" ]]; then
+            echo "::error::No authenticated local WSS listener"
+            exit 1
+          fi
+          echo "$ready" > "$private/ready.json"
+          peer="$(jq -er '.server_peer_id' "$private/ready.json")"
+          network="$(jq -er '.network_id' "$private/ready.json")"
+          url=""
+          for i in $(seq 1 50); do
+            url="$(grep -oE 'https://[a-z0-9-]+[.]trycloudflare[.]com' "$private/tunnel.log" | head -n 1 || true)"
+            if [[ -n "$url" ]]; then break; fi
+            kill -0 "$tunnel_pid" 2>/dev/null || { echo "::error::Tunnel exited early"; exit 1; }
+            sleep 2
+          done
+          if [[ -z "$url" ]]; then
+            echo "::error::WSS tunnel was not assigned a public URL"
+            exit 1
+          fi
+          export ZEPHYR_WS_URL="$url" ZEPHYR_WS_NONCE="$nonce" ZEPHYR_WS_PEER="$peer" ZEPHYR_WS_NETWORK="$network"
+          comment_body="$(python3 - <<'PY'
+          import json, os, time
+          p = {
+              "kind": "ZEPHYR_V2_LAB_WS_TRANSPORT_V1",
+              "url": os.environ["ZEPHYR_WS_URL"],
+              "run_sha": os.environ["GITHUB_SHA"],
+              "run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "nonce": os.environ["ZEPHYR_WS_NONCE"],
+              "server_peer_id": os.environ["ZEPHYR_WS_PEER"],
+              "network_id": os.environ["ZEPHYR_WS_NETWORK"],
+              "expires_at_unix": int(time.time()) + 600,
+          }
+          print("ZEPHYR_LIVE_WSS_P2P_V1=" +
+                json.dumps(p, sort_keys=True, separators=(",", ":")))
+          PY
+          )"
+          gh issue comment 252 --repo "$GITHUB_REPOSITORY" --body "$comment_body" > /dev/null
+          echo "Published ephemeral WSS PeerID / exact run rendezvous; no signing keys or permanent listener."
+          reached=0
+          for i in $(seq 1 55); do
+            if [[ -s "$private/server.json" ]]; then reached=1; break; fi
+            kill -0 "$server_pid" 2>/dev/null || { echo "::error::WSS listener stopped without proof"; exit 1; }
+            sleep 10
+          done
+          if [[ "$reached" -ne 1 ]]; then
+            echo "::error::Other GitHub VM did not complete libp2p WSS handshake"
+            exit 1
+          fi
+          cp "$private/server.json" evidence/server.json
+          cp "$private/ready.json" evidence/server-ready.json
+          echo 'WSS server saved one authenticated incoming peer receipt; independent artifact check required.'
+      - name: Store nonsecret server receipt
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: zephyr-wss-${{ github.run_id }}-server
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
+
+  client:
+    name: Dial pinned WSS PeerID from separate GitHub runner B
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Offline adversarial rendezvous and two-receipt tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s ci/network -p 'test_zephyr_ws_proof.py' -v
+          go test ./cmd/v2-ws-probe -count=1 -timeout=90s
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/zephyr-ws-probe" ./cmd/v2-ws-probe
+      - name: Dial authenticated libp2p WSS through public transient tunnel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          private="$RUNNER_TEMP/zephyr-wss-client-${GITHUB_RUN_ID}"
+          mkdir -m 700 "$private" evidence
+          selected=0
+          for i in $(seq 1 65); do
+            gh api "repos/$GITHUB_REPOSITORY/issues/252/comments?per_page=100" \
+              > "$private/comments.json"
+            if python3 ci/network/zephyr_ws_rendezvous.py \
+              --comments "$private/comments.json" --sha "$GITHUB_SHA" \
+              --run-id "$GITHUB_RUN_ID" --out "$private/rendezvous.json"; then
+              selected=1
+              break
+            fi
+            sleep 8
+          done
+          if [[ "$selected" -ne 1 ]]; then
+            echo "::error::No authorized simultaneous GitHub runner WSS rendezvous"
+            exit 1
+          fi
+          server_peer="$(jq -er '.server_peer_id' "$private/rendezvous.json")"
+          nonce="$(jq -er '.nonce' "$private/rendezvous.json")"
+          host="$(python3 - "$private/rendezvous.json" <<'PY'
+          import json, sys
+          from urllib.parse import urlsplit
+          p = json.load(open(sys.argv[1]))
+          print(urlsplit(p["url"]).hostname)
+          PY
+          )"
+          dial="/dns4/${host}/tcp/443/wss/p2p/${server_peer}"
+          "$RUNNER_TEMP/zephyr-ws-probe" -acknowledge-lab-only \
+            -role client -run-sha "$GITHUB_SHA" -run-id "$GITHUB_RUN_ID" \
+            -nonce "$nonce" -expected-peer-id "$server_peer" \
+            -dial "$dial" > "$private/client.log" 2>&1
+          count="$(grep -c '^ZEPHYR_LAB_WS_CLIENT_RECEIPT_JSON=' "$private/client.log" || true)"
+          if [[ "$count" != "1" ]]; then
+            echo "::error::Expected exactly one authenticated libp2p client receipt"
+            exit 1
+          fi
+          grep '^ZEPHYR_LAB_WS_CLIENT_RECEIPT_JSON=' "$private/client.log" | \
+            cut -d= -f2- > evidence/client.json
+          cp "$private/rendezvous.json" evidence/rendezvous.json
+          echo 'Client completed real libp2p WSS noise/TLS peer handshake on separate GitHub VM.'
+      - name: Store nonsecret client receipt and exact rendezvous
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: zephyr-wss-${{ github.run_id }}-client
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
+
+  independently-correlate:
+    name: Prove two Github VMs exchanged WSS transport (not BFT)
+    needs: [server, client]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Both separately hosted jobs MUST succeed
+        shell: bash
+        env:
+          SERVER_RESULT: ${{ needs.server.result }}
+          CLIENT_RESULT: ${{ needs.client.result }}
+        run: |
+          set -euo pipefail
+          test "$SERVER_RESULT" = success
+          test "$CLIENT_RESULT" = success
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: zephyr-wss-${{ github.run_id }}-*
+          path: evidence
+          merge-multiple: true
+      - name: Compare both independently hosted receipts and challenge hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s ci/network -p 'test_zephyr_ws_proof.py' -v
+          python3 ci/network/verify_zephyr_ws_receipts.py \
+            --server evidence/server.json --client evidence/client.json \
+            --rendezvous evidence/rendezvous.json \
+            --run-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+            | tee evidence/verified-two-vm-wss.txt
+          echo 'Evidence: two GitHub VMs used live libp2p WSS; NOT Kaggle/Modal, independent operators or signed QC'
+      - name: Save independent third-job verification transcript
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: zephyr-wss-${{ github.run_id }}-independent-verification
+          path: evidence/verified-two-vm-wss.txt
+          if-no-files-found: warn
+          retention-days: 7
