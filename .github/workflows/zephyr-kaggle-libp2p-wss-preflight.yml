@@ -8,11 +8,15 @@ on:
       - '.github/workflows/zephyr-kaggle-libp2p-wss-preflight.yml'
       - 'ci/kaggle/zephyr_live_libp2p_wss.py'
       - 'ci/kaggle/test_zephyr_live_libp2p_wss.py'
+      - 'ci/kaggle/verify_zephyr_libp2p_wss_log.py'
+      - 'ci/kaggle/test_verify_zephyr_libp2p_wss_log.py'
   pull_request:
     paths:
       - '.github/workflows/zephyr-kaggle-libp2p-wss-preflight.yml'
       - 'ci/kaggle/zephyr_live_libp2p_wss.py'
       - 'ci/kaggle/test_zephyr_live_libp2p_wss.py'
+      - 'ci/kaggle/verify_zephyr_libp2p_wss_log.py'
+      - 'ci/kaggle/test_verify_zephyr_libp2p_wss_log.py'
   workflow_dispatch:
 
 permissions:
@@ -40,9 +44,13 @@ jobs:
           set -euo pipefail
           python -m py_compile \
             ci/kaggle/zephyr_live_libp2p_wss.py \
-            ci/kaggle/test_zephyr_live_libp2p_wss.py
+            ci/kaggle/test_zephyr_live_libp2p_wss.py \
+            ci/kaggle/verify_zephyr_libp2p_wss_log.py \
+            ci/kaggle/test_verify_zephyr_libp2p_wss_log.py
           python -m unittest discover -s ci/kaggle \
             -p 'test_zephyr_live_libp2p_wss.py' -v
+          python -m unittest discover -s ci/kaggle \
+            -p 'test_verify_zephyr_libp2p_wss_log.py' -v
       - name: Strict acceptance scope
         run: |
           echo 'OFFLINE SOURCE PROTOCOL VALIDATION ONLY'
