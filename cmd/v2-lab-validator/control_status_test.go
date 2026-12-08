@@ -11,10 +11,10 @@ import (
 // snapshot after restart; returning 503 is an explicit fail-closed fence.
 func TestRecoveredCertifiedHistoryStatusNeverClaimsCurrentQC(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		recovered     uint64
-		wantHTTP      int
-		wantLive      bool
+		name      string
+		recovered uint64
+		wantHTTP  int
+		wantLive  bool
 	}{
 		{"fresh genesis", 0, http.StatusOK, false},
 		{"replayed height one", 1, http.StatusServiceUnavailable, true},
@@ -35,8 +35,8 @@ func TestRecoveredCertifiedHistoryStatusNeverClaimsCurrentQC(t *testing.T) {
 				t.Fatal("genesis-zero status falsely claims a replayed certificate")
 			}
 			if _, exists := payload["isValidator"]; exists {
-		t.Fatal("validator status unexpectedly claims observer-only state")
-	}
+				t.Fatal("validator status unexpectedly claims observer-only state")
+			}
 			writer := httptest.NewRecorder()
 			writeLabJSON(writer, code, payload)
 			result := writer.Result()
