@@ -210,7 +210,7 @@ The actual V2 validator bootstrap already supports a **separately located local 
 | 7 | TCP | `16228255068` | same |
 | 7 | QUIC | `16226113134` | same |
 
-The follow-up stricter error-specific proof at source `9349727085d56efe394876a9074491b2e8e60176` is separate and must receive its own exact-head PASS before being treated as an additional acceptance; do not cite the older source run as validating new code.
+**Stricter error-specific proof now VERIFIED:** [workflow #48180514926](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48180514926) **COMPLETED/SUCCESS 4/4** at immutable source `9349727085d56efe394876a9074491b2e8e60176`, proving the failed startup contains the **exact V2 `ErrFinalityCheckpoint` ancestor error** `untrusted or unproven external finalized checkpoint`, rather than merely an unrelated nonzero exit. Artifacts: 4/TCP `16227545472`, 4/QUIC `16226820875`, 7/TCP `16227510603`, 7/QUIC `16225028912`. The two independent exact-source matrix proofs are distinct: the initial test `0a235...` did not have this stricter negative control; only `934972...` does.
 
 **Security boundary:** an operator able to roll back both the mutable directory **and the local anchor file** can defeat a single-host high-water. A copied signing key with an independent journal is another unproven custody boundary. Therefore this stage is **NOT** globally monotonic custody, cross-provider rollback fencing, genuine adversarial 4/7 multi-host BFT, certified view-change or mainnet GO. #211/#226/#54/#55/#42 remain OPEN.
 
