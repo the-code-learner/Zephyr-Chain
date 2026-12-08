@@ -12,18 +12,26 @@ Only the independent Zephyr `compute_projects` row was created and later updated
 |---|---|
 | `project_id` | `zephyr-chain-v3-cpu` |
 | `github_repo` | `the-code-learner/Zephyr-Chain` |
-| `approved_sha` | `ae06bbf4fea74e2f04e47e52e7113fc98459f9ba` |
+| `approved_sha` | `715b40463d69b475ec853fcf8d0a474f5757a172` (current Zephyr approval; previous CPU admission pinned to `ae06bbf4...`) |
 | `enabled` | `1` |
-| `allow_internet` | `0` |
+| `allow_internet` | `1` |
 | `max_kaggle_gpu_seconds` | `0` |
 | `allow_modal` | `1` |
 | `max_modal_jobs` | `1` |
 
 Original registration checks showed the then-existing **25 projects** unchanged. A later exact-row D1 update changed only Zephyr's `allow_modal: 0 -> 1` and `max_modal_jobs: 0 -> 1` after the user's explicit authorization. Independent readback verified **all other 27 project records** then present unchanged, and confirmed the global compute budget, both Modal workspaces and registered Modal Workbench apps unchanged. These limits **do not create or deploy** a Zephyr Modal application.
 
+## 2026-12-08 Internet and cross-provider devnet preflight
+
+**User-authorized, isolated D1 change:** only Zephyr's `compute_projects.allow_internet: 0 -> 1`. Every other project, CORTEX, global budget, Modal workspace and Workbench app remained unchanged on exact before/after readback. The Cloudflare dispatcher serializes this flag as `enableInternet: true` **for newly launched Zephyr Kaggle notebooks**, not for existing completed runs. It is not a public ingress route or a libp2p relay.
+
+The new source-pinned Kaggle CPU HTTPS preflight `ci/kaggle/zephyr_github_https_probe.py`, admitted at source SHA `715b40463d69b475ec853fcf8d0a474f5757a172`, is queued under job ID `zephyr-gh-kaggle-net-dec08a` with `timeout_seconds=300` and **0 GPU seconds**. It anonymously fetches the exact Zephyr Git commit and a known completed public GitHub Actions run. Its receipt explicitly denies claims of live peer-to-peer or BFT. A queued job is **not** a successful network test; independently verify the authenticated provider stdout before asserting PASS.
+
+The code also includes a same-host `libp2p TCP` conformance test for future direct TCP/tunnel/rendezvous experiments. **No cross-provider validator QUIC/TCP path is yet established.** Detailed stages, key custody requirements and blocker assessment are in [cross-provider-devnet-rfc.md](cross-provider-devnet-rfc.md). Kaggle and GitHub hosted runners are ephemeral outbound endpoints; Modal may offer a controlled, **separate** TCP relay only after a SHA-reviewed Zephyr-specific deployment with quota admission. Do not treat physical-cloud separation as independent operator key custody.
+
 ## Kaggle CPU — bounded single-source test
 
-The existing multi-repository Cloudflare Worker can fetch a reviewed **public single Python file** from the exact immutable Git SHA. It cannot execute an entire Go repo as a source-bound checkout. The first independent Zephyr source is `ci/kaggle/zephyr_offline_cpu_smoke.py` (5 offline numeric tests: expansion bounds, antirollback/object ownership, ML-DSA-65 byte arithmetic).
+The existing multi-repository Cloudflare Worker can fetch a reviewed **public single Python file** from the exact immutable Git SHA. It cannot execute an entire Go repo as a source-bound checkout. The first independent Zephyr source was `ci/kaggle/zephyr_offline_cpu_smoke.py` (5 offline numeric tests: expansion bounds, antirollback/object ownership, ML-DSA-65 byte arithmetic).
 
 One job was admitted on the shared queue, using no GPU seconds:
 - `job_id = zephyr-pq-cpu-smoke-dec08a`
