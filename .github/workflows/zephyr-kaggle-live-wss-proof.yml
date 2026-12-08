@@ -1,6 +1,13 @@
 name: Zephyr Kaggle CPU ↔ GitHub libp2p WSS two-provider proof (read only)
 
 on:
+  # Source-only push trigger lets the isolated draft branch run a verified
+  # read-only proof without merging this workflow to protected main.
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - 'ci/kaggle/live_wss_proof.request.json'
   workflow_dispatch:
     inputs:
       runner_run_id:
@@ -43,6 +50,42 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - name: Read exact experiment request on explicit push trigger
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          path = Path("ci/kaggle/live_wss_proof.request.json")
+          if not path.is_file() or path.stat().st_size > 2048:
+              raise SystemExit("missing or oversized explicit proof request")
+          def unique_pairs(pairs):
+              item = {}
+              for key, value in pairs:
+                  if key in item:
+                      raise ValueError("ambiguous request")
+                  item[key] = value
+              return item
+          obj = json.loads(path.read_text(encoding="utf-8"),
+                           object_pairs_hook=unique_pairs)
+          if not isinstance(obj, dict) or set(obj) != {
+                  "runner_run_id", "source_sha", "kaggle_kernel_slug"}:
+              raise SystemExit("unapproved request fields")
+          run = obj["runner_run_id"]
+          sha = obj["source_sha"]
+          kernel = obj["kaggle_kernel_slug"]
+          if not (type(run) is int and 100000 <= run < 10**16 and
+                  isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}", sha) and
+                  isinstance(kernel, str) and
+                  re.fullmatch(r"itsameeee/mcp-zephyr-[a-z0-9-]{5,80}", kernel)):
+              raise SystemExit("unapproved pinned provider request")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as file:
+              file.write("LIVE_SERVER_RUN_ID=" + str(run) + "\\n")
+              file.write("PINNED_SHA=" + sha + "\\n")
+              file.write("KERNEL_SLUG=" + kernel + "\\n")
+          PY
       - name: Require offline adversarial independent proof parser first
         shell: bash
         run: |
