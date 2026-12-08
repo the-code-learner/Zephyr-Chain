@@ -216,3 +216,27 @@ jobs:
       - name: Provider budget guard
         run: |
           echo 'Only public official Go archive downloaded. No Kaggle or Modal execution.'
+
+  real-finality-race:
+    name: 2 REAL committed V2 headers and lost quorum, Go race detector (ONE GH VM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Require actual two-height Runtime.Commit, no-quorum and race safety
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l cmd/v2-cross-provider-finality/main.go cmd/v2-cross-provider-finality/main_test.go)"
+          go test -race ./cmd/v2-cross-provider-finality \
+            -run '^Test' -count=2 -timeout=90s -v
+      - name: Fail-closed actual scope
+        run: |
+          echo 'Real block finality on ONE GitHub VM, not two cloud providers.'
+          echo 'The separate source-pinned GitHub/Kaggle job must authenticate both provider artifacts.'
