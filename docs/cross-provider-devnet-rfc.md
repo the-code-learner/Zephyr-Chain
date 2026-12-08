@@ -189,6 +189,31 @@ The `--abrupt-crash-recovery` flag requires `--restart-recovery` and `--fault-in
 
 **Still unmet mainnet release requirements:** real 4/7 V2 signers on *independently administered provider hosts*, physical partitions, whole-directory rollback attack and external monotonic witness, operator-exclusive custody/fencing across crashes and key cloning, certified multi-round BFT unlock/lock with safety and liveness, transaction workload finalized TPS, PQ integration and production release audit. The 2-provider signed real finality proof in B3 and the one-host 4/7 process-crash matrix in B6 are **distinct experiments**; combining their results does not prove a distributed 4/7-validator committee or mainnet GO. #211, #226, #54/#55 and #42 remain OPEN.
 
+## Stage B7: coherent mutable-directory rollback after real V2 height-four QC — LOCAL anchored refusal PASS (2026-12-08)
+
+The actual V2 validator bootstrap already supports a **separately located local `FinalityAnchorStore`** whose `Current()` high-water `FinalityCheckpoint` must be a cryptographically certified ancestor of the replayed state. This tranche connects that existing fail-closed primitive to the restricted `cmd/v2-lab-validator -external-anchor <absolute-path>` lab CLI. Its private parent must exist with owner-only permissions and be OUTSIDE the mutable `-data-dir`. It is **not** an independent remote witness, hardware key, or globally monotonic attestation.
+
+`scripts/v2-lab-qc-smoke.py --fault-injection --restart-recovery --abrupt-crash-recovery --external-anchor-root <private-absolute-dir> --rollback-proof` now executes a bounded adversarial **same-host** test for 4 and 7 genuine V2 validator OS processes, TCP or QUIC:
+
+1. Generate ephemeral separate P-256 signer keys, private journals and real V2 state directories. Every validator has an owner-only high-water anchor file OUTSIDE its own mutable state directory. Finalize and externally verify real signed QCs at heights 1 and 2, fail closed with `ErrNoQuorum` at height 3, then restore pinned peers and finalize a signed height-three QC.
+2. SIGKILL one actual validator, validate its stale owner-only Unix socket before cleanup, and take a bounded, coherent height-three backup of **only its mutable state** (certified history, WAL and shard disk). The signer journal and separate high-water anchor are *not* copied into the rollback source.
+3. Restart the same validator and prove the same libp2p PeerID, QC-replayed height three, HTTP 503 rather than false live QC, and a fresh signed QC at **height four containing that same restarted validator's signature**. All nodes and the independent nonvoting observer must converge; the independently built V2 QC verifier rejects a below-quorum forged height-four certificate.
+4. Force a SECOND SIGKILL after height four. Leave the local high-water anchor at certified height four, restore the original complete mutable directory to its coherent height-three snapshot and retry the **same pinned-key validator binary**. It must **refuse startup** (not merely display a nonzero exit for unrelated CLI or network failure). Keep the high-water file's SHA-256 unchanged. The stricter follow-up additionally requires the exact `ErrFinalityCheckpoint` ancestor-refusal message `untrusted or unproven external finalized checkpoint`.
+5. Only publish public signed QCs, the binary's public refusal outcome and SHA-256 of the separately held anchor, never the source backup, signer journal/private DER key, hidden local data or provider credentials. The receipt `ZEPHYR_V2_LAB_LOCAL_EXTERNAL_ANCHOR_ROLLBACK_FENCE_V1` has `status=PASS`, `restoredMutableStateHeight=3`, `externalLocalHighWaterHeight=4`, `postH4RollbackStartupRefused=true`, `sameHostProviderCount=1`, `externallyMonotonicWitnessProven=false`, `wholePhysicalVolumeRollbackProtected=false`, and `independentOperatorCustody=false`.
+
+[First complete matrix #48180290821](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48180290821) **COMPLETED/SUCCESS 4/4**, exact source `0a2354653b41e831973d10988048a7e50b11dfd0`:
+
+| Validators | Transport | Public artifact ID | Observed |
+| --- | --- | --- | --- |
+| 4 | TCP | `16227100287` | signed h4 then coherent h3 local-dir rollback refused |
+| 4 | QUIC | `16224839784` | same |
+| 7 | TCP | `16228255068` | same |
+| 7 | QUIC | `16226113134` | same |
+
+The follow-up stricter error-specific proof at source `9349727085d56efe394876a9074491b2e8e60176` is separate and must receive its own exact-head PASS before being treated as an additional acceptance; do not cite the older source run as validating new code.
+
+**Security boundary:** an operator able to roll back both the mutable directory **and the local anchor file** can defeat a single-host high-water. A copied signing key with an independent journal is another unproven custody boundary. Therefore this stage is **NOT** globally monotonic custody, cross-provider rollback fencing, genuine adversarial 4/7 multi-host BFT, certified view-change or mainnet GO. #211/#226/#54/#55/#42 remain OPEN.
+
 ## Stage B: remaining independently operated cross-provider network and BFT requirements
 
 1. Deploy a **new Zephyr-only ephemeral TCP relay/bootnode** on Modal's enabled secondary workspace via the existing Cloudflare-side/Modal-side authorized provider integration. Do **not** put provider credentials in this public GitHub repository. Require app identity, immutable source/manifest SHA, no cross-project borrowing, runtime/parallelism ceilings and a prechecked cost reserve.
