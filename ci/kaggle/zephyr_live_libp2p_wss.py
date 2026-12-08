@@ -22,7 +22,7 @@ import tarfile
 import tempfile
 import time
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zipfile
 
 REPO = "the-code-learner/Zephyr-Chain"
@@ -59,17 +59,38 @@ def approved_sha(provenance):
     return sha
 
 
+class AllowlistedHTTPSRedirect(HTTPRedirectHandler):
+    def __init__(self, allowed_hosts):
+        self.allowed_hosts = frozenset(allowed_hosts)
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # URLLib otherwise follows an unauthorized redirect BEFORE a caller
+        # can inspect response.geturl(). Refuse before any network request.
+        target = urlsplit(newurl)
+        if (target.scheme != "https" or target.hostname not in self.allowed_hosts or
+                target.username is not None or target.password is not None or
+                target.port not in (None, 443)):
+            raise RuntimeError("redirect outside pinned HTTPS host allowlist")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def fetch_limited(url, allowed_hosts, max_size, timeout=30, opener=None):
-    if not isinstance(url, str) or urlsplit(url).scheme != "https":
+    if not isinstance(url, str):
         raise ValueError("HTTPS required")
-    if urlsplit(url).hostname not in allowed_hosts:
-        raise ValueError("unapproved download hostname")
+    origin = urlsplit(url)
+    if (origin.scheme != "https" or origin.hostname not in allowed_hosts or
+            origin.username is not None or origin.password is not None or
+            origin.port not in (None, 443)):
+        raise ValueError("unapproved HTTPS download endpoint")
     request = Request(url, headers={"User-Agent": "zephyr-kaggle-lab-pinned-source/1"},
                       method="GET")
-    with (opener or urlopen)(request, timeout=timeout) as response:
+    checked_opener = opener or build_opener(AllowlistedHTTPSRedirect(allowed_hosts)).open
+    with checked_opener(request, timeout=timeout) as response:
         observed = urlsplit(response.geturl())
         if (response.status != 200 or observed.scheme != "https" or
-                observed.hostname not in allowed_hosts):
+                observed.hostname not in allowed_hosts or
+                observed.username is not None or observed.password is not None or
+                observed.port not in (None, 443)):
             raise RuntimeError("unapproved redirect or HTTPS response")
         raw = response.read(max_size + 1)
     if len(raw) == 0 or len(raw) > max_size:
