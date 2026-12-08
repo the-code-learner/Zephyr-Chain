@@ -10,6 +10,9 @@ on:
       - 'ci/kaggle/test_zephyr_live_libp2p_wss.py'
       - 'ci/kaggle/verify_zephyr_libp2p_wss_log.py'
       - 'ci/kaggle/test_verify_zephyr_libp2p_wss_log.py'
+      - 'ci/kaggle/zephyr_live_signed_votes_wss.py'
+      - 'ci/kaggle/test_zephyr_live_signed_votes_wss.py'
+      - 'cmd/v2-cross-provider-votes/**'
   pull_request:
     paths:
       - '.github/workflows/zephyr-kaggle-libp2p-wss-preflight.yml'
@@ -17,6 +20,9 @@ on:
       - 'ci/kaggle/test_zephyr_live_libp2p_wss.py'
       - 'ci/kaggle/verify_zephyr_libp2p_wss_log.py'
       - 'ci/kaggle/test_verify_zephyr_libp2p_wss_log.py'
+      - 'ci/kaggle/zephyr_live_signed_votes_wss.py'
+      - 'ci/kaggle/test_zephyr_live_signed_votes_wss.py'
+      - 'cmd/v2-cross-provider-votes/**'
   workflow_dispatch:
 
 permissions:
@@ -46,11 +52,15 @@ jobs:
             ci/kaggle/zephyr_live_libp2p_wss.py \
             ci/kaggle/test_zephyr_live_libp2p_wss.py \
             ci/kaggle/verify_zephyr_libp2p_wss_log.py \
-            ci/kaggle/test_verify_zephyr_libp2p_wss_log.py
+            ci/kaggle/test_verify_zephyr_libp2p_wss_log.py \
+            ci/kaggle/zephyr_live_signed_votes_wss.py \
+            ci/kaggle/test_zephyr_live_signed_votes_wss.py
           python -m unittest discover -s ci/kaggle \
             -p 'test_zephyr_live_libp2p_wss.py' -v
           python -m unittest discover -s ci/kaggle \
             -p 'test_verify_zephyr_libp2p_wss_log.py' -v
+          python -m unittest discover -s ci/kaggle \
+            -p 'test_zephyr_live_signed_votes_wss.py' -v
       - name: Strict acceptance scope
         run: |
           echo 'OFFLINE SOURCE PROTOCOL VALIDATION ONLY'
@@ -95,12 +105,25 @@ jobs:
               binary = pathlib.Path(bridge.compile_probe(sha, workdir))
               if not binary.is_file() or binary.stat().st_size <= 100_000:
                   raise RuntimeError("approved SHA did not compile a valid Go lab client")
+              # A separate exact-source binary is required for synthetic
+              # V2 vote/signature exchanges. Nothing is signed remotely here.
+              signing_binary = pathlib.Path(workdir) / "zephyr-synthetic-votes"
+              subprocess.run(
+                  ["go", "build", "-trimpath", "-o", str(signing_binary),
+                   "./cmd/v2-cross-provider-votes"],
+                  cwd=pathlib.Path(workdir) / "source",
+                  env=dict(os.environ, GOTOOLCHAIN="local", GOFLAGS="-mod=readonly"),
+                  check=True, timeout=360,
+              )
+              if signing_binary.stat().st_size <= 100_000:
+                  raise RuntimeError("approved SHA signed lab binary was not compiled")
               actual_version = subprocess.check_output(["go", "version"], text=True).strip()
               print("ZEPHYR_KAGGLE_BUILD_PREFLIGHT_JSON=" + __import__("json").dumps({
                   "status": "PASS",
                   "source_sha": sha,
                   "go_toolchain": actual_version,
                   "compiled_binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+                  "synthetic_vote_binary_sha256": hashlib.sha256(signing_binary.read_bytes()).hexdigest(),
                   "scope": "public_source_download_and_build_on_github_only_no_kaggle_execution",
               }, sort_keys=True))
           PY
