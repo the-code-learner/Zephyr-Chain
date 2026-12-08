@@ -1,0 +1,62 @@
+name: V2 real two-host finality driver (ONE-host offline preflight)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - '.github/workflows/v2-cross-provider-real-finality-preflight.yml'
+      - 'cmd/v2-cross-provider-finality/**'
+  pull_request:
+    paths:
+      - '.github/workflows/v2-cross-provider-real-finality-preflight.yml'
+      - 'cmd/v2-cross-provider-finality/**'
+      - 'internal/v2/node/**'
+      - 'internal/v2/network/p2p/**'
+      - 'internal/v2/consensus/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-real-cross-provider-finality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-real-v2-local:
+    name: 2 REAL committed V2 headers over local WSS, negative 2-of-2 quorum
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Exact ephemeral gofmt source export for source review
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -w cmd/v2-cross-provider-finality/main.go cmd/v2-cross-provider-finality/main_test.go
+          echo "ZEPHYR_V2_REAL_DRIVER_MAIN_B64=$(base64 -w0 cmd/v2-cross-provider-finality/main.go)"
+          echo "ZEPHYR_V2_REAL_DRIVER_TEST_B64=$(base64 -w0 cmd/v2-cross-provider-finality/main_test.go)"
+      - name: REAL V2 two-height signed consensus over localhost WSS
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./cmd/v2-cross-provider-finality -run '^Test' -count=1 -timeout=90s -v
+      - name: Build exact source binary, no provider credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -trimpath \
+            -o "$RUNNER_TEMP/zephyr-v2-real-two-host-finality" ./cmd/v2-cross-provider-finality
+          test -s "$RUNNER_TEMP/zephyr-v2-real-two-host-finality"
+      - name: Explicit source scope
+        run: |
+          echo 'Real GlobalHeader, state execution and Runtime.Commit on ONE GitHub VM.'
+          echo 'No Kaggle compute, no independent operator/signer custody or blockchain mainnet.'
+          echo 'The cross-provider signed finality test must be independently authenticated later.'
