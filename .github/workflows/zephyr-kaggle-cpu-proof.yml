@@ -43,7 +43,7 @@ jobs:
             echo "::error::Kaggle account mismatch for approved Zephyr notebook"
             exit 1
           fi
-          python -m pip install --disable-pip-version-check 'kaggle>=1.7,<2' 'six>=1.16,<2'
+          python -m pip install --disable-pip-version-check 'kaggle==2.2.5' 'six>=1.16,<2'
           kernel="$KAGGLE_USERNAME/mcp-zephyr-pq-cpu-smoke-dec08a"
           kaggle kernels status "$kernel"
           kaggle kernels logs "$kernel" > "$RUNNER_TEMP/zephyr-kaggle-authenticated.log"
