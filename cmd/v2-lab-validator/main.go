@@ -94,6 +94,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	rootHex := flags.String("expected-validator-root", "", "pinned 64-hex validator root")
 	stateDir := flags.String("data-dir", "", "private state directory")
 	journalDir := flags.String("signing-journal-dir", "", "separate protected journal directory shared by all processes holding the key")
+	externalAnchor := flags.String("external-anchor", "", "optional owner-only local QC high-water anchor OUTSIDE mutable data-dir; not independently witnessed")
 	keyPath := flags.String("private-key-der", "", "owner-only DER P-256 signing key file, never in argv")
 	listen := flags.String("listen", "/ip4/127.0.0.1/udp/0/quic-v1", "libp2p QUIC listen multiaddr")
 	peerList := flags.String("peers", "", "comma-separated full pinned peer multiaddrs")
@@ -103,7 +104,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if !*allowLab || flags.NArg() != 0 || *genesisPath == "" ||
 		*stateDir == "" || *journalDir == "" || *keyPath == "" ||
-		!filepath.IsAbs(*stateDir) || !filepath.IsAbs(*journalDir) {
+		!filepath.IsAbs(*stateDir) || !filepath.IsAbs(*journalDir) ||
+		(*externalAnchor != "" && (!filepath.IsAbs(*externalAnchor) ||
+			filepath.Clean(*externalAnchor) != *externalAnchor)) {
 		return errLabCommand
 	}
 	netHash, err := pinnedHash(*networkHex)
@@ -152,6 +155,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		ObserverConfig: bootstrap.Config{
 			Genesis: g, ExpectedNetwork: types.NetworkID(netHash),
 			ExpectedValidatorRoot: rootHash, DataDir: *stateDir,
+			ExternalAnchorPath: *externalAnchor,
 			ListenAddrs: []string{*listen}, Workers: 2,
 		},
 		Key: key, SigningJournalDir: *journalDir,
