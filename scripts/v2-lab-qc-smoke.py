@@ -297,10 +297,129 @@ def reject_full_directory_rollback_with_external_anchor(
     }
 
 
+def reject_coupled_local_rollback_against_operator_checkpoint(
+        process, node, socket_path, prior_snapshot, command, anchor_path,
+        anchor_h3_bytes, fixture, committed, evidence):
+    """Rollback BOTH mutable state and local h/w, fence with operator-pinned h4.
+
+    The only independent component here is the *trust input's location*:
+    all test bits run on ONE GitHub VM and the operator provides the hash.
+    This does NOT establish an independently operated remote publisher.
+    """
+    assert process.poll() is None
+    local_anchor = Path(anchor_path)
+    anchor_info = local_anchor.lstat()
+    assert stat.S_ISREG(anchor_info.st_mode) and stat.S_IMODE(anchor_info.st_mode) == 0o600
+    assert anchor_info.st_uid == os.geteuid() and 0 < len(anchor_h3_bytes) <= 1 << 20
+    h4_anchor = local_anchor.read_bytes()
+    assert h4_anchor != anchor_h3_bytes, "local high-water never advanced to height four"
+    assert 0 < len(h4_anchor) <= 1 << 20
+    public = {
+        "headerHash": committed["headerHash"],
+        "height": 4,
+        "networkId": fixture["networkId"],
+        "validatorRoot": fixture["validatorRoot"],
+    }
+    # Go json.Marshal(pinnedPublicCheckpoint) yields exactly this ASCII,
+    # lexicographically ordered and WITHOUT trailing newline.
+    raw = json.dumps(public, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+    checkpoint_path = local_anchor.with_name(local_anchor.stem + "-pinned-h4.json")
+    assert not checkpoint_path.exists() and checkpoint_path.parent == local_anchor.parent
+    fd = os.open(str(checkpoint_path),
+                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as target:
+        target.write(raw)
+        target.flush()
+        os.fsync(target.fileno())
+    cp_pin = hashlib.sha256(raw).hexdigest()
+    assert hashlib.sha256(checkpoint_path.read_bytes()).hexdigest() == cp_pin
+
+    process.kill()
+    process.wait(timeout=12)
+    assert process.returncode == -signal.SIGKILL
+    if process.stdout:
+        process.stdout.close()
+    mutable = Path(node["dataDir"])
+    control_path = Path(socket_path)
+    assert control_path == mutable / "lab-control.sock"
+    owner = mutable.lstat()
+    endpoint_info = control_path.lstat()
+    assert stat.S_ISDIR(owner.st_mode) and owner.st_uid == os.geteuid()
+    assert not stat.S_IMODE(owner.st_mode) & 0o077
+    assert stat.S_ISSOCK(endpoint_info.st_mode)
+    assert endpoint_info.st_uid == os.geteuid() and stat.S_IMODE(endpoint_info.st_mode) == 0o600
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.settimeout(.4)
+        try:
+            probe.connect(str(control_path))
+        except (ConnectionRefusedError, FileNotFoundError):
+            pass
+        else:
+            raise AssertionError("coupled rollback cannot unlink live Unix control endpoint")
+    control_path.unlink()
+
+    # Deliberately perform the attack the previous stage did NOT simulate:
+    # coherent mutable-dir rollback AND the entire local anchor file rollback
+    # to the matching old height. No trusted external pin is modified.
+    old_tree = mutable.with_name(mutable.name + ".post-h4-coupled-rollback")
+    assert not old_tree.exists() and not mutable.is_symlink()
+    mutable.rename(old_tree)
+    shutil.copytree(prior_snapshot, mutable, symlinks=True)
+    with local_anchor.open("r+b", buffering=0) as anchor_file:
+        anchor_file.truncate(0)
+        anchor_file.write(anchor_h3_bytes)
+        anchor_file.flush()
+        os.fsync(anchor_file.fileno())
+    assert local_anchor.read_bytes() == anchor_h3_bytes
+    assert hashlib.sha256(checkpoint_path.read_bytes()).hexdigest() == cp_pin
+
+    # The independently supplied public PIN must be the cause of the
+    # denial. The now-coherent h3 local history and h3 anchor alone
+    # cannot prove the previously finalized height-four successor.
+    pinned_command = command + [
+        "-trusted-checkpoint-json", str(checkpoint_path),
+        "-trusted-checkpoint-sha256", cp_pin,
+    ]
+    failed = subprocess.run(
+        pinned_command, capture_output=True, text=True, timeout=30, check=False)
+    expected = "untrusted or unproven external finalized checkpoint"
+    if failed.returncode == 0 or failed.stdout.strip() or (
+            "v2 lab validator startup refused:" not in failed.stderr or
+            expected not in failed.stderr.lower()):
+        raise AssertionError(
+            "coherent h3 local anchor+state rollback was NOT fenced by operator pin: " +
+            failed.stderr[-400:])
+    receipt = {
+        "kind": "ZEPHYR_V2_LAB_OPERATOR_PINNED_PUBLIC_H4_CHECKPOINT_FENCE_V1",
+        "status": "PASS",
+        "scope": "one_github_vm_only_out_of_band_digest_pinned_by_same_operator_not_remote_custody",
+        "validatorCount": len(fixture["validators"]),
+        "providerCount": 1,
+        "physicalHostCount": 1,
+        "mutatedLocalStateRestoredHeight": 3,
+        "mutatedLocalHighWaterRestoredHeight": 3,
+        "trustedOperatorPublicCheckpointHeight": 4,
+        "trustedOperatorCheckpointSHA256": cp_pin,
+        "trustedOperatorCheckpointHash": public["headerHash"],
+        "hadLocallyCertifiedSignedHeightFour": True,
+        "samePrivateSigningKeyAndProtectedJournal": True,
+        "rejectedPinnedExternalAncestorMismatch": True,
+        "externallyMonotonicWitnessProven": False,
+        "independentOperatorCustody": False,
+        "productionRemoteWitnessAuthenticated": False,
+        "globallyEnforcedSignerFloor": False,
+        "certifiedBFTUnlockImplemented": False,
+    }
+    with (evidence / "v2-operator-public-pin-coupled-rollback-refusal.json").open("w") as out:
+        json.dump(receipt, out, sort_keys=True, indent=2)
+    return receipt
+
+
 def restart_validator_and_finalize_height_four(
         processes, handles, infos, nodes, sockets, addresses,
         observer_socket, observer_address, fixture, binary, transport,
-        evidence, count, quorum, abrupt_crash=False, anchor_path=None, rollback_proof=False):
+        evidence, count, quorum, abrupt_crash=False, anchor_path=None,
+        rollback_proof=False, coupled_anchor_rollback_proof=False):
     """Restart ONE actual signer OS process from QC history and journal.
 
     Crucially, a verified local historical replay MUST NOT be represented as
@@ -360,11 +479,19 @@ def restart_validator_and_finalize_height_four(
         sock.unlink()
         stale_socket_cleaned = True
     rollback_snapshot = None
+    anchor_h3_bytes = None
     if rollback_proof:
         assert abrupt_crash and anchor_path is not None, (
             "full mutable-dir rollback requires separately located local floor")
         rollback_snapshot = capture_certified_state_for_rollback(
             node["dataDir"], socket_path)
+        if coupled_anchor_rollback_proof:
+            anchor_file = Path(anchor_path)
+            anchor_info = anchor_file.lstat()
+            assert stat.S_ISREG(anchor_info.st_mode)
+            assert stat.S_IMODE(anchor_info.st_mode) == 0o600
+            anchor_h3_bytes = anchor_file.read_bytes()
+            assert 0 < len(anchor_h3_bytes) <= 1 << 20
     command = [
         binary, "-acknowledge-lab-only", "-genesis", fixture["genesisFile"],
         "-expected-network-id", fixture["networkId"],
@@ -460,10 +587,16 @@ def restart_validator_and_finalize_height_four(
     rollback_receipt = None
     if rollback_proof:
         assert rollback_snapshot is not None and anchor_path is not None
-        rollback_receipt = reject_full_directory_rollback_with_external_anchor(
-            replacement, node, socket_path, rollback_snapshot, command, anchor_path)
-        with (evidence / "v2-local-external-anchor-rollback-refusal.json").open("w") as out:
-            json.dump(rollback_receipt, out, sort_keys=True, indent=2)
+        if coupled_anchor_rollback_proof:
+            assert anchor_h3_bytes is not None
+            rollback_receipt = reject_coupled_local_rollback_against_operator_checkpoint(
+                replacement, node, socket_path, rollback_snapshot, command, anchor_path,
+                anchor_h3_bytes, fixture, committed, evidence)
+        else:
+            rollback_receipt = reject_full_directory_rollback_with_external_anchor(
+                replacement, node, socket_path, rollback_snapshot, command, anchor_path)
+            with (evidence / "v2-local-external-anchor-rollback-refusal.json").open("w") as out:
+                json.dump(rollback_receipt, out, sort_keys=True, indent=2)
     receipt = {
         "kind": "ZEPHYR_V2_ONE_HOST_REAL_SIGNER_PROCESS_RESTART_V1",
         "status": "PASS",
@@ -515,6 +648,8 @@ def main():
                         help="separate private absolute local high-water directory; cannot prove independent custody")
     parser.add_argument("--rollback-proof", action="store_true",
                         help="force h3 coherent mutable-disk rollback after h4 and require local high-water rejection")
+    parser.add_argument("--coupled-anchor-rollback-proof", action="store_true",
+                        help="rollback BOTH mutable state and local anchor; require separate public SHA-pinned h4 floor")
     args = parser.parse_args()
     if args.restart_recovery and not args.fault_injection:
         parser.error("--restart-recovery requires --fault-injection and signed height 3")
@@ -523,6 +658,8 @@ def main():
     if args.rollback_proof and (not args.external_anchor_root or
                                 not args.abrupt_crash_recovery):
         parser.error("--rollback-proof requires --external-anchor-root and --abrupt-crash-recovery")
+    if args.coupled_anchor_rollback_proof and not args.rollback_proof:
+        parser.error("--coupled-anchor-rollback-proof requires --rollback-proof")
     evidence = Path(args.evidence)
     evidence.mkdir(parents=True, exist_ok=True)
     with open(args.manifest) as f:
@@ -691,7 +828,8 @@ def main():
                     args.transport, evidence, count, quorum,
                     abrupt_crash=args.abrupt_crash_recovery,
                     anchor_path=anchor_paths[count - 1] if anchor_paths else None,
-                    rollback_proof=args.rollback_proof))
+                    rollback_proof=args.rollback_proof,
+                    coupled_anchor_rollback_proof=args.coupled_anchor_rollback_proof))
             assert restarted["height"] == 4 and restarted["qcVerified"]
             assert restarted["headerHash"] not in {
                 certified_by_height[1]["headerHash"],
@@ -730,6 +868,7 @@ def main():
                 "faultInjectionEnabled": args.fault_injection,
                 "restartRecoveryEnabled": args.restart_recovery,
                 "fullMutableDirectoryRollbackProofEnabled": args.rollback_proof,
+                "coupledAnchorRollbackProofEnabled": args.coupled_anchor_rollback_proof,
                 "separateLocalAnchorEnabled": anchor_paths is not None,
                 "localHighWaterIndependentOperator": False,
                 "abruptCrashRecoveryEnabled": args.abrupt_crash_recovery,
@@ -761,7 +900,10 @@ def main():
             mode = "SIGKILL" if args.abrupt_crash_recovery else "SIGTERM"
             print(f"PASS: ONE-host {count} validator actual {mode} OS restart, recovered QC history at 3 with HTTP 503 no-live-QC fencing, then fresh signed height-4 QC INCLUDING restarted key and independent observer")
         if args.rollback_proof:
-            print(f"PASS: ONE-host {count} protected validator full mutable h3 directory rollback refused after h4 because separately stored LOCAL high-water anchor advanced; not independent witness custody")
+            if args.coupled_anchor_rollback_proof:
+                print(f"PASS: ONE-host {count} V2 signer BOTH local data and high-water returned to h3; separately SHA-pinned operator h4 checkpoint refused replay. Not a real remote witness.")
+            else:
+                print(f"PASS: ONE-host {count} protected validator full mutable h3 directory rollback refused after h4 because separately stored LOCAL high-water anchor advanced; not independent witness custody")
     finally:
         if observer is not None and observer.poll() is None:
             observer.terminate()
