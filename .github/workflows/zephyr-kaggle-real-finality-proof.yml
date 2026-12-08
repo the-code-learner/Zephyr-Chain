@@ -62,7 +62,7 @@ jobs:
           from pathlib import Path
           path = Path("ci/kaggle/live_real_finality.request.json")
           if not path.is_file() or path.stat().st_size > 2048:
-              raise SystemExit("missing signed-V2 lab proof request")
+              raise SystemExit("missing real V2 two-block lab proof request")
           def unique_pairs(pairs):
               item = {}
               for key, value in pairs:
@@ -73,7 +73,7 @@ jobs:
                            object_pairs_hook=unique_pairs)
           if not isinstance(obj, dict) or set(obj) != {
                   "runner_run_id", "source_sha", "kaggle_kernel_slug"}:
-              raise SystemExit("unapproved signed-V2 proof request fields")
+              raise SystemExit("unapproved real V2 proof request fields")
           run = obj["runner_run_id"]
           sha = obj["source_sha"]
           kernel = obj["kaggle_kernel_slug"]
@@ -108,7 +108,7 @@ jobs:
              .conclusion == "success" and
              .name == "Zephyr GitHub-Kaggle V2 REAL empty-block WSS SERVER (lab only)"' \
             "$RUNNER_TEMP/zephyr-signed-v2-run.json" > /dev/null
-      - name: Retrieve exact server-signed synthetic QC artifact
+      - name: Retrieve exact GitHub V2 two-block finality artifact
         shell: bash
         run: |
           set -euo pipefail
@@ -128,12 +128,12 @@ jobs:
             > "$RUNNER_TEMP/zephyr-signed-v2-kaggle-status.txt" 2>&1
           grep -q 'KernelWorkerStatus.COMPLETE' \
             "$RUNNER_TEMP/zephyr-signed-v2-kaggle-status.txt" || {
-            echo "::error::Signed-vote Kaggle notebook is NOT provider-COMPLETE"
+            echo "::error::Kaggle real V2 two-block notebook is NOT provider-COMPLETE"
             exit 1
           }
           kaggle kernels logs "$KERNEL_SLUG" \
             > "$RUNNER_TEMP/zephyr-signed-v2-kaggle-stdout.log"
-      - name: Rebuild the exact signed-vote Go verifier from authenticated source SHA
+      - name: Rebuild the exact REAL V2 block/QUORUM Go verifier from authenticated source SHA
         shell: bash
         run: |
           set -euo pipefail
@@ -154,7 +154,7 @@ jobs:
           target.chmod(0o700)
           print("SOURCE_PINNED_REAL_V2_VERIFIER_BUILT=YES")
           PY
-      - name: Require BOTH provider receipts and independently verify signed 2-of-2 V2 QCs
+      - name: Require BOTH provider receipts and independently verify two REAL V2 committed blocks
         shell: bash
         run: |
           set -euo pipefail
@@ -171,6 +171,6 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: zephyr-two-provider-real-v2-finality-proof-${{ github.run_id }}
-          path: evidence/kaggle-github-signed-v2-synthetic-qc-proof.txt
+          path: evidence/kaggle-github-real-v2-two-block-proof.txt
           if-no-files-found: warn
           retention-days: 14
