@@ -1,0 +1,1 @@
+2026-12-08 one-shot experimental Kaggle CPU libp2p WSS attempt. GitHub-hosted server holds no blockchain signing keys. No Modal job or GPU use. Acceptance requires authenticated Kaggle AND independent GitHub server receipts, not only provider COMPLETE.
