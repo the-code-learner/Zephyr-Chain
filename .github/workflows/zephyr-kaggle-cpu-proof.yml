@@ -7,6 +7,7 @@ on:
       - feature/250-pq-dynamic-sharding-foundation
     paths:
       - 'ci/kaggle/verify_zephyr_cpu_log.py'
+      - 'ci/kaggle/test_verify_zephyr_cpu_log.py'
       - '.github/workflows/zephyr-kaggle-cpu-proof.yml'
 
 permissions:
@@ -31,6 +32,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - name: Offline authenticated-receipt parser unit tests
+        run: python -m unittest discover -s ci/kaggle -p 'test_verify_zephyr_cpu_log.py' -v
       - name: Fetch exact private Zephyr Kaggle notebook logs (read only)
         shell: bash
         run: |
