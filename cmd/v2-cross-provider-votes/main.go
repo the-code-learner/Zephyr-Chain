@@ -21,7 +21,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -61,6 +60,7 @@ type message struct {
 	Challenge challenge `json:"challenge"`
 	ClientPublic string `json:"client_public,omitempty"`
 	ServerPublic string `json:"server_public,omitempty"`
+	ServerPeerID string `json:"server_peer_id,omitempty"`
 	NetworkID string `json:"network_id,omitempty"`
 	ValidatorRoot string `json:"validator_root,omitempty"`
 	Height uint64 `json:"height,omitempty"`
@@ -271,7 +271,7 @@ func (s *serverSession) handle(_ context.Context, remote peer.ID, payload []byte
 	switch m.Kind {
 	case "HELLO":
 		if s.peer != "" || m.ClientPublic == "" || m.ServerPublic != "" ||
-			m.Height != 0 || m.VoteHex != "" || m.Proof != nil ||
+			m.Height != 0 || m.VoteHex != "" || m.Proof != nil || m.ServerPeerID != "" ||
 			m.NetworkID != "" || m.ValidatorRoot != "" {
 			return nil,errLab
 		}
@@ -286,7 +286,7 @@ func (s *serverSession) handle(_ context.Context, remote peer.ID, payload []byte
 		}),nil
 	case "VOTE":
 		if s.peer != remote || s.signer == nil || m.ClientPublic != "" || m.ServerPublic != "" ||
-			m.Proof != nil || m.NetworkID != "" || m.ValidatorRoot != "" {
+			m.Proof != nil || m.NetworkID != "" || m.ValidatorRoot != "" || m.ServerPeerID != "" {
 			return nil,errLab
 		}
 		expected := uint64(1)
@@ -358,7 +358,7 @@ func server(ctx context.Context,c challenge,evidencePath string) error {
 	defer node.Close()
 	defer func(){if s.signer!=nil {_=s.signer.close()}}()
 	fmt.Println("ZEPHYR_LAB_VOTE_SERVER_READY_JSON="+string(marshalMessage(message{
-		Kind:"SERVER_READY",Challenge:c,ServerPublic:s.public,
+		Kind:"SERVER_READY",Challenge:c,ServerPublic:s.public,ServerPeerID:node.ID().String(),
 		NetworkID:transportNetwork().String(),
 	})))
 	ticker:=time.NewTicker(300*time.Millisecond)
@@ -408,7 +408,7 @@ func connect(ctx context.Context,c challenge,target peer.AddrInfo) error {
 	if err!=nil{return err}
 	var ack message
 	if canonicalDecode(raw,&ack)!=nil||ack.Kind!="HELLO_ACK"||ack.Challenge!=c||
-		ack.ClientPublic!=""||ack.Proof!=nil||ack.Height!=0 {return errLab}
+		ack.ClientPublic!=""||ack.Proof!=nil||ack.Height!=0||ack.ServerPeerID!="" {return errLab}
 	_,set,anchor,err:=pinnedGenesis(ack.ServerPublic,p256Public(clientKey))
 	if err!=nil||ack.NetworkID!=anchor.Network.String()||ack.ValidatorRoot!=anchor.ValidatorRoot.String(){return errLab}
 	dir,err:=os.MkdirTemp("","zephyr-kaggle-lab-signing-*")
@@ -429,7 +429,7 @@ func connect(ctx context.Context,c challenge,target peer.AddrInfo) error {
 		if err!=nil{return err}
 		var reply message
 		if canonicalDecode(resp,&reply)!=nil||reply.Kind!="VOTE_ACK"||reply.Challenge!=c||
-			reply.Height!=height||reply.Proof!=nil&&height==1 {return errLab}
+			reply.Height!=height||reply.Proof!=nil&&height==1||reply.ServerPeerID!="" {return errLab}
 		if err:=verifyCertificate(set,c,height,reply.VoteHex);err!=nil{return err}
 		certs[height-1]=reply.VoteHex
 		if height==2 {
