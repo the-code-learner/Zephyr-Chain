@@ -26,7 +26,6 @@ import (
 	"syscall"
 	"time"
 
-	p2pcrypto "github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 
@@ -65,6 +64,7 @@ type publicCommand struct {
 	Kind string `json:"kind"`
 	Challenge challenge `json:"challenge"`
 	ClientPublic string `json:"client_public,omitempty"`
+	ServerPeerID string `json:"server_peer_id,omitempty"`
 	ServerPublic string `json:"server_public,omitempty"`
 	NetworkID string `json:"network_id,omitempty"`
 	ValidatorRoot string `json:"validator_root,omitempty"`
@@ -291,7 +291,7 @@ func(s *labServer) handleHello(_ context.Context, remote peer.ID, payload []byte
 	var c publicCommand
 	if decodeCanonical(payload,&c)!=nil||c.Kind!="HELLO"||c.Challenge!=s.c||
 		c.ClientPublic==""||c.ServerPublic!=""||c.NetworkID!=""||c.ValidatorRoot!=""||
-		c.Height!=0||c.HeaderHash!=""||c.NoQuorumVerified{return nil,errLab}
+		c.Height!=0||c.HeaderHash!=""||c.ServerPeerID!=""||c.NoQuorumVerified{return nil,errLab}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.service!=nil||s.clientPeer!=""{return nil,errLab}
@@ -310,7 +310,7 @@ func(s *labServer) handleHello(_ context.Context, remote peer.ID, payload []byte
 func(s *labServer) handleControl(_ context.Context, remote peer.ID, payload []byte)([]byte,error) {
 	var cmd publicCommand
 	if decodeCanonical(payload,&cmd)!=nil||cmd.Challenge!=s.c||cmd.ClientPublic!=""||
-		cmd.ServerPublic!=""||cmd.Height>2||cmd.NetworkID==""||cmd.ValidatorRoot==""{
+		cmd.ServerPublic!=""||cmd.ServerPeerID!=""||cmd.Height>2||cmd.NetworkID==""||cmd.ValidatorRoot==""{
 		return nil,errLab
 	}
 	s.mu.Lock()
@@ -402,6 +402,10 @@ func drive(ctx context.Context,c challenge,service *v2node.Service,set v2consens
 }
 
 func server(ctx context.Context,c challenge,evidencePath string)error{
+	return serverWithReady(ctx,c,evidencePath,nil)
+}
+
+func serverWithReady(ctx context.Context,c challenge,evidencePath string,notify func(peer.AddrInfo))error{
 	if evidencePath==""{return errLab}
 	key,err:=ecdsa.GenerateKey(elliptic.P256(),rand.Reader)
 	if err!=nil{return err}
@@ -418,8 +422,9 @@ func server(ctx context.Context,c challenge,evidencePath string)error{
 	s.transport=n
 	defer s.close()
 	fmt.Println("ZEPHYR_REAL_V2_SERVER_READY_JSON="+string(encodeJSON(publicCommand{
-		Kind:"SERVER_READY",Challenge:c,ServerPublic:s.public,NetworkID:staticTransportNetwork().String(),
+		Kind:"SERVER_READY",Challenge:c,ServerPublic:s.public,ServerPeerID:n.ID().String(),NetworkID:staticTransportNetwork().String(),
 	})))
+	if notify!=nil{notify(n.AddrInfo())}
 	for {
 		s.mu.Lock()
 		ready:=s.ready
@@ -477,6 +482,9 @@ func server(ctx context.Context,c challenge,evidencePath string)error{
 			if err:=writePublicEvidence(evidencePath,ev);err!=nil{return err}
 			_,_ = publicGenesisJSON(g)
 			fmt.Println("ZEPHYR_REAL_V2_LAB_SERVER_TWO_BLOCKS_VERIFIED=PASS")
+			// Allow the remote peer to read the final control ACK before
+			// the ephemeral listener is closed.
+			select{case <-ctx.Done():return ctx.Err();case <-time.After(3*time.Second):}
 			return nil
 		}
 		select{case <-ctx.Done():return ctx.Err();case <-time.After(150*time.Millisecond):}
@@ -500,7 +508,7 @@ func client(ctx context.Context,c challenge,remote peer.AddrInfo) error{
 	if err!=nil{return err}
 	var hello publicCommand
 	if decodeCanonical(raw,&hello)!=nil||hello.Kind!="HELLO_ACK"||hello.Challenge!=c||
-		hello.ClientPublic!=""||hello.Height!=0||hello.HeaderHash!=""||hello.NoQuorumVerified{
+		hello.ClientPublic!=""||hello.ServerPeerID!=""||hello.Height!=0||hello.HeaderHash!=""||hello.NoQuorumVerified{
 		return errLab
 	}
 	g,set,anchor,err:=genesisFor(hello.ServerPublic,signPublic(key))
