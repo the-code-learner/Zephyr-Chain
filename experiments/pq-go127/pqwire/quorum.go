@@ -16,7 +16,7 @@ const MaxQuorumValidators = 4096
 // QC-certified validator-set transition OUTSIDE this experimental helper.
 type Validator struct {
 	PublicKey []byte
-	Power uint64
+	Power     uint64
 }
 
 // VerifyExperimentalVoteQuorum validates the exact ML-DSA signatures,

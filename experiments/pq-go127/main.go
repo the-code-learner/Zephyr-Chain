@@ -15,16 +15,16 @@ import (
 const signingContext = "zephyr-pq-experiment-v1"
 
 type result struct {
-	Algorithm string  `json:"algorithm"`
-	PublicKeyBytes int `json:"public_key_bytes"`
-	SignatureBytes int `json:"signature_bytes"`
-	Iterations int `json:"iterations"`
-	SignOpsPerSecond float64 `json:"sign_ops_per_second"`
+	Algorithm          string  `json:"algorithm"`
+	PublicKeyBytes     int     `json:"public_key_bytes"`
+	SignatureBytes     int     `json:"signature_bytes"`
+	Iterations         int     `json:"iterations"`
+	SignOpsPerSecond   float64 `json:"sign_ops_per_second"`
 	VerifyOpsPerSecond float64 `json:"verify_ops_per_second"`
-	GoVersion string `json:"go_version"`
-	Architecture string `json:"architecture"`
-	CPUs int `json:"cpus"`
-	Experimental bool `json:"experimental"`
+	GoVersion          string  `json:"go_version"`
+	Architecture       string  `json:"architecture"`
+	CPUs               int     `json:"cpus"`
+	Experimental       bool    `json:"experimental"`
 }
 
 func measure(iterations int) (result, error) {
@@ -77,11 +77,11 @@ func measure(iterations int) (result, error) {
 	}
 	verifySeconds := time.Since(start).Seconds()
 	return result{
-		Algorithm: "ML-DSA-65",
+		Algorithm:      "ML-DSA-65",
 		PublicKeyBytes: len(public.Bytes()), SignatureBytes: len(sig),
-		Iterations: iterations, SignOpsPerSecond: float64(iterations)/signSeconds,
-		VerifyOpsPerSecond: float64(iterations)/verifySeconds,
-		GoVersion: runtime.Version(), Architecture: runtime.GOARCH,
+		Iterations: iterations, SignOpsPerSecond: float64(iterations) / signSeconds,
+		VerifyOpsPerSecond: float64(iterations) / verifySeconds,
+		GoVersion:          runtime.Version(), Architecture: runtime.GOARCH,
 		CPUs: runtime.NumCPU(), Experimental: true,
 	}, nil
 }

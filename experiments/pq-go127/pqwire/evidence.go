@@ -14,14 +14,14 @@ import (
 const (
 	PublicKeySize = mldsa.MLDSA65PublicKeySize
 	SignatureSize = mldsa.MLDSA65SignatureSize
-	WireSize = 4 + 1 + 32 + 8 + 8 + 8 + 32 + PublicKeySize + SignatureSize
+	WireSize      = 4 + 1 + 32 + 8 + 8 + 8 + 32 + PublicKeySize + SignatureSize
 )
 
 var (
-	magic = [4]byte{'Z', 'P', 'Q', '3'}
-	ErrMalformed = errors.New("invalid experimental PQ evidence")
+	magic           = [4]byte{'Z', 'P', 'Q', '3'}
+	ErrMalformed    = errors.New("invalid experimental PQ evidence")
 	ErrWrongNetwork = errors.New("PQ evidence network mismatch")
-	ErrWrongEpoch = errors.New("PQ evidence epoch mismatch")
+	ErrWrongEpoch   = errors.New("PQ evidence epoch mismatch")
 	ErrWrongPurpose = errors.New("PQ evidence purpose mismatch")
 )
 
@@ -29,8 +29,8 @@ type Purpose uint8
 
 const (
 	PurposeProposal Purpose = 1
-	PurposeVote Purpose = 2
-	PurposeWitness Purpose = 3
+	PurposeVote     Purpose = 2
+	PurposeWitness  Purpose = 3
 )
 
 func contextFor(p Purpose) (string, error) {
@@ -51,12 +51,12 @@ func contextFor(p Purpose) (string, error) {
 // PublicKey is not authenticated as part of any committee until a caller
 // independently verifies the pinned public-key roster and voting power.
 type Evidence struct {
-	Purpose Purpose
-	Network [32]byte
-	Epoch uint64
-	Height uint64
-	Round uint64
-	Target [32]byte
+	Purpose   Purpose
+	Network   [32]byte
+	Epoch     uint64
+	Height    uint64
+	Round     uint64
+	Target    [32]byte
 	PublicKey []byte
 	Signature []byte
 }

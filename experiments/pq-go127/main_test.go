@@ -8,13 +8,17 @@ import (
 
 func TestMLDSA65ExactSizesAndIsolation(t *testing.T) {
 	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got := len(key.PublicKey().Bytes()); got != mldsa.MLDSA65PublicKeySize {
 		t.Fatalf("public key size: %d", got)
 	}
 	msg := []byte("zephyr test")
 	sig, err := key.Sign(nil, msg, &mldsa.Options{Context: signingContext})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got := len(sig); got != mldsa.MLDSA65SignatureSize {
 		t.Fatalf("signature size: %d", got)
 	}
@@ -31,6 +35,8 @@ func TestMLDSA65ExactSizesAndIsolation(t *testing.T) {
 
 func TestMeasurementRejectsUnboundedWork(t *testing.T) {
 	for _, n := range []int{0, -1, 100001} {
-		if _, err := measure(n); err == nil { t.Fatalf("accepted iterations=%d", n) }
+		if _, err := measure(n); err == nil {
+			t.Fatalf("accepted iterations=%d", n)
+		}
 	}
 }

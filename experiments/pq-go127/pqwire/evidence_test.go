@@ -72,7 +72,7 @@ func TestV3EverySignedFieldAndSignatureAreAuthenticated(t *testing.T) {
 	e, network := testKeyAndEvidence(t)
 	mutate := []struct {
 		name string
-		fn func(*Evidence)
+		fn   func(*Evidence)
 	}{
 		{"network", func(x *Evidence) { x.Network[1] ^= 1 }},
 		{"purpose", func(x *Evidence) { x.Purpose = PurposeProposal }},
@@ -118,12 +118,12 @@ func TestV3RejectsZeroInputsWitnessRoundAndUnknownPurpose(t *testing.T) {
 	network := [32]byte{1}
 	target := [32]byte{2}
 	for _, tc := range []struct {
-		name string
+		name    string
 		purpose Purpose
 		network [32]byte
-		height uint64
-		round uint64
-		target [32]byte
+		height  uint64
+		round   uint64
+		target  [32]byte
 	}{
 		{"zero network", PurposeVote, [32]byte{}, 1, 0, target},
 		{"zero height", PurposeVote, network, 0, 0, target},
