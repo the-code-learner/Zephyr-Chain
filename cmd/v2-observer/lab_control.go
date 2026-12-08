@@ -90,19 +90,20 @@ func writeObserverStatus(w http.ResponseWriter, status int, value any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
 }
+
 // Local recovered height has been replayed against pinned genesis/QCs
- // by OpenObserver, but is NOT a fresh independent witness checkpoint.
- func observerNoLiveSnapshotStatus(recoveredHeight uint64) (int, map[string]any) {
- 	if recoveredHeight == 0 {
- 		return http.StatusOK, map[string]any{
- 			"height": uint64(0), "qcVerified": false, "isValidator": false,
- 		}
- 	}
- 	return http.StatusServiceUnavailable, map[string]any{
- 		"height": recoveredHeight,
- 		"qcVerified": false,
- 		"isValidator": false,
- 		"localCertifiedHistoryReplayed": true,
- 		"liveCertificateUnavailable": true,
- 	}
- }
+// by OpenObserver, but is NOT a fresh independent witness checkpoint.
+func observerNoLiveSnapshotStatus(recoveredHeight uint64) (int, map[string]any) {
+	if recoveredHeight == 0 {
+		return http.StatusOK, map[string]any{
+			"height": uint64(0), "qcVerified": false, "isValidator": false,
+		}
+	}
+	return http.StatusServiceUnavailable, map[string]any{
+		"height":                        recoveredHeight,
+		"qcVerified":                    false,
+		"isValidator":                   false,
+		"localCertifiedHistoryReplayed": true,
+		"liveCertificateUnavailable":    true,
+	}
+}
