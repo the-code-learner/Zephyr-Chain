@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	v2node "github.com/zephyr-chain/zephyr-chain/internal/v2/node"
 	"github.com/zephyr-chain/zephyr-chain/internal/v2/types"
@@ -118,4 +119,37 @@ func loadPinnedCheckpoint(path, expectedSHA string, network types.NetworkID, val
 		return nil, errPinnedCheckpoint
 	}
 	return decodePinnedCheckpoint(data, expectedSHA, network, validatorRoot)
+}
+
+
+// trustedCheckpointOutsideMutableState verifies that the checkpoint's
+// physically resolved containing directory cannot be restored by a normal
+// mutable-state-dir rollback. This checks only path placement, NOT
+// independence of machines, keys, operators or storage failure domains.
+func trustedCheckpointOutsideMutableState(dataDir, checkpointPath string) bool {
+	if !filepath.IsAbs(dataDir) || !filepath.IsAbs(checkpointPath) ||
+		filepath.Clean(dataDir) != dataDir || filepath.Clean(checkpointPath) != checkpointPath {
+		return false
+	}
+	state, err := filepath.EvalSymlinks(dataDir)
+	if errors.Is(err, os.ErrNotExist) {
+		// First boot is allowed only if its immediate parent resolves
+		// successfully; bootstrap will create/validate dataDir itself.
+		parent, parentErr := filepath.EvalSymlinks(filepath.Dir(dataDir))
+		if parentErr != nil {
+			return false
+		}
+		state = filepath.Join(parent, filepath.Base(dataDir))
+	} else if err != nil {
+		return false
+	}
+	otherParent, err := filepath.EvalSymlinks(filepath.Dir(checkpointPath))
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(state, otherParent)
+	if err != nil {
+		return false
+	}
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
