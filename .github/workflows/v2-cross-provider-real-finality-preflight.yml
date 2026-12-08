@@ -36,13 +36,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Exact ephemeral gofmt source export for source review
+      - name: Require committed Go files to be gofmt clean
         shell: bash
         run: |
           set -euo pipefail
-          gofmt -w cmd/v2-cross-provider-finality/main.go cmd/v2-cross-provider-finality/main_test.go
-          echo "ZEPHYR_V2_REAL_DRIVER_MAIN_B64=$(base64 -w0 cmd/v2-cross-provider-finality/main.go)"
-          echo "ZEPHYR_V2_REAL_DRIVER_TEST_B64=$(base64 -w0 cmd/v2-cross-provider-finality/main_test.go)"
+          test -z "$(gofmt -l cmd/v2-cross-provider-finality/main.go cmd/v2-cross-provider-finality/main_test.go)"
       - name: REAL V2 two-height signed consensus over localhost WSS
         shell: bash
         run: |
@@ -52,33 +50,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go test -race ./cmd/v2-cross-provider-finality \
-            -run '^TestRealV2TwoHeightCrossHostDriverRoundTripLocalWSS
+          go test -race ./cmd/v2-cross-provider-finality -run '^TestRealV2TwoHeightCrossHostDriverRoundTripLocalWSS$' -count=2 -timeout=90s -v
+      - name: Build exact source binary, no provider credentials
         shell: bash
         run: |
           set -euo pipefail
-          CGO_ENABLED=0 go build -trimpath \
-            -o "$RUNNER_TEMP/zephyr-v2-real-two-host-finality" ./cmd/v2-cross-provider-finality
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/zephyr-v2-real-two-host-finality" ./cmd/v2-cross-provider-finality
           test -s "$RUNNER_TEMP/zephyr-v2-real-two-host-finality"
       - name: Record immutable local lab revision
         shell: bash
         run: |
           set -euo pipefail
           echo "ZEPHYR_V2_REAL_LOCAL_LAB_SOURCE_SHA=$GITHUB_SHA"
-      - name: Explicit source scope
-        run: |
-          echo 'Real GlobalHeader, state execution and Runtime.Commit on ONE GitHub VM.'
-          echo 'No Kaggle compute, no independent operator/signer custody or blockchain mainnet.'
-          echo 'The cross-provider signed finality test must be independently authenticated later.'
- \
-            -count=2 -timeout=90s -v
-      - name: Build exact source binary, no provider credentials
-        shell: bash
-        run: |
-          set -euo pipefail
-          CGO_ENABLED=0 go build -trimpath \
-            -o "$RUNNER_TEMP/zephyr-v2-real-two-host-finality" ./cmd/v2-cross-provider-finality
-          test -s "$RUNNER_TEMP/zephyr-v2-real-two-host-finality"
       - name: Explicit source scope
         run: |
           echo 'Real GlobalHeader, state execution and Runtime.Commit on ONE GitHub VM.'
