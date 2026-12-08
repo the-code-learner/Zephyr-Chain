@@ -58,6 +58,13 @@ jobs:
               encoding="utf-8", errors="replace")
           print("Authenticated provider log bytes:", len(log.encode()))
           print("Receipt marker occurrences:", log.count("ZEPHYR_CPU_ADMISSION_RECEIPT_JSON="))
+          for line in log.splitlines():
+              if any(marker in line for marker in (
+                  "ZEPHYR_CPU_ADMISSION_RECEIPT_JSON",
+                  "Traceback", "Error", "FAILED", "Ran 5 tests", "OK",
+                  "NameError", "RuntimeError", "ModuleNotFoundError",
+              )):
+                  print("Provider execution diagnostic:", repr(line[:280]))
           for p in sorted((root / "zephyr-kaggle-output").rglob("*")):
               if p.is_file():
                   print("Provider output file:", p.name, "bytes:", p.stat().st_size)
