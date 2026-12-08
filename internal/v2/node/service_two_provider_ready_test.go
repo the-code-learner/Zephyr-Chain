@@ -22,9 +22,9 @@ import (
 
 type twoProviderLabNode struct {
 	transport *p2p.Node
-	service *Service
-	guard *v2consensus.DurableSigningGuard
-	key *ecdsa.PrivateKey
+	service   *Service
+	guard     *v2consensus.DurableSigningGuard
+	key       *ecdsa.PrivateKey
 }
 
 func (n *twoProviderLabNode) close() {
@@ -40,8 +40,8 @@ func createTwoProviderLabNodes(t *testing.T) (genesis.Config, [2]twoProviderLabN
 	t.Helper()
 	var keys [2]*ecdsa.PrivateKey
 	g := genesis.Config{
-		Version: genesis.ProtocolVersion,
-		ChainName: "two-independent-v2-lab-signer-fixture-not-mainnet",
+		Version:     genesis.ProtocolVersion,
+		ChainName:   "two-independent-v2-lab-signer-fixture-not-mainnet",
 		GenesisUnix: 1, InitialShardCount: 1, MaxShardCount: 1, NativeSymbol: "ZPH",
 	}
 	for i := range keys {
@@ -52,7 +52,7 @@ func createTwoProviderLabNodes(t *testing.T) (genesis.Config, [2]twoProviderLabN
 		}
 		pub := elliptic.Marshal(elliptic.P256(), keys[i].PublicKey.X, keys[i].PublicKey.Y)
 		g.Validators = append(g.Validators, genesis.Validator{
-			ID: types.ValidatorIDFromPublicKey(pub),
+			ID:                 types.ValidatorIDFromPublicKey(pub),
 			ConsensusPublicKey: pub, VotingPower: 1,
 		})
 	}
@@ -71,10 +71,10 @@ func createTwoProviderLabNodes(t *testing.T) (genesis.Config, [2]twoProviderLabN
 	var nodes [2]twoProviderLabNode
 	for i, key := range keys {
 		transport, err := p2p.New(p2p.Config{
-			Network: anchor.Network,
-			ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0/ws"},
+			Network:         anchor.Network,
+			ListenAddrs:     []string{"/ip4/127.0.0.1/tcp/0/ws"},
 			MaxMessageBytes: MaxNetworkMessageBytes,
-			StreamTimeout: 10 * time.Second,
+			StreamTimeout:   10 * time.Second,
 		})
 		if err != nil {
 			t.Fatal(err)
