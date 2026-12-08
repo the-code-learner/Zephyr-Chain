@@ -1,0 +1,110 @@
+name: Zephyr Kaggle CPU ↔ GitHub libp2p WSS two-provider proof (read only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner_run_id:
+        description: Completed Zephyr Kaggle-targeted WSS SERVER GitHub run ID
+        required: true
+        type: string
+      source_sha:
+        description: Exact immutable approved Zephyr source commit SHA (40 lowercase hex)
+        required: true
+        type: string
+      kaggle_kernel_slug:
+        description: Kaggle notebook slug under itsameeee/mcp-zephyr-*
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: zephyr-kaggle-live-wss-proof-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  independently-verify-two-providers:
+    name: Kaggle authenticated log AND GitHub server artifact must match
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      KAGGLE_USERNAME: itsameeee
+      LIVE_SERVER_RUN_ID: ${{ inputs.runner_run_id }}
+      PINNED_SHA: ${{ inputs.source_sha }}
+      KERNEL_SLUG: ${{ inputs.kaggle_kernel_slug }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Require offline adversarial independent proof parser first
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s ci/kaggle \
+            -p 'test_verify_zephyr_libp2p_wss_log.py' -v
+      - name: Validate exact source, authorized kernel and authenticated GitHub run
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PINNED_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          [[ "$LIVE_SERVER_RUN_ID" =~ ^[1-9][0-9]{5,15}$ ]] || exit 1
+          [[ "$KERNEL_SLUG" =~ ^itsameeee/mcp-zephyr-[a-z0-9-]{5,80}$ ]] || exit 1
+          [[ -n "$KAGGLE_API_TOKEN" ]] || { echo "::error::Existing Kaggle credential not configured"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$LIVE_SERVER_RUN_ID" \
+            > "$RUNNER_TEMP/zephyr-wss-run.json"
+          jq -e --arg sha "$PINNED_SHA" --argjson id "$LIVE_SERVER_RUN_ID" \
+            '.id == $id and .head_sha == $sha and .status == "completed" and
+             .conclusion == "success" and
+             .name == "Zephyr GitHub ↔ Kaggle CPU live libp2p WSS SERVER (transport only)"' \
+            "$RUNNER_TEMP/zephyr-wss-run.json" > /dev/null
+      - name: Retrieve exact GitHub runner WSS peer receipt (read only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/zephyr-wss-server-artifact"
+          gh run download "$LIVE_SERVER_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "zephyr-wss-kaggle-$LIVE_SERVER_RUN_ID-server" \
+            --dir "$RUNNER_TEMP/zephyr-wss-server-artifact" > /dev/null
+          test -s "$RUNNER_TEMP/zephyr-wss-server-artifact/server.json"
+      - name: Authenticated Kaggle CPU provider status and stdout (read only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check \
+            'kaggle==2.2.5' 'six>=1.16,<2' > /dev/null
+          kaggle kernels status "$KERNEL_SLUG" \
+            > "$RUNNER_TEMP/zephyr-wss-kaggle-status.txt" 2>&1
+          grep -q 'KernelWorkerStatus.COMPLETE' \
+            "$RUNNER_TEMP/zephyr-wss-kaggle-status.txt" || {
+            echo "::error::Kaggle provider execution not COMPLETE"
+            exit 1
+          }
+          kaggle kernels logs "$KERNEL_SLUG" \
+            > "$RUNNER_TEMP/zephyr-wss-kaggle-authenticated-stdout.log"
+      - name: Independently correlate both provider receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 ci/kaggle/verify_zephyr_libp2p_wss_log.py \
+            --source-sha "$PINNED_SHA" --run-id "$LIVE_SERVER_RUN_ID" \
+            --kaggle-log "$RUNNER_TEMP/zephyr-wss-kaggle-authenticated-stdout.log" \
+            --github-receipt "$RUNNER_TEMP/zephyr-wss-server-artifact/server.json" \
+            | tee evidence/kaggle-github-wss-verified.txt
+          echo 'Only Kaggle CPU ↔ GitHub transport. Not validators, multi-round QC or mainnet.'
+      - name: Retain only public verification record, never provider secrets
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: zephyr-kaggle-wss-proof-${{ github.run_id }}
+          path: evidence/kaggle-github-wss-verified.txt
+          if-no-files-found: warn
+          retention-days: 14
