@@ -315,8 +315,9 @@ def main():
                 json.dump(certified["snapshot"], output, sort_keys=True)
 
         recovered_fault = None
+        recovered_observer_state = None
         if args.fault_injection:
-            restored, observer_state, recovered_fault = inject_bounded_quorum_loss(
+            restored, recovered_observer_state, recovered_fault = inject_bounded_quorum_loss(
                 sockets, addresses, observer_socket, observer_address,
                 count, quorum, evidence)
             assert restored["height"] == 3 and restored["qcVerified"]
@@ -352,6 +353,7 @@ def main():
                 "headerHash": header_hash,
                 "certifiedHeights": [1, 2],
                 "faultInjection": recovered_fault,
+                "recoveredNonvotingObserver": recovered_observer_state,
                 "faultInjectionEnabled": args.fault_injection,
                 "recoveredHeightThreeHeaderHash": (
                     certified_by_height[3]["headerHash"] if args.fault_injection else None),
