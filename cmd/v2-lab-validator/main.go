@@ -22,6 +22,7 @@ import (
 
 	"github.com/zephyr-chain/zephyr-chain/internal/v2/bootstrap"
 	"github.com/zephyr-chain/zephyr-chain/internal/v2/genesis"
+	v2node "github.com/zephyr-chain/zephyr-chain/internal/v2/node"
 	"github.com/zephyr-chain/zephyr-chain/internal/v2/types"
 )
 
@@ -95,6 +96,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	stateDir := flags.String("data-dir", "", "private state directory")
 	journalDir := flags.String("signing-journal-dir", "", "separate protected journal directory shared by all processes holding the key")
 	externalAnchor := flags.String("external-anchor", "", "optional owner-only local QC high-water anchor OUTSIDE mutable data-dir; not independently witnessed")
+	trustedCheckpoint := flags.String("trusted-checkpoint-json", "", "optional operator-pinned public QC checkpoint, outside mutable local data")
+	trustedCheckpointSHA := flags.String("trusted-checkpoint-sha256", "", "required exact SHA-256 pin for the operator-provided checkpoint")
 	keyPath := flags.String("private-key-der", "", "owner-only DER P-256 signing key file, never in argv")
 	listen := flags.String("listen", "/ip4/127.0.0.1/udp/0/quic-v1", "libp2p QUIC listen multiaddr")
 	peerList := flags.String("peers", "", "comma-separated full pinned peer multiaddrs")
@@ -106,7 +109,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		*stateDir == "" || *journalDir == "" || *keyPath == "" ||
 		!filepath.IsAbs(*stateDir) || !filepath.IsAbs(*journalDir) ||
 		(*externalAnchor != "" && (!filepath.IsAbs(*externalAnchor) ||
-			filepath.Clean(*externalAnchor) != *externalAnchor)) {
+			filepath.Clean(*externalAnchor) != *externalAnchor)) ||
+		(*trustedCheckpoint == "") != (*trustedCheckpointSHA == "") {
 		return errLabCommand
 	}
 	netHash, err := pinnedHash(*networkHex)
@@ -143,6 +147,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var pinnedCheckpoint *v2node.FinalityCheckpoint
+	if *trustedCheckpoint != "" {
+		pinnedCheckpoint, err = loadPinnedCheckpoint(*trustedCheckpoint, *trustedCheckpointSHA,
+			types.NetworkID(netHash), rootHash)
+		if err != nil {
+			return err
+		}
+	}
 	var peers []string
 	if *peerList != "" {
 		peers = strings.Split(*peerList, ",")
@@ -156,6 +168,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			Genesis: g, ExpectedNetwork: types.NetworkID(netHash),
 			ExpectedValidatorRoot: rootHash, DataDir: *stateDir,
 			ExternalAnchorPath: *externalAnchor,
+			TrustedCheckpoint:   pinnedCheckpoint,
 			ListenAddrs:        []string{*listen}, Workers: 2,
 		},
 		Key: key, SigningJournalDir: *journalDir,
