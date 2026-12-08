@@ -4,6 +4,8 @@ import argparse
 import http.client
 import os
 import signal
+import shutil
+import hashlib
 import stat
 import json
 from pathlib import Path
@@ -178,10 +180,124 @@ def inject_bounded_quorum_loss(sockets, addresses, observer_socket,
     return resumed, observer_state, fault
 
 
+
+def capture_certified_state_for_rollback(state_dir, socket_path):
+    """Make an explicitly private, bounded h3 snapshot of mutable state only.
+
+    The test harness calls this ONLY while the owning V2 process is dead,
+    after SIGKILL and stale lab socket cleanup, before the next height-four
+    proposal. It NEVER snapshots signer keys/journals or external anchors.
+    """
+    state = Path(state_dir)
+    info = state.lstat()
+    assert state.is_absolute() and state.resolve() == state
+    assert stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+    assert not stat.S_IMODE(info.st_mode) & 0o077
+    assert Path(socket_path) == state / "lab-control.sock"
+    snapshot = state.with_name(state.name + ".rollback-h3-lab-snapshot")
+    assert not snapshot.exists() and snapshot.parent == state.parent
+    seen, length = 0, 0
+    for base, directories, filenames in os.walk(state, followlinks=False):
+        for name in directories + filenames:
+            p = Path(base) / name
+            kind = p.lstat()
+            assert kind.st_uid == os.geteuid()
+            assert stat.S_ISREG(kind.st_mode) or stat.S_ISDIR(kind.st_mode), (
+                "no symlinks, sockets, devices or other untrusted rollback file types", p)
+            seen += 1
+            if stat.S_ISREG(kind.st_mode):
+                length += kind.st_size
+            assert seen <= 2048 and length <= 128 << 20, (
+                "unbounded private certified-history snapshot refused", seen, length)
+    assert (state / "certified-history.log").is_file()
+    assert (state / "global-commit.journal").is_file()
+    assert (state / "observer-session-started").is_file()
+    shutil.copytree(state, snapshot, symlinks=True)
+    assert (snapshot / "certified-history.log").is_file()
+    assert (snapshot / "global-commit.journal").is_file()
+    return snapshot
+
+
+def reject_full_directory_rollback_with_external_anchor(
+        process, node, socket_path, prior_snapshot, command, anchor_path):
+    """Prove ONE same-host local high-water survives mutable h3 disk rollback.
+
+    The real height-four validator must first complete and fsync a signed QC.
+    The private anchor remains at height four OUTSIDE the rollback directory.
+    After SIGKILL, replace only the mutable local state with a coherent
+    before-h4 version, then attempt the same P-256 signer startup. Any
+    successful listener/startup is a critical failure of this experiment.
+    """
+    assert process.poll() is None, "rollback victim already died"
+    anchor = Path(anchor_path)
+    anchor_info = anchor.lstat()
+    assert anchor.is_absolute() and anchor.resolve() == anchor
+    assert anchor_info.st_uid == os.geteuid() and stat.S_ISREG(anchor_info.st_mode)
+    assert stat.S_IMODE(anchor_info.st_mode) == 0o600
+    if not anchor.read_bytes():
+        raise AssertionError("no monotonic anchor record before rollback")
+    anchor_hash = hashlib.sha256(anchor.read_bytes()).hexdigest()
+    process.kill()
+    process.wait(timeout=12)
+    assert process.returncode == -signal.SIGKILL, "rollback test did not crash real signer"
+    if process.stdout:
+        process.stdout.close()
+    mutable = Path(node["dataDir"])
+    control_path = Path(socket_path)
+    assert control_path == mutable / "lab-control.sock"
+    owner = mutable.lstat()
+    socket_info = control_path.lstat()
+    assert stat.S_ISDIR(owner.st_mode) and not stat.S_IMODE(owner.st_mode) & 0o077
+    assert owner.st_uid == os.geteuid() and stat.S_ISSOCK(socket_info.st_mode)
+    assert socket_info.st_uid == os.geteuid() and stat.S_IMODE(socket_info.st_mode) == 0o600
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.settimeout(.4)
+        try:
+            probe.connect(str(control_path))
+        except (ConnectionRefusedError, FileNotFoundError):
+            pass
+        else:
+            raise AssertionError("cannot replace live lab control socket")
+    control_path.unlink()
+    post_height_four = mutable.with_name(mutable.name + ".post-h4-snapshot")
+    assert not post_height_four.exists()
+    mutable.rename(post_height_four)
+    assert not mutable.exists()
+    shutil.copytree(prior_snapshot, mutable, symlinks=True)
+    assert hashlib.sha256(anchor.read_bytes()).hexdigest() == anchor_hash
+    attempt = subprocess.run(
+        command, capture_output=True, text=True, timeout=30, check=False)
+    if attempt.returncode == 0 or attempt.stdout.strip():
+        raise AssertionError("coherent local history rollback started untrusted validator")
+    if ("v2 lab validator startup refused:" not in attempt.stderr or
+            not any(term in attempt.stderr.lower() for term in
+                    ("anchor", "certified", "recovery"))):
+        raise AssertionError(
+            "rollback refused for an unrelated error, not verified high-water anchor: " +
+            attempt.stderr[-400:])
+    return {
+        "kind": "ZEPHYR_V2_LAB_LOCAL_EXTERNAL_ANCHOR_ROLLBACK_FENCE_V1",
+        "status": "PASS",
+        "scope": "one_github_vm_only_separate_local_high_water_not_independent_operator",
+        "restoredMutableStateHeight": 3,
+        "externalLocalHighWaterHeight": 4,
+        "samePreCrashSignerKeyAndJournal": True,
+        "sameHostProviderCount": 1,
+        "postH4RollbackStartupRefused": True,
+        "refusalWasAnchorOrCertifiedRecovery": True,
+        "separateLocalAnchorSHA256": anchor_hash,
+        "externallyMonotonicWitnessProven": False,
+        "wholePhysicalVolumeRollbackProtected": False,
+        "independentOperatorCustody": False,
+        "externalSignedOperatorWitnessVerified": False,
+        "certifiedBFTUnlockImplemented": False,
+    }
+
+
 def restart_validator_and_finalize_height_four(
         processes, handles, infos, nodes, sockets, addresses,
         observer_socket, observer_address, fixture, binary, transport,
-        evidence, count, quorum, abrupt_crash=False, anchor_path=None):
+        evidence, count, quorum, abrupt_crash=False, anchor_path=None, rollback_proof=False):
     """Restart ONE actual signer OS process from QC history and journal.
 
     Crucially, a verified local historical replay MUST NOT be represented as
@@ -240,6 +356,12 @@ def restart_validator_and_finalize_height_four(
                 raise AssertionError("SIGKILL lab socket is still actively served")
         sock.unlink()
         stale_socket_cleaned = True
+    rollback_snapshot = None
+    if rollback_proof:
+        assert abrupt_crash and anchor_path is not None, (
+            "full mutable-dir rollback requires separately located local floor")
+        rollback_snapshot = capture_certified_state_for_rollback(
+            node["dataDir"], socket_path)
     command = [
         binary, "-acknowledge-lab-only", "-genesis", fixture["genesisFile"],
         "-expected-network-id", fixture["networkId"],
@@ -332,6 +454,13 @@ def restart_validator_and_finalize_height_four(
 
     with (evidence / "v2-height-4-after-true-process-restart.json").open("w") as output:
         json.dump(committed["snapshot"], output, sort_keys=True)
+    rollback_receipt = None
+    if rollback_proof:
+        assert rollback_snapshot is not None and anchor_path is not None
+        rollback_receipt = reject_full_directory_rollback_with_external_anchor(
+            replacement, node, socket_path, rollback_snapshot, command, anchor_path)
+        with (evidence / "v2-local-external-anchor-rollback-refusal.json").open("w") as out:
+            json.dump(rollback_receipt, out, sort_keys=True, indent=2)
     receipt = {
         "kind": "ZEPHYR_V2_ONE_HOST_REAL_SIGNER_PROCESS_RESTART_V1",
         "status": "PASS",
@@ -357,6 +486,7 @@ def restart_validator_and_finalize_height_four(
         "separateOperatorCustody": False,
         "independentPhysicalHosts": False,
         "externallyMonotonicWitnessProven": False,
+        "rollbackAttempt": rollback_receipt,
         "certifiedBFTUnlockImplemented": False,
     }
     with (evidence / "v2-true-process-restart-recovery.json").open("w") as output:
@@ -380,11 +510,16 @@ def main():
                         help="SIGKILL instead of SIGTERM; strictly clean stale owner-only lab control socket")
     parser.add_argument("--external-anchor-root",
                         help="separate private absolute local high-water directory; cannot prove independent custody")
+    parser.add_argument("--rollback-proof", action="store_true",
+                        help="force h3 coherent mutable-disk rollback after h4 and require local high-water rejection")
     args = parser.parse_args()
     if args.restart_recovery and not args.fault_injection:
         parser.error("--restart-recovery requires --fault-injection and signed height 3")
     if args.abrupt_crash_recovery and not args.restart_recovery:
         parser.error("--abrupt-crash-recovery requires --restart-recovery")
+    if args.rollback_proof and (not args.external_anchor_root or
+                                not args.abrupt_crash_recovery):
+        parser.error("--rollback-proof requires --external-anchor-root and --abrupt-crash-recovery")
     evidence = Path(args.evidence)
     evidence.mkdir(parents=True, exist_ok=True)
     with open(args.manifest) as f:
@@ -552,7 +687,8 @@ def main():
                     observer_socket, observer_address, fixture, args.binary,
                     args.transport, evidence, count, quorum,
                     abrupt_crash=args.abrupt_crash_recovery,
-                    anchor_path=anchor_paths[count - 1] if anchor_paths else None))
+                    anchor_path=anchor_paths[count - 1] if anchor_paths else None,
+                    rollback_proof=args.rollback_proof))
             assert restarted["height"] == 4 and restarted["qcVerified"]
             assert restarted["headerHash"] not in {
                 certified_by_height[1]["headerHash"],
@@ -590,6 +726,7 @@ def main():
                 "recoveredNonvotingObserver": recovered_observer_state,
                 "faultInjectionEnabled": args.fault_injection,
                 "restartRecoveryEnabled": args.restart_recovery,
+                "fullMutableDirectoryRollbackProofEnabled": args.rollback_proof,
                 "separateLocalAnchorEnabled": anchor_paths is not None,
                 "localHighWaterIndependentOperator": False,
                 "abruptCrashRecoveryEnabled": args.abrupt_crash_recovery,
@@ -620,6 +757,8 @@ def main():
         if args.restart_recovery:
             mode = "SIGKILL" if args.abrupt_crash_recovery else "SIGTERM"
             print(f"PASS: ONE-host {count} validator actual {mode} OS restart, recovered QC history at 3 with HTTP 503 no-live-QC fencing, then fresh signed height-4 QC INCLUDING restarted key and independent observer")
+        if args.rollback_proof:
+            print(f"PASS: ONE-host {count} protected validator full mutable h3 directory rollback refused after h4 because separately stored LOCAL high-water anchor advanced; not independent witness custody")
     finally:
         if observer is not None and observer.poll() is None:
             observer.terminate()
