@@ -12,6 +12,8 @@ on:
       - 'ci/kaggle/test_verify_zephyr_libp2p_wss_log.py'
       - 'ci/kaggle/zephyr_live_signed_votes_wss.py'
       - 'ci/kaggle/test_zephyr_live_signed_votes_wss.py'
+      - 'ci/kaggle/verify_zephyr_signed_votes_log.py'
+      - 'ci/kaggle/test_verify_zephyr_signed_votes_log.py'
       - 'cmd/v2-cross-provider-votes/**'
   pull_request:
     paths:
@@ -22,6 +24,8 @@ on:
       - 'ci/kaggle/test_verify_zephyr_libp2p_wss_log.py'
       - 'ci/kaggle/zephyr_live_signed_votes_wss.py'
       - 'ci/kaggle/test_zephyr_live_signed_votes_wss.py'
+      - 'ci/kaggle/verify_zephyr_signed_votes_log.py'
+      - 'ci/kaggle/test_verify_zephyr_signed_votes_log.py'
       - 'cmd/v2-cross-provider-votes/**'
   workflow_dispatch:
 
@@ -54,13 +58,17 @@ jobs:
             ci/kaggle/verify_zephyr_libp2p_wss_log.py \
             ci/kaggle/test_verify_zephyr_libp2p_wss_log.py \
             ci/kaggle/zephyr_live_signed_votes_wss.py \
-            ci/kaggle/test_zephyr_live_signed_votes_wss.py
+            ci/kaggle/test_zephyr_live_signed_votes_wss.py \
+            ci/kaggle/verify_zephyr_signed_votes_log.py \
+            ci/kaggle/test_verify_zephyr_signed_votes_log.py
           python -m unittest discover -s ci/kaggle \
             -p 'test_zephyr_live_libp2p_wss.py' -v
           python -m unittest discover -s ci/kaggle \
             -p 'test_verify_zephyr_libp2p_wss_log.py' -v
           python -m unittest discover -s ci/kaggle \
             -p 'test_zephyr_live_signed_votes_wss.py' -v
+          python -m unittest discover -s ci/kaggle \
+            -p 'test_verify_zephyr_signed_votes_log.py' -v
       - name: Strict acceptance scope
         run: |
           echo 'OFFLINE SOURCE PROTOCOL VALIDATION ONLY'
