@@ -1,0 +1,88 @@
+name: Experimental V3 PQ cross-platform CPU and fuzz
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - 'experiments/pq-go127/**'
+      - '.github/workflows/v3-pq-cross-platform.yml'
+  pull_request:
+    paths:
+      - 'experiments/pq-go127/**'
+      - '.github/workflows/v3-pq-cross-platform.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-pq-cross-platform-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable-pq:
+    name: Go 1.27 ML-DSA regression / ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            label: linux-x64
+          - runner: ubuntu-24.04-arm
+            label: linux-arm64
+          - runner: macos-latest
+            label: macos-arm64
+          - runner: windows-latest
+            label: windows-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
+        working-directory: experiments/pq-go127
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Validate real Go crypto APIs and canonical quorum regressions
+        run: |
+          set -euo pipefail
+          go version
+          go env GOOS GOARCH
+          GOTOOLCHAIN=local go vet ./...
+          GOTOOLCHAIN=local go test -count=2 -timeout=8m ./...
+      - name: Explicit evidence scope
+        run: |
+          echo 'Experimental V3 PQ API compatibility only, NOT distributed BFT'
+          echo 'Standard GitHub-hosted runner, no external GPU/Modal/secrets'
+
+  bounded-wire-fuzz:
+    name: Bounded canonical ML-DSA wire fuzz (standard Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+        working-directory: experiments/pq-go127
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Fuzz malformed/canonical evidence with real signed seed
+        run: |
+          set -euo pipefail
+          GOTOOLCHAIN=local go test ./pqwire -run '^$' \
+            -fuzz '^FuzzV3WireCanonicalRoundTrip$' \
+            -fuzztime=15s -parallel=2 -timeout=90s
+      - name: Explicit evidence scope
+        run: echo 'Fuzz validates envelope invariants only; no QC/finality claim'
