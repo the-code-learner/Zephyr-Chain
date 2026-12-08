@@ -240,7 +240,8 @@ def wait_for_runner(source_sha, fetcher=fetch_limited, window=MAX_WAIT_SECONDS):
 
 
 def compile_probe(source_sha, root, fetcher=fetch_limited, target="./cmd/v2-ws-probe"):
-    if target not in ("./cmd/v2-ws-probe", "./cmd/v2-cross-provider-votes"):
+    if target not in ("./cmd/v2-ws-probe", "./cmd/v2-cross-provider-votes",
+                       "./cmd/v2-cross-provider-finality"):
         raise ValueError("unapproved signed-vote lab executable")
     root = Path(root)
     source = root / "source"
