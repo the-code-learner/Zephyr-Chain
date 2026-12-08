@@ -124,7 +124,7 @@ func TestWebSocketNodesNetworkScopedAndPeerIDPinned(t *testing.T) {
 		}
 	}
 	client, err := New(Config{
-		Network: networkID,
+		Network:         networkID,
 		ListenAddrs:     []string{"/ip4/127.0.0.1/tcp/0/ws"},
 		MaxMessageBytes: 512,
 	})
@@ -146,7 +146,7 @@ func TestWebSocketNodesNetworkScopedAndPeerIDPinned(t *testing.T) {
 	}
 	outsider, err := New(Config{
 		Network:       differentNetwork,
-		ListenAddrs:     []string{"/ip4/127.0.0.1/tcp/0/ws"},
+		ListenAddrs:   []string{"/ip4/127.0.0.1/tcp/0/ws"},
 		StreamTimeout: 2 * time.Second,
 	})
 	if err != nil {
