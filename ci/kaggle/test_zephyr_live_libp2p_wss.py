@@ -124,6 +124,26 @@ class KaggleWSSNotebookTests(unittest.TestCase):
                 bad[key] = value
                 client.verify_live_peer(bad, p, SHA)
 
+    def test_public_archive_uses_exact_immutable_codeload(self):
+        fixture = source_zip({
+            "go.mod": "module example.com/zephyr",
+            "go.sum": "checksum",
+            "cmd/v2-ws-probe/main.go": "package main",
+        })
+        calls = []
+
+        def fake_fetch(url, hosts, max_bytes, timeout=30):
+            calls.append((url, hosts, max_bytes))
+            return fixture
+
+        self.assertEqual(client.verified_repo_archive(SHA, fake_fetch), fixture)
+        self.assertEqual(calls, [
+            ("https://codeload.github.com/the-code-learner/Zephyr-Chain/zip/" + SHA,
+             {"codeload.github.com"}, client.MAX_ARCHIVE_BYTES)
+        ])
+        with self.assertRaises(ValueError):
+            client.verified_repo_archive("main", fake_fetch)
+
     def test_bounded_source_archive_and_rejected_symlinks(self):
         files = {
             "go.mod": "module example.com/zephyr",
