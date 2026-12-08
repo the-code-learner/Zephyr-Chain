@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 10
     env:
       KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
-      KAGGLE_USERNAME: ${{ vars.KAGGLE_USERNAME }}
+      KAGGLE_USERNAME: itsameeee
     steps:
       - uses: actions/checkout@v6
         with:
