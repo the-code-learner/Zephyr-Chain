@@ -193,10 +193,25 @@ jobs:
           PY
           )"
           dial="/dns4/${host}/tcp/443/wss/p2p/${server_peer}"
-          "$RUNNER_TEMP/zephyr-ws-probe" -acknowledge-lab-only \
-            -role client -run-sha "$GITHUB_SHA" -run-id "$GITHUB_RUN_ID" \
-            -nonce "$nonce" -expected-peer-id "$server_peer" \
-            -dial "$dial" > "$private/client.log" 2>&1
+          cp "$private/rendezvous.json" evidence/rendezvous.json
+          connected=0
+          for i in $(seq 1 3); do
+            if "$RUNNER_TEMP/zephyr-ws-probe" -acknowledge-lab-only \
+              -role client -run-sha "$GITHUB_SHA" -run-id "$GITHUB_RUN_ID" \
+              -nonce "$nonce" -expected-peer-id "$server_peer" \
+              -dial "$dial" > "$private/client.log" 2>&1; then
+              connected=1
+              break
+            fi
+            echo "Transient WSS dial attempt $i/3 failed; retry is bounded."
+            sleep 4
+          done
+          if [[ "$connected" -ne 1 ]]; then
+            echo "::error::Actual libp2p WebSocket dial/identity/receipt failed; not a transport PASS."
+            sed -E 's#(https?://)[^ ]+#<redacted-tunnel-url>#g' "$private/client.log" | tail -n 25
+            cp "$private/client.log" evidence/client-failure.log
+            exit 1
+          fi
           count="$(grep -c '^ZEPHYR_LAB_WS_CLIENT_RECEIPT_JSON=' "$private/client.log" || true)"
           if [[ "$count" != "1" ]]; then
             echo "::error::Expected exactly one authenticated libp2p client receipt"
@@ -204,7 +219,6 @@ jobs:
           fi
           grep '^ZEPHYR_LAB_WS_CLIENT_RECEIPT_JSON=' "$private/client.log" | \
             cut -d= -f2- > evidence/client.json
-          cp "$private/rendezvous.json" evidence/rendezvous.json
           echo 'Client completed real libp2p WSS noise/TLS peer handshake on separate GitHub VM.'
       - name: Store nonsecret client receipt and exact rendezvous
         if: always()
