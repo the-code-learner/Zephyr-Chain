@@ -1,0 +1,135 @@
+name: Zephyr GitHub ↔ Kaggle CPU live libp2p WSS SERVER (transport only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: zephyr-kaggle-wss-server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  github-wss-server:
+    name: Expose one ephemeral libp2p peer for authenticated Kaggle CPU
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Require actual pinned Go lab peer with hostile input tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./cmd/v2-ws-probe -count=1 -timeout=90s -v
+          CGO_ENABLED=0 go build -trimpath \
+            -o "$RUNNER_TEMP/zephyr-kaggle-wss-server" ./cmd/v2-ws-probe
+      - name: Obtain official SHA-256-pinned Cloudflare temporary tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --retry 3 --connect-timeout 10 -fsSL \
+            'https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64' \
+            -o "$RUNNER_TEMP/zephyr-cloudflared"
+          echo '55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef  '"$RUNNER_TEMP/zephyr-cloudflared" | sha256sum --check
+          chmod 700 "$RUNNER_TEMP/zephyr-cloudflared"
+      - name: Publish Kaggle-only exact SHA/PeerID and wait for real libp2p WSS
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/zephyr-kaggle-wss-${GITHUB_RUN_ID}"
+          mkdir -m 700 "$root" evidence
+          nonce="$(openssl rand -hex 16)"
+          "$RUNNER_TEMP/zephyr-kaggle-wss-server" \
+            -acknowledge-lab-only -role server \
+            -run-sha "$GITHUB_SHA" -run-id "$GITHUB_RUN_ID" \
+            -nonce "$nonce" -evidence "$root/server.json" \
+            > "$root/server.log" 2>&1 &
+          peer_pid=$!
+          "$RUNNER_TEMP/zephyr-cloudflared" --no-autoupdate tunnel \
+            --protocol http2 --url 'http://127.0.0.1:18891' \
+            > "$root/tunnel.log" 2>&1 &
+          tunnel_pid=$!
+          trap 'kill "$tunnel_pid" "$peer_pid" 2>/dev/null || true' EXIT
+
+          ready=""
+          for i in $(seq 1 50); do
+            ready="$(grep '^ZEPHYR_LAB_WS_SERVER_READY_JSON=' "$root/server.log" | tail -n 1 | cut -d= -f2- || true)"
+            if [[ -n "$ready" ]]; then break; fi
+            kill -0 "$peer_pid" 2>/dev/null || { echo "::error::Peer listener exited without readiness"; exit 1; }
+            sleep 1
+          done
+          if [[ -z "$ready" ]]; then echo "::error::No real libp2p server listening"; exit 1; fi
+          echo "$ready" > "$root/ready.json"
+          peer="$(jq -er '.server_peer_id' "$root/ready.json")"
+          network="$(jq -er '.network_id' "$root/ready.json")"
+          url=""
+          for i in $(seq 1 50); do
+            url="$(grep -oE 'https://[a-z0-9-]+[.]trycloudflare[.]com' "$root/tunnel.log" | head -n 1 || true)"
+            if [[ -n "$url" ]]; then break; fi
+            kill -0 "$tunnel_pid" 2>/dev/null || { echo "::error::Tunnel exited before public URL assignment"; exit 1; }
+            sleep 2
+          done
+          if [[ -z "$url" ]]; then echo "::error::No transient WSS URL"; exit 1; fi
+          export ZEPHYR_WS_URL="$url" ZEPHYR_WS_NONCE="$nonce" ZEPHYR_WS_PEER="$peer" ZEPHYR_WS_NETWORK="$network"
+          comment_body="$(python3 - <<'PY'
+          import json, os, time
+          x = {
+              "kind": "ZEPHYR_V2_LAB_WS_TRANSPORT_V1",
+              "url": os.environ["ZEPHYR_WS_URL"],
+              "run_sha": os.environ["GITHUB_SHA"],
+              "run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "nonce": os.environ["ZEPHYR_WS_NONCE"],
+              "server_peer_id": os.environ["ZEPHYR_WS_PEER"],
+              "network_id": os.environ["ZEPHYR_WS_NETWORK"],
+              "expires_at_unix": int(time.time()) + 600,
+          }
+          print("ZEPHYR_LIVE_WSS_KAGGLE_CPU_V1=" +
+                json.dumps(x, sort_keys=True, separators=(",", ":")))
+          PY
+          )"
+          gh issue comment 252 --repo "$GITHUB_REPOSITORY" --body "$comment_body" > /dev/null
+          echo 'Kaggle-only transient WSS rendezvous published; NO validator signer/RPC or credentials.'
+          received=0
+          for i in $(seq 1 54); do
+            if [[ -s "$root/server.json" ]]; then received=1; break; fi
+            kill -0 "$peer_pid" 2>/dev/null || { echo "::error::Server exited without a real peer receipt"; exit 1; }
+            sleep 10
+          done
+          if [[ "$received" -ne 1 ]]; then
+            echo "::error::No Kaggle CPU WSS receipt before server expiration. NOT a network PASS."
+            exit 1
+          fi
+          python3 - "$root/server.json" "$root/ready.json" <<'PY'
+          import json, os, sys
+          server = json.load(open(sys.argv[1]))
+          ready = json.load(open(sys.argv[2]))
+          if (server.get("kind") != "ZEPHYR_V2_LAB_WS_TRANSPORT_V1" or
+              server.get("status") != "PASS" or
+              server.get("run_sha") != os.environ["GITHUB_SHA"] or
+              server.get("run_id") != int(os.environ["GITHUB_RUN_ID"]) or
+              server.get("server_peer_id") != ready.get("server_peer_id") or
+              server.get("network_id") != ready.get("network_id") or
+              server.get("scope") != "authenticated_libp2p_ws_transport_only_no_bft_or_independent_operator"):
+              raise RuntimeError("local WSS server receipt failed validation")
+          PY
+          cp "$root/server.json" evidence/server.json
+          cp "$root/ready.json" evidence/server-ready.json
+          echo 'Real libp2p peer reached this GitHub VM; Kaggle provider authentication still required.'
+      - name: Preserve bounded nonsecret server receipt on success or failure
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: zephyr-wss-kaggle-${{ github.run_id }}-server
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
