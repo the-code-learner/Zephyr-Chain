@@ -1,0 +1,142 @@
+name: Zephyr GitHub-Kaggle V2 signed synthetic QC WSS SERVER (lab only)
+
+on:
+  push:
+    branches:
+      - feature/250-pq-dynamic-sharding-foundation
+    paths:
+      - 'ci/kaggle/launch_signed_votes.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: zephyr-synthetic-two-provider-signer-server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  github-signer:
+    name: Generate GH-only key and await a distinct Kaggle V2 signing key
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Require signer journal, invalid votes and local websocket tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l cmd/v2-cross-provider-votes/main.go cmd/v2-cross-provider-votes/main_test.go)"
+          go test ./cmd/v2-cross-provider-votes -run '^Test' -count=1 -timeout=90s -v
+          CGO_ENABLED=0 go build -trimpath \
+            -o "$RUNNER_TEMP/zephyr-v2-synthetic-signer" ./cmd/v2-cross-provider-votes
+      - name: Official exact SHA Cloudflare tunnel binary, no secret
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --retry 3 --connect-timeout 10 -fsSL \
+            'https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64' \
+            -o "$RUNNER_TEMP/zephyr-cloudflared"
+          echo '55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef  '"$RUNNER_TEMP/zephyr-cloudflared" | sha256sum --check
+          chmod 700 "$RUNNER_TEMP/zephyr-cloudflared"
+      - name: Expose transient signer peer, request signed V2 synthetic QC
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -m 700 evidence
+          private="$RUNNER_TEMP/zephyr-signed-synthetic-${GITHUB_RUN_ID}"
+          mkdir -m 700 "$private"
+          nonce="$(openssl rand -hex 16)"
+          "$RUNNER_TEMP/zephyr-v2-synthetic-signer" \
+            -acknowledge-lab-only -role server \
+            -run-sha "$GITHUB_SHA" -run-id "$GITHUB_RUN_ID" \
+            -nonce "$nonce" -evidence "$private/server.json" \
+            > "$private/server.log" 2>&1 &
+          peer_pid=$!
+          "$RUNNER_TEMP/zephyr-cloudflared" --no-autoupdate tunnel \
+            --protocol http2 --url 'http://127.0.0.1:18892' \
+            > "$private/tunnel.log" 2>&1 &
+          tunnel_pid=$!
+          trap 'kill "$tunnel_pid" "$peer_pid" 2>/dev/null || true' EXIT
+
+          ready=""
+          for i in $(seq 1 50); do
+            ready="$(grep '^ZEPHYR_LAB_VOTE_SERVER_READY_JSON=' "$private/server.log" | tail -n 1 | cut -d= -f2- || true)"
+            if [[ -n "$ready" ]]; then break; fi
+            kill -0 "$peer_pid" 2>/dev/null || { echo "::error::V2 signer exited before readiness"; exit 1; }
+            sleep 1
+          done
+          if [[ -z "$ready" ]]; then echo "::error::No real libp2p signer listener"; exit 1; fi
+          echo "$ready" > "$private/ready.json"
+          jq -e --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" \
+            '.kind == "SERVER_READY" and .challenge.kind == "ZEPHYR_V2_CROSS_PROVIDER_SYNTHETIC_QC_V1"
+             and .challenge.run_sha == $sha and .challenge.run_id == $run
+             and .server_peer_id != "" and .network_id != ""' \
+            "$private/ready.json" > /dev/null
+          peer="$(jq -er '.server_peer_id' "$private/ready.json")"
+          network="$(jq -er '.network_id' "$private/ready.json")"
+          url=""
+          for i in $(seq 1 50); do
+            url="$(grep -oE 'https://[a-z0-9-]+[.]trycloudflare[.]com' "$private/tunnel.log" | head -n 1 || true)"
+            if [[ -n "$url" ]]; then break; fi
+            kill -0 "$tunnel_pid" 2>/dev/null || { echo "::error::Transient bridge died"; exit 1; }
+            sleep 2
+          done
+          if [[ -z "$url" ]]; then echo "::error::No bounded WSS HTTPS bridge"; exit 1; fi
+          export ZEPHYR_WS_URL="$url" ZEPHYR_WS_NONCE="$nonce" ZEPHYR_WS_PEER="$peer" ZEPHYR_WS_NETWORK="$network"
+          comment_body="$(python3 - <<'PY'
+          import json, os, time
+          x = {
+              "kind": "ZEPHYR_V2_CROSS_PROVIDER_SYNTHETIC_QC_V1",
+              "url": os.environ["ZEPHYR_WS_URL"],
+              "run_sha": os.environ["GITHUB_SHA"],
+              "run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "nonce": os.environ["ZEPHYR_WS_NONCE"],
+              "server_peer_id": os.environ["ZEPHYR_WS_PEER"],
+              "network_id": os.environ["ZEPHYR_WS_NETWORK"],
+              "expires_at_unix": int(time.time()) + 600,
+          }
+          print("ZEPHYR_V2_LIVE_SIGNED_VOTES_KAGGLE_V1=" +
+                json.dumps(x, sort_keys=True, separators=(",", ":")))
+          PY
+          )"
+          gh issue comment 252 --repo "$GITHUB_REPOSITORY" --body "$comment_body" > /dev/null
+          echo 'One transient public WSS rendezvous, no validator private key or production RPC.'
+          received=0
+          for i in $(seq 1 54); do
+            if [[ -s "$private/server.json" ]]; then received=1; break; fi
+            kill -0 "$peer_pid" 2>/dev/null || {
+              echo "::error::Server exited without both signed synthetic QCs"
+              tail -n 15 "$private/server.log"
+              exit 1
+            }
+            sleep 10
+          done
+          if [[ "$received" -ne 1 ]]; then
+            echo "::error::No TWO-PROVIDER authenticated V2 synthetic QC before expiry"
+            exit 1
+          fi
+          "$RUNNER_TEMP/zephyr-v2-synthetic-signer" \
+            -acknowledge-lab-only -role verify \
+            -run-sha "$GITHUB_SHA" -run-id "$GITHUB_RUN_ID" \
+            -nonce "$nonce" -evidence "$private/server.json"
+          cp "$private/server.json" evidence/server.json
+          echo 'GH server cryptographically validated both V2 height-1 and height-2 SYNTHETIC QCs.'
+          echo 'No ledger blocks were committed. Provider validation remains separate.'
+      - name: Store ONLY nonsecret public P-256 keys and signed synthetic votes
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: zephyr-v2-cross-provider-synthetic-qc-${{ github.run_id }}-server
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
