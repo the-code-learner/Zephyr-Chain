@@ -12,7 +12,7 @@ Only the independent Zephyr `compute_projects` row was created and later updated
 |---|---|
 | `project_id` | `zephyr-chain-v3-cpu` |
 | `github_repo` | `the-code-learner/Zephyr-Chain` |
-| `approved_sha` | `715b40463d69b475ec853fcf8d0a474f5757a172` (current Zephyr approval; previous CPU admission pinned to `ae06bbf4...`) |
+| `approved_sha` | `d43ae67197f11bdce15b205ed80f3758920f24ae` (current approved live-HTTP source; earlier immutable jobs retain their own older source pins) |
 | `enabled` | `1` |
 | `allow_internet` | `1` |
 | `max_kaggle_gpu_seconds` | `0` |
@@ -25,9 +25,9 @@ Original registration checks showed the then-existing **25 projects** unchanged.
 
 **User-authorized, isolated D1 change:** only Zephyr's `compute_projects.allow_internet: 0 -> 1`. Every other project, CORTEX, global budget, Modal workspace and Workbench app remained unchanged on exact before/after readback. The Cloudflare dispatcher serializes this flag as `enableInternet: true` **for newly launched Zephyr Kaggle notebooks**, not for existing completed runs. It is not a public ingress route or a libp2p relay.
 
-The new source-pinned Kaggle CPU HTTPS preflight `ci/kaggle/zephyr_github_https_probe.py`, admitted at source SHA `715b40463d69b475ec853fcf8d0a474f5757a172`, is queued under job ID `zephyr-gh-kaggle-net-dec08a` with `timeout_seconds=300` and **0 GPU seconds**. It anonymously fetches the exact Zephyr Git commit and a known completed public GitHub Actions run. Its receipt explicitly denies claims of live peer-to-peer or BFT. A queued job is **not** a successful network test; independently verify the authenticated provider stdout before asserting PASS.
+The pinned Kaggle CPU HTTPS preflight `ci/kaggle/zephyr_github_https_probe.py` at source SHA `715b40463d69b475ec853fcf8d0a474f5757a172`, job `zephyr-gh-kaggle-net-dec08a`, completed **PASS**, with authenticated Kaggle stdout independently checked by [GitHub verifier #48152536896](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48152536896) (8/8 local verifier tests). No GPU seconds were reserved. The proof covers Kaggle outbound HTTPS to GitHub's public REST API, not a simultaneous P2P session or QC.
 
-The code also includes a same-host `libp2p TCP` conformance test for future direct TCP/tunnel/rendezvous experiments. **No cross-provider validator QUIC/TCP path is yet established.** Detailed stages, key custody requirements and blocker assessment are in [cross-provider-devnet-rfc.md](cross-provider-devnet-rfc.md). Kaggle and GitHub hosted runners are ephemeral outbound endpoints; Modal may offer a controlled, **separate** TCP relay only after a SHA-reviewed Zephyr-specific deployment with quota admission. Do not treat physical-cloud separation as independent operator key custody.
+An additional short-lived **simultaneous live HTTPS challenge/ACK** between a running GitHub-hosted server and Kaggle CPU has also **PASSed**, with both independently authenticated provider receipts correlated by [GitHub verifier #48153924700](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48153924700). The short-lived tunnel is now closed. This demonstrates application-level HTTPS communication across two hosts, **not** a Zephyr libp2p quorum, authenticated V2 network genesis, or PQ consensus. Full evidence is in [issue #253](https://github.com/the-code-learner/Zephyr-Chain/issues/253).\n\nThe code also includes a same-host `libp2p TCP` conformance test for future direct TCP/tunnel/rendezvous experiments. **No cross-provider validator QUIC/TCP path is yet established.** Detailed stages, key custody requirements and blocker assessment are in [cross-provider-devnet-rfc.md](cross-provider-devnet-rfc.md). Kaggle and GitHub hosted runners are ephemeral outbound endpoints; Modal may offer a controlled, **separate** TCP relay only after a SHA-reviewed Zephyr-specific deployment with quota admission. Do not treat physical-cloud separation as independent operator key custody.
 
 ## Kaggle CPU — bounded single-source test
 
