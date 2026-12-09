@@ -1,15 +1,13 @@
-// MIRROR ONLY of Cloudflare Worker postmaster-v10-kaggle-autolaunch v145.
-// This file is NOT automatically deployed by GitHub Actions. Cloudflare API
-// owns secrets and the operational D1 queue. No CORTEX or shared binding change.
-// The pinned source branch must not be changed during an active Fly job.
+// MIRROR ONLY of authenticated Cloudflare Worker postmaster-v10-kaggle-autolaunch v147.
+// This file is NOT deployed from GitHub Actions; credentials stay in Cloudflare.
 
 /**
  * Isolated Zephyr-only Fly Machines source gate. Not a validator/mainnet.
  * Uses ONLY the already-bound Fly secret on the Cloudflare Worker.
  * No public control endpoint, no CORTEX mutation and no auto-retry of create.
  */
-const Z_ID='zephyr-fly-source-smoke-20261209b';
-const Z_APP='zephyr-v2-lab-srccheck-dec09b';
+const Z_ID='zephyr-fly-source-smoke-20261209c';
+const Z_APP='zephyr-v2-lab-srccheck-dec09c';
 const Z_SHA='904f3a07e4d61cba3f4bdd72bf4f46c74d961dad';
 const Z_BRANCH='feature/251-fly-isolated-wss-lab-20261209';
 const Z_BASE='https://api.machines.dev/v1/apps';
@@ -93,13 +91,13 @@ export async function runZephyrFlyLab(env){
   try {
    // No signing keys, services, IP allocation, persistent volumes or GPU.
    // Source must match the immutable, reviewed experimental GitHub commit.
-   const shell='set -eu; export GOTOOLCHAIN=local; git clone --quiet --depth 1 --single-branch --branch '+Z_BRANCH+
+   const shell='set -eu; export PATH=/usr/local/go/bin:$PATH; export GOTOOLCHAIN=local; git clone --quiet --depth 1 --single-branch --branch '+Z_BRANCH+
     ' https://github.com/the-code-learner/Zephyr-Chain.git /tmp/zephyr && cd /tmp/zephyr && test "$(git rev-parse HEAD)" = "'+
     Z_SHA+'" && go test ./cmd/v2-ws-probe -count=1 -timeout=90s && echo ZEPHYR_FLY_SOURCE_GO_TEST_EXIT_0_SHA_'+Z_SHA;
    const vm={name:'zephyr-go-source-pinned-probe',region:'iad',skip_launch:false,
     skip_service_registration:true,
     config:{image:'registry-1.docker.io/library/golang:1.26.6-bookworm',
-      init:{exec:['/usr/bin/timeout','300','/bin/sh','-lc',shell]},
+      init:{exec:['/usr/bin/timeout','300','/bin/sh','-c',shell]},
       guest:{cpu_kind:'shared',cpus:1,memory_mb:2048},
       restart:{policy:'no'},auto_destroy:false,services:[]}};
    const made=await flyCall(token,'POST',Z_BASE+'/'+Z_APP+'/machines',vm);
