@@ -41,7 +41,7 @@ import (
 const (
 	labKind        = "ZEPHYR_V2_CROSS_PROVIDER_REAL_EMPTY_BLOCK_FINALITY_LAB_V1"
 	labScope       = "two_host_real_v2_two_empty_block_commits_only_no_independent_operator_or_bft_audit"
-	consensusPort  = 18894
+	consensusPort  = 18896
 	transportBytes = 1 << 20
 	probeWindow    = 10 * time.Minute
 )
@@ -545,7 +545,7 @@ func serverWithReady(ctx context.Context, c challenge, evidencePath string, noti
 	defer os.RemoveAll(privateRoot)
 	s := &labServer{c: c, signKey: key, public: signPublic(key), privateRoot: privateRoot}
 	n, err := p2p.New(p2p.Config{
-		Network: staticTransportNetwork(), ListenAddrs: []string{"/ip4/127.0.0.1/tcp/18894/ws"},
+		Network: staticTransportNetwork(), ListenAddrs: []string{"/ip4/127.0.0.1/tcp/18896/ws"},
 		MaxMessageBytes: transportBytes, StreamTimeout: 12 * time.Second,
 		Handlers: p2p.Handlers{Consensus: s.handleHello, LightProof: s.handleControl},
 	})
