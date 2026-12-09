@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,6 @@ import (
 	"github.com/zephyr-chain/zephyr-chain/internal/ledger"
 	"github.com/zephyr-chain/zephyr-chain/internal/protocol"
 	"github.com/zephyr-chain/zephyr-chain/internal/tx"
-	"net/http/httptest"
 )
 
 // The 64 MiB HTTP cap is a conservative outer bound, not an achievable
@@ -28,9 +28,9 @@ import (
 // test host; the test does not prove a distributed seven-host devnet.
 func TestCertifiedDeliveryMaxAdmissibleSignedTransactionsOverHTTP(t *testing.T) {
 	const (
-		validatorCount = 7
+		validatorCount   = 7
 		transactionCount = consensus.MaxConsensusBlockTransactions
-		receiverAddress = "zph_max_admissible_certified_receiver"
+		receiverAddress  = "zph_max_admissible_certified_receiver"
 	)
 	validators := make([]dpos.Validator, 0, validatorCount)
 	signers := make(map[string]consensusSigner, validatorCount)
@@ -49,7 +49,7 @@ func TestCertifiedDeliveryMaxAdmissibleSignedTransactionsOverHTTP(t *testing.T) 
 	cfg := dpos.ElectionConfig{MaxValidators: validatorCount, MinSelfStake: 1, MaxMissedBlocks: 100}
 	producer := newTestServer(t, Config{
 		DataDir: t.TempDir(), NodeID: "max-admissible-certified-producer",
-		ValidatorPrivateKey: encodedPrivateKey(t, sender.privateKey),
+		ValidatorPrivateKey:   encodedPrivateKey(t, sender.privateKey),
 		EnablePeerSync: false, BlockInterval: 0, SyncInterval: 0,
 		RequireConsensusCertificates: true,
 	})
