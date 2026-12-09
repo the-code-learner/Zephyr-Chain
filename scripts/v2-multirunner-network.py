@@ -27,7 +27,7 @@ PUBLIC_FIELDS = {
     "version", "chainName", "genesisUnix", "initialShardCount",
     "maxShardCount", "nativeSymbol", "validators", "allocations",
 }
-TUNNEL_RE = re.compile(r"https://([a-z0-9-]+\.tunnl\.gg)(?:/|\s|$)")
+TUNNEL_RE = re.compile(r'https://([a-z0-9-]+\.tunnl\.gg)(?:["/\s]|$)')
 HOSTS = {"a", "b"}
 KEYS_PER_RUNNER = 2
 
