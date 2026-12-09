@@ -15,8 +15,9 @@ job on a separate ephemeral GitHub-hosted runner**. The production job creates
 and uploads a strictly allowlisted *public genesis* with the QC snapshots,
 explicitly excluding all signing-key DER files, private signer journals, data
 directories and the private fixture manifest. The downstream job checks the
-source SHA and that the producing and verifying runner host fingerprints
-differ, rebuilds the independent Go verifier from the checked-out SHA, and
+source SHA, run ID and distinct producer/verifier job identities, records
+host fingerprints only as diagnostics (GitHub may reuse generic hostnames),
+rebuilds the independent Go verifier from the checked-out SHA, and
 revalidates both signed heights. It must independently reject a mutated
 signature, a below-quorum certificate, and a mismatched pinned header hash.
 Each downstream verification uploads a nonsecret SHA-256 evidence report.
