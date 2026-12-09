@@ -51,6 +51,7 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-qc-verify" ./cmd/v2-lab-qc-verify
           {
             echo "commit=$GITHUB_SHA"
+            echo "runner_hostname_sha256=$(printf '%s' "$(hostname)" | sha256sum | cut -d' ' -f1)"
             echo "runner_os=$RUNNER_OS"
             echo "runner_arch=$RUNNER_ARCH"
             echo "cpu_count=$(nproc)"
@@ -68,6 +69,26 @@ jobs:
           trap 'rm -rf "$PRIVATE_ROOT"' EXIT
           chmod 700 "$PRIVATE_ROOT"
           "$RUNNER_TEMP/v2-lab-fixture" -acknowledge-lab-only -dir "$PRIVATE_ROOT/lab" -validators ${{ matrix.validators }} > "$PRIVATE_ROOT/manifest.json"
+          # Export ONLY genesis public validator keys, powers and chain pins.
+          # The manifest, DER signing keys, signer journals and state dirs
+          # remain in PRIVATE_ROOT and are never uploaded.
+          python3 - "$PRIVATE_ROOT/manifest.json" "${{ matrix.validators }}" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          manifest = json.loads(Path(sys.argv[1]).read_text())
+          genesis = json.loads(Path(manifest["genesisFile"]).read_text())
+          allowed = {"version", "chainName", "genesisUnix", "initialShardCount",
+                     "maxShardCount", "nativeSymbol", "validators", "allocations"}
+          assert set(genesis) == allowed, "nonpublic genesis property detected"
+          assert len(genesis["validators"]) == int(sys.argv[2])
+          assert all(set(v) == {"consensusPublicKey", "votingPower"}
+                     for v in genesis["validators"]), "unexpected validator field"
+          assert genesis["allocations"] == [], "lab genesis must not publish accounts"
+          Path("evidence/lab-public-genesis.json").write_text(
+              json.dumps(genesis, sort_keys=True))
+          PY
           python3 scripts/v2-lab-qc-smoke.py \
             --binary "$RUNNER_TEMP/v2-lab-validator" \
             --observer-binary "$RUNNER_TEMP/v2-observer" \
@@ -165,5 +186,122 @@ jobs:
         with:
           name: v2-signed-qc-observer-${{ matrix.validators }}-${{ github.sha }}-${{ github.run_attempt }}
           path: evidence/
+          if-no-files-found: warn
+          retention-days: 30
+
+  independent-offline-qc:
+    name: Independent offline QC (${{ matrix.validators }} V2 validators, separate runner)
+    needs: signed-qc
+    strategy:
+      fail-fast: false
+      matrix:
+        validators: [4, 7]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Download public signed-QC evidence from producing runner
+        uses: actions/download-artifact@v4
+        with:
+          name: v2-signed-qc-observer-${{ matrix.validators }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence
+
+      - name: Validate artifact scope and distinct runner identity
+        shell: bash
+        env:
+          EXPECTED_VALIDATORS: ${{ matrix.validators }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import socket
+
+          evidence = Path("evidence")
+          summary = json.loads((evidence / "v2-four-process-qc-summary.json").read_text())
+          genesis = json.loads((evidence / "lab-public-genesis.json").read_text())
+          assert summary["validatorCount"] == int(os.environ["EXPECTED_VALIDATORS"])
+          assert summary["certifiedHeights"] == [1, 2]
+          assert len(genesis["validators"]) == int(os.environ["EXPECTED_VALIDATORS"])
+          assert set(genesis) == {"version", "chainName", "genesisUnix",
+                                  "initialShardCount", "maxShardCount",
+                                  "nativeSymbol", "validators", "allocations"}
+          assert all(set(v) == {"consensusPublicKey", "votingPower"}
+                     for v in genesis["validators"])
+          assert genesis["allocations"] == []
+          for item in evidence.rglob("*"):
+              if item.is_file() and (item.suffix == ".der" or item.name == "manifest.json"
+                                     or item.name.startswith("validator-")):
+                  raise AssertionError(f"private fixture path in exported artifact: {item}")
+          lines = (evidence / "environment.txt").read_text().splitlines()
+          metadata = dict(line.split("=", 1) for line in lines if "=" in line)
+          assert metadata["commit"] == os.environ["EXPECTED_SHA"]
+          producing = metadata["runner_hostname_sha256"]
+          verifying = hashlib.sha256(socket.gethostname().encode()).hexdigest()
+          assert len(producing) == 64 and producing != verifying, (
+              "proof verification must use a distinct GitHub runner identity")
+          print("PASS: public-only genesis, exact SHA, distinct runner job identity, 4/7 proof scope")
+          PY
+
+      - name: Build fresh verifier and independently authenticate both certified heights
+        shell: bash
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-qc-verify" ./cmd/v2-lab-qc-verify
+          GENESIS=evidence/lab-public-genesis.json
+          SUMMARY=evidence/v2-four-process-qc-summary.json
+          NETWORK="$(jq -er '.networkId' "$SUMMARY")"
+          ROOT="$(jq -er '.validatorRoot' "$SUMMARY")"
+          FIRST="$(jq -er '.heightOneHeaderHash' "$SUMMARY")"
+          SECOND="$(jq -er '.headerHash' "$SUMMARY")"
+          VERIFY="$RUNNER_TEMP/v2-lab-qc-verify"
+          "$VERIFY" -genesis "$GENESIS" -snapshot evidence/v2-height-1-snapshot.json \
+            -network-id "$NETWORK" -validator-root "$ROOT" -header-hash "$FIRST" -expected-height 1
+          "$VERIFY" -genesis "$GENESIS" -snapshot evidence/v2-finalized-snapshot.json \
+            -network-id "$NETWORK" -validator-root "$ROOT" -header-hash "$SECOND" -expected-height 2
+
+          # Do not accept the producer's PASS logs or summary flags on trust:
+          # re-run the cryptographic negative controls on this other runner.
+          for negative in v2-tampered-snapshot.json v2-underquorum-snapshot.json; do
+            if "$VERIFY" -genesis "$GENESIS" -snapshot "evidence/$negative" \
+              -network-id "$NETWORK" -validator-root "$ROOT" \
+              -header-hash "$SECOND" -expected-height 2 > /dev/null 2>&1; then
+              echo "ERROR: independent verifier accepted adversarial proof $negative" >&2
+              exit 1
+            fi
+          done
+          if "$VERIFY" -genesis "$GENESIS" -snapshot evidence/v2-finalized-snapshot.json \
+            -network-id "$NETWORK" -validator-root "$ROOT" \
+            -header-hash "$FIRST" -expected-height 2 > /dev/null 2>&1; then
+            echo "ERROR: independent verifier accepted mismatched height-two hash pin" >&2
+            exit 1
+          fi
+          echo "PASS: second runner independently checked both signed QC heights, rejected forged signature, missing quorum and wrong header pin"
+          {
+            echo "verifier_commit=$GITHUB_SHA"
+            echo "verification_runner_hostname_sha256=$(printf '%s' "$(hostname)" | sha256sum | cut -d' ' -f1)"
+            sha256sum "$VERIFY" "$GENESIS" evidence/v2-height-1-snapshot.json evidence/v2-finalized-snapshot.json
+            echo "scope=offline-artifact-cross-runner-not-live-cross-host-QUIC-no-independent-operator-no-mainnet-go"
+          } > independent-qc-verification.txt
+
+      - name: Upload distinct-runner verification evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-independent-offline-qc-${{ matrix.validators }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: independent-qc-verification.txt
           if-no-files-found: warn
           retention-days: 30
