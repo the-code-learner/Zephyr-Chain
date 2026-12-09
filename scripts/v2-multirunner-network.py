@@ -436,8 +436,8 @@ def height(args):
     if signed is not None:
         assert signed["headerHash"] == header
         dump(Path(args.evidence) / f"proof-{args.height}.json", signed["snapshot"])
-    if args.height == 2:
-        old = load(Path(args.evidence) / f"height-1-{args.host}.json")
+    if args.height > 1:
+        old = load(Path(args.evidence) / f"height-{args.height - 1}-{args.host}.json")
         assert old["headerHash"] != header
     result = {
         **context(args.host),
@@ -516,7 +516,7 @@ def main():
     parser.add_argument("--other-connected")
     parser.add_argument("--my-height")
     parser.add_argument("--other-height")
-    parser.add_argument("--height", type=int, choices=(1, 2))
+    parser.add_argument("--height", type=int, choices=(1, 2, 3))
     args = parser.parse_args()
     if args.phase == "prepare":
         prepare(args)
