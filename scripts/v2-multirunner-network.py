@@ -537,7 +537,7 @@ def main():
     parser.add_argument("--other-connected")
     parser.add_argument("--my-height")
     parser.add_argument("--other-height")
-    parser.add_argument("--height", type=int, choices=(1, 2, 3, 4))
+    parser.add_argument("--height", type=int, choices=(1, 2, 3, 4, 5))
     args = parser.parse_args()
     if args.phase == "prepare":
         prepare(args)
