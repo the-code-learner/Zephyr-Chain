@@ -4,7 +4,8 @@ FROM golang:1.26.6-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY . .
+COPY cmd/v2-ws-probe ./cmd/v2-ws-probe
+COPY internal ./internal
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /zephyr-v2-ws-probe ./cmd/v2-ws-probe
 
 FROM debian:bookworm-slim
