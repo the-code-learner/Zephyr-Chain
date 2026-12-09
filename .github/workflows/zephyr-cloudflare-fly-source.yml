@@ -1,0 +1,40 @@
+name: Zephyr Cloudflare Fly Worker source regression
+
+on:
+  pull_request:
+    paths:
+      - 'ci/cloudflare/**'
+      - '.github/workflows/zephyr-cloudflare-fly-source.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  operator-concurrency-safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Node built-in harness for isolated Fly-only DO race and cleanup
+        run: |
+          node --test ci/cloudflare/test_zephyr_fly_source.mjs
+          node --test ci/cloudflare/test_zephyr_fly_finality.mjs
+      - name: Verify Fly base image has the exact exec binaries before any VM attempt
+        run: |
+          set -euo pipefail
+          docker run --rm --pull always --entrypoint /bin/sh golang:1.26.6-bookworm -lc '
+            set -eu
+            command -v git
+            test -x /usr/local/go/bin/go
+            test -x /usr/bin/timeout
+            test -x /bin/sh
+            # Login sh -l may replace the Docker PATH and lose Go.
+            export PATH=/usr/local/go/bin:$PATH
+            go version
+            /usr/bin/timeout 3 /bin/sh -c "command -v go; echo ZEPHYR_FLY_RUNTIME_BINARIES_OK"
+          '
+      - name: Evidence boundary
+        run: echo 'Worker source test only, no Fly VM or cross-provider QC launched by GitHub.'
