@@ -84,6 +84,8 @@ jobs:
         run: go test -race ./internal/api -run '^TestCertifiedDelivery(RejectsOversizedDeclaredAndStreamingBodies|AuthenticatedRouteUsesFullTransportLimit)$' -count=2 -timeout=4m
       - name: Certified valid signed >1 MiB HTTP finality and durable receiver restart
         run: go test -race ./internal/api -run '^TestCertifiedDeliveryValidSignedLargeBodyOverRealHTTPWithColdRecovery$' -count=1 -timeout=5m
+      - name: Real 512 near-max 16 KiB signed transactions and full seven-vote HTTP certified recovery
+        run: go test -race ./internal/api -run '^TestCertifiedDeliveryMaxAdmissibleSignedTransactionsOverHTTP$' -count=1 -timeout=6m
       - name: Certified broadcast must refuse bare-block downgrade on legacy transport
         run: go test -race ./internal/api -run '^TestCertifiedBroadcastFailsClosedWithoutSignedTransport$' -count=30 -timeout=4m
       - name: Lab fault adapter must preserve signed QC delivery and partition semantics
