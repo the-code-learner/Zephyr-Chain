@@ -91,7 +91,7 @@ def check_live_signers(args):
     return result
 
 
-def tunnel_pids(args):
+def active_tunnel_pids(args):
     # NEVER issue process signals unless /proc exactly matches an
     # SSH executable in this run's owner-created PIDs AND precise
     # remote port, server, pinned host-key path and strict option.
@@ -118,15 +118,21 @@ def tunnel_pids(args):
                 and f"UserKnownHostsFile={args.ssh_known_hosts}".encode() in cmd
             ):
                 target.setdefault(idx, []).append(pid)
-    assert set(target) == set(range(expect)), (
-        "missing live strict-host-pinned SSH tunnel on one or more local listeners",
-        sorted(target),
-    )
     assert all(len(pids) == 1 for pids in target.values()), (
         "ambiguous duplicate SSH relay processes; refuse to signal",
         target,
     )
     return {i: pids[0] for i, pids in target.items()}
+
+
+def tunnel_pids(args):
+    current = active_tunnel_pids(args)
+    expected = 2 if args.host == "a" else 3
+    assert set(current) == set(range(expected)), (
+        "missing live strict-host-pinned SSH relay",
+        sorted(current),
+    )
+    return current
 
 
 def emit(args, phase, **fields):
@@ -212,10 +218,7 @@ def cut(args):
         os.kill(pid, signal.SIGKILL)
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
-        try:
-            remaining = tunnel_pids(args)
-        except AssertionError:
-            remaining = {}
+        remaining = active_tunnel_pids(args)
         if not remaining:
             break
         time.sleep(0.2)
@@ -244,13 +247,11 @@ def deny(args):
     assert me["remainingRelayTunnelCount"] == other["remainingRelayTunnelCount"] == 0
     assert me["killedRelayTunnelCount"] + other["killedRelayTunnelCount"] == 5
     assert check_live_signers(args) == me["validatorProcessAnchors"]
-    # tunnel_pids refuses when no tunnel can be found. This ensures we
-    # have not restored the data path prior to the minority test.
-    try:
-        active = tunnel_pids(args)
-    except AssertionError:
-        active = {}
-    assert not active, "a cross-runner SSH data path is still reachable"
+    # Require ZERO live matching relay subprocesses, not merely
+    # an incomplete 2/3-port group hidden by an expected-count assert.
+    assert not active_tunnel_pids(args), (
+        "at least one cross-runner SSH relay data path is still live"
+    )
     scheduled = []
     for i, path in enumerate(control_paths(args)):
         code, resp = net.control(path, "GET", "/scheduled-proposer")
@@ -335,10 +336,7 @@ def heal(args):
 
 
 def tunnel_pids_available(args):
-    try:
-        return bool(tunnel_pids(args))
-    except AssertionError:
-        return False
+    return bool(active_tunnel_pids(args))
 
 
 def rejoin(args):
