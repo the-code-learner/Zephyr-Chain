@@ -1,0 +1,40 @@
+name: Zephyr Fly isolated WSS lab preflight
+
+on:
+  pull_request:
+    paths:
+      - 'cmd/v2-ws-probe/**'
+      - 'ci/fly/**'
+      - '.github/workflows/zephyr-fly-lab-preflight.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-fly-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-and-negative-controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Confirm Fly-restricted WSS is never mainnet or a foreign app
+        run: |
+          set -euo pipefail
+          go test ./cmd/v2-ws-probe -count=1 -timeout=90s -v
+          python3 -m unittest discover -s ci/fly -p 'test_*.py' -v
+      - name: Compile real lab transport executable (without secrets or provider mutation)
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/zephyr-v2-ws-probe" ./cmd/v2-ws-probe
+          test -s "$RUNNER_TEMP/zephyr-v2-ws-probe"
+          echo "SOURCE PREFLIGHT PASS only: no Fly machine/app was created; no cross-provider QC proven."
