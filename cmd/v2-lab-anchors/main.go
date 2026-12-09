@@ -51,8 +51,8 @@ func run(args []string, out io.Writer) error {
 		NetworkID     string `json:"networkId"`
 		ValidatorRoot string `json:"validatorRoot"`
 	}{
-		Mode: "ephemeral-two-runner-devnet-not-mainnet",
-		NetworkID: anchor.Network.String(),
+		Mode:          "ephemeral-two-runner-devnet-not-mainnet",
+		NetworkID:     anchor.Network.String(),
 		ValidatorRoot: anchor.ValidatorRoot.String(),
 	})
 }
