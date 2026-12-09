@@ -18,29 +18,27 @@ const trusted = () => ({
   memory_mb: 2048, max_run_seconds: 420,
   started_ms: null,
 });
-function fixture(row) {
+function fixture(row, activeSourceVMs = 0) {
   return {
     JOBS_DB: {
       prepare(sql) {
+        const first = async () => {
+          if (sql.includes('COUNT(*) AS n')) return { n: activeSourceVMs };
+          return { ...row };
+        };
         return {
-          bind() {
-            return {
-              async first() {
-                if (sql.includes('COUNT(*) AS n')) return { n: 1 };
-                return { ...row };
-              },
-            };
-          },
+          first,
+          bind() { return { first }; },
         };
       },
     },
     FLY_READONLY_TOKEN: 'FlyV1 fm2_' + 'a'.repeat(100),
   };
 }
-async function noProviderCall(row, expected) {
+async function noProviderCall(row, expected, activeSourceVMs = 0) {
   const prior = globalThis.fetch;
   globalThis.fetch = () => { throw new Error('an inadmissible Fly job reached provider API'); };
-  try { assert.equal((await runZephyrFlyFinality(fixture(row))).state, expected); }
+  try { assert.equal((await runZephyrFlyFinality(fixture(row, activeSourceVMs))).state, expected); }
   finally { globalThis.fetch = prior; }
 }
 test('a PREPARED finality job cannot create an app or VM', async () => {
@@ -63,7 +61,7 @@ test('do not launch a Fly VM if ephemeral GitHub WSS will expire during source b
     'RENDEZVOUS_TOO_CLOSE_TO_EXPIRY_NO_LAUNCH');
 });
 test('do not launch Fly finality while isolated source-test VM has not been cleaned', async () => {
-  await noProviderCall(trusted(), 'WAIT_ZEPHYR_SOURCE_APP_CLEANUP');
+  await noProviderCall(trusted(), 'WAIT_ZEPHYR_SOURCE_APP_CLEANUP', 1);
 });
 test('concurrent DO alarm cannot delete Fly app during machine creation POST', async () => {
   await noProviderCall({ ...trusted(), state: 'APP_CREATED',
