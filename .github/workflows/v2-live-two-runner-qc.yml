@@ -610,8 +610,8 @@ jobs:
             --local-rendezvous "share-ready-$ZEPHYR_HOST/peers.json" \
             --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-ready/peers.json" \
             --healed-rendezvous "share-partition-healed-$ZEPHYR_HOST/peers.json" \
-            --other-healed-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-healed/peers.json" \
-            --other-healed "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-healed/partition-healed-$ZEPHYR_OTHER_HOST.json" \
+            --other-healed-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-healed/share-partition-healed-$ZEPHYR_OTHER_HOST/peers.json" \
+            --other-healed "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-healed/public-crosshost-$ZEPHYR_OTHER_HOST/partition-healed-$ZEPHYR_OTHER_HOST.json" \
             --connected "$ZEPHYR_V2_PRIVATE_ROOT/partition-reconnected.json"
 
       - name: Publish rejoined public-only stage evidence
