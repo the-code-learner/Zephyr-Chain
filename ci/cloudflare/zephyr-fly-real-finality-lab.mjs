@@ -1,5 +1,5 @@
-// MIRROR of Cloudflare Worker v146 Zephyr-only real V2 GitHub-Fly module.
-// This is not a GitHub-operated provider deployment and contains no credentials.
+// MIRROR ONLY of authenticated Cloudflare Worker postmaster-v10-kaggle-autolaunch v147.
+// This file is NOT deployed from GitHub Actions; credentials stay in Cloudflare.
 
 /**
  * Source/exact GitHub Actions run-pinned real V2 two-height cross-provider lab.
@@ -104,7 +104,7 @@ export async function runZephyrFlyFinality(env){
   await recordFinality(db,row,{create_app_http:201,state:'APP_CREATED',last_checked_ms:Date.now()});
   try {
    // All shell interpolations are regex-fenced: no arbitrary repo, command or hostname.
-   const shell='set -eu; export GOTOOLCHAIN=local; git clone --quiet --depth 1 --single-branch --branch '+
+   const shell='set -eu; export PATH=/usr/local/go/bin:$PATH; export GOTOOLCHAIN=local; git clone --quiet --depth 1 --single-branch --branch '+
     F_BRANCH+' https://github.com/the-code-learner/Zephyr-Chain.git /tmp/zephyr && cd /tmp/zephyr && '+
     'test "$(git rev-parse HEAD)" = "'+row.source_sha+'" && '+
     'go run ./cmd/v2-cross-provider-fly-finality -acknowledge-lab-only -role client -run-sha '+
@@ -113,7 +113,7 @@ export async function runZephyrFlyFinality(env){
    const vm={name:'zephyr-real-v2-fly-only-consensus',region:'iad',
     skip_launch:false,skip_service_registration:true,
     config:{image:'registry-1.docker.io/library/golang:1.26.6-bookworm',
-      init:{exec:['/usr/bin/timeout','360','/bin/sh','-lc',shell]},
+      init:{exec:['/usr/bin/timeout','360','/bin/sh','-c',shell]},
       guest:{cpu_kind:'shared',cpus:1,memory_mb:2048},
       restart:{policy:'no'},auto_destroy:false,services:[]}};
    const made=await flyFinalityRequest(token,'POST',F_BASE+'/'+F_APP+'/machines',vm);
