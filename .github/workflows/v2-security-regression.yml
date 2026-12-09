@@ -46,6 +46,8 @@ jobs:
         run: go test -race ./internal/v2/consensus -run '^TestHostFencedSigningGuard' -count=10 -timeout=4m
       - name: Durable validator consensus signing journal live custody integrity and poisoning
         run: go test -race ./internal/v2/consensus -run '^TestDurableSigningGuard' -count=10 -timeout=4m
+      - name: Seven-validator cross-round QC intersection and durable signer lock
+        run: go test -race ./internal/v2/consensus -run '^TestDurableSigningGuardSevenValidatorCrossRoundQuorumIntersection$' -count=10 -timeout=4m
       - name: Certified multi-height finality history and QC forgery regression
         run: go test -race ./internal/v2/node -run '^TestCertifiedHistory' -count=1 -timeout=3m
       - name: Real two-height 7-validator certified JSON boundary and cold recovery under race
