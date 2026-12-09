@@ -67,3 +67,83 @@ test('concurrent DO alarm cannot delete Fly app during machine creation POST', a
   await noProviderCall({ ...trusted(), state: 'APP_CREATED',
     trial_count: 1, started_ms: Date.now() - 1500 }, 'MACHINE_POST_IN_FLIGHT');
 });
+
+test('valid source/run/peer creates ONLY a dedicated Fly V2 lab VM with nonlogin Go PATH', async () => {
+  const row = trusted();
+  let vm = null;
+  let deleteCount = 0;
+  const env = {
+    FLY_READONLY_TOKEN: 'FlyV1 fm2_' + 'a'.repeat(100),
+    JOBS_DB: {
+      prepare(sql) {
+        const first = async () => {
+          if (sql.includes('COUNT(*) AS n')) return { n: 0 };
+          if (sql.includes('SELECT create_app_http')) return { create_app_http: row.create_app_http };
+          return { ...row };
+        };
+        return {
+          first,
+          bind(...args) {
+            return {
+              first,
+              async run() {
+                if (sql.includes("SET state='CREATING_APP'")) {
+                  assert.equal(row.state, 'QUEUED');
+                  row.state = 'CREATING_APP';
+                  row.trial_count = 1;
+                  row.started_ms = args[0];
+                  row.last_checked_ms = args[1];
+                  return { meta: { changes: 1 } };
+                }
+                const assignments = sql.match(/^UPDATE compute_zephyr_fly_finality_v1 SET (.*?) WHERE /)?.[1];
+                assert.ok(assignments, 'unexpected D1 write');
+                const keys = assignments.split(',').map(a => a.trim().replace(/=\?$/, ''));
+                assert.equal(args.at(-3), row.id);
+                assert.equal(args.at(-2), row.source_sha);
+                assert.equal(args.at(-1), row.app_name);
+                for (const [i, key] of keys.entries()) row[key] = args[i];
+                return { meta: { changes: 1 } };
+              },
+            };
+          },
+        };
+      },
+    },
+  };
+  const old = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (opts.method === 'POST' && url === 'https://api.machines.dev/v1/apps') {
+      assert.deepEqual(JSON.parse(opts.body),
+        { name: row.app_name, org_slug: 'personal' });
+      return { status: 201, ok: true, text: async () => '' };
+    }
+    if (opts.method === 'POST' && url.endsWith('/' + row.app_name + '/machines')) {
+      vm = JSON.parse(opts.body);
+      return { status: 200, ok: true,
+        text: async () => JSON.stringify({ id: '800dedb6316d78' }) };
+    }
+    if (opts.method === 'DELETE') {
+      deleteCount += 1;
+      throw new Error('an approved application was unexpectedly deleted');
+    }
+    throw new Error('unexpected Fly action: ' + opts.method + ' ' + url);
+  };
+  try {
+    assert.equal((await runZephyrFlyFinality(env)).state, 'RUNNING');
+    assert.equal(row.state, 'RUNNING');
+    assert.equal(row.machine_id, '800dedb6316d78');
+    assert.equal(deleteCount, 0);
+    assert.ok(vm);
+    assert.deepEqual(vm.config.init.exec.slice(0, 4),
+      ['/usr/bin/timeout', '360', '/bin/sh', '-c']);
+    assert.ok(vm.config.init.exec[4].includes('export PATH=/usr/local/go/bin:$PATH'));
+    assert.ok(vm.config.init.exec[4].includes('git rev-parse HEAD'));
+    assert.ok(vm.config.init.exec[4].includes(row.source_sha));
+    assert.ok(vm.config.init.exec[4].includes(row.hostname));
+    assert.ok(vm.config.init.exec[4].includes(row.server_peer_id));
+    assert.ok(vm.config.init.exec[4].includes('./cmd/v2-cross-provider-fly-finality'));
+    assert.deepEqual(vm.config.services, []);
+    assert.deepEqual(vm.config.guest, {cpu_kind:'shared', cpus:1, memory_mb:2048});
+    assert.equal(vm.config.restart.policy,'no');
+  } finally { globalThis.fetch = old; }
+});
