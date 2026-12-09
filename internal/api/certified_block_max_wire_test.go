@@ -49,8 +49,8 @@ func TestCertifiedDeliveryMaxAdmissibleSignedTransactionsOverHTTP(t *testing.T) 
 	cfg := dpos.ElectionConfig{MaxValidators: validatorCount, MinSelfStake: 1, MaxMissedBlocks: 100}
 	producer := newTestServer(t, Config{
 		DataDir: t.TempDir(), NodeID: "max-admissible-certified-producer",
-		ValidatorPrivateKey:   encodedPrivateKey(t, sender.privateKey),
-		EnablePeerSync: false, BlockInterval: 0, SyncInterval: 0,
+		ValidatorPrivateKey: encodedPrivateKey(t, sender.privateKey),
+		EnablePeerSync:      false, BlockInterval: 0, SyncInterval: 0,
 		RequireConsensusCertificates: true,
 	})
 	receiverConfig := Config{
@@ -143,7 +143,7 @@ func TestCertifiedDeliveryMaxAdmissibleSignedTransactionsOverHTTP(t *testing.T) 
 		PreviousHash: proposal.PreviousHash, StateRoot: proposal.StateRoot,
 		ProducedAt: proposal.ProducedAt, TransactionCount: len(transactions),
 		TransactionIDs: append([]string(nil), proposal.TransactionIDs...),
-		Transactions: append([]tx.Envelope(nil), transactions...),
+		Transactions:   append([]tx.Envelope(nil), transactions...),
 	}
 	votes := make([]consensus.Vote, 0, validatorCount)
 	for i := 0; i < validatorCount; i++ {
