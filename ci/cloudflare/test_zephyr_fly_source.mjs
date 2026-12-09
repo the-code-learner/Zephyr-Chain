@@ -99,6 +99,9 @@ test('two Durable Object schedulers cannot delete while a VM POST is in flight',
     assert.equal(machineConfig.config.restart.policy, 'no');
     assert.deepEqual(machineConfig.config.services, []);
     assert.ok(machineConfig.config.init.exec.join(' ').includes(Z_SHA));
+    assert.deepEqual(machineConfig.config.init.exec.slice(0, 4), ['/usr/bin/timeout', '300', '/bin/sh', '-c']);
+    assert.ok(machineConfig.config.init.exec[4].includes('export PATH=/usr/local/go/bin:$PATH'),
+      'Fly Go bootstrap must not lose PATH in login shell');
     assert.equal((await runZephyrFlyLab(env)).state, 'RUNNING');
     assert.equal(deletes, 0);
   } finally { globalThis.fetch = original; }
