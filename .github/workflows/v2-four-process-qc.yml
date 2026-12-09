@@ -51,6 +51,9 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-qc-verify" ./cmd/v2-lab-qc-verify
           {
             echo "commit=$GITHUB_SHA"
+            echo "producer_job=$GITHUB_JOB"
+            echo "producer_run_id=$GITHUB_RUN_ID"
+            echo "producer_run_attempt=$GITHUB_RUN_ATTEMPT"
             echo "runner_hostname_sha256=$(printf '%s' "$(hostname)" | sha256sum | cut -d' ' -f1)"
             echo "runner_os=$RUNNER_OS"
             echo "runner_arch=$RUNNER_ARCH"
@@ -216,7 +219,7 @@ jobs:
           name: v2-signed-qc-observer-${{ matrix.validators }}-${{ github.sha }}-${{ github.run_attempt }}
           path: evidence
 
-      - name: Validate artifact scope and distinct runner identity
+      - name: Validate public-only artifact and separate GitHub job identity
         shell: bash
         env:
           EXPECTED_VALIDATORS: ${{ matrix.validators }}
@@ -249,11 +252,17 @@ jobs:
           lines = (evidence / "environment.txt").read_text().splitlines()
           metadata = dict(line.split("=", 1) for line in lines if "=" in line)
           assert metadata["commit"] == os.environ["EXPECTED_SHA"]
-          producing = metadata["runner_hostname_sha256"]
-          verifying = hashlib.sha256(socket.gethostname().encode()).hexdigest()
-          assert len(producing) == 64 and producing != verifying, (
-              "proof verification must use a distinct GitHub runner identity")
-          print("PASS: public-only genesis, exact SHA, distinct runner job identity, 4/7 proof scope")
+          assert metadata["producer_job"] == "signed-qc"
+          assert metadata["producer_run_id"] == os.environ["GITHUB_RUN_ID"]
+          assert metadata["producer_run_attempt"] == os.environ["GITHUB_RUN_ATTEMPT"]
+          assert os.environ["GITHUB_JOB"] == "independent-offline-qc"
+          assert os.environ["GITHUB_JOB"] != metadata["producer_job"]
+          # Hosted VMs may expose the same generic hostname. Its hash is
+          # useful as diagnostics but NOT proof of distinct physical hosts.
+          producer_hostname = metadata["runner_hostname_sha256"]
+          verifier_hostname = hashlib.sha256(socket.gethostname().encode()).hexdigest()
+          assert len(producer_hostname) == 64 and len(verifier_hostname) == 64
+          print("PASS: public-only genesis, exact SHA, separate producer/verifier job identities; physical-host separation NOT proven")
           PY
 
       - name: Build fresh verifier and independently authenticate both certified heights
