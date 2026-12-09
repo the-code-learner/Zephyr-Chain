@@ -152,11 +152,19 @@ func (s *Store) ImportBlockWithEvidence(block Block, evidence CertifiedBlockEvid
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	state := s.snapshotLocked()
-	if len(state.ValidatorSnapshot.Validators) == 0 {
+	// A certified delivery must carry at most one vote per authorized
+	// validator. Check cardinality before copying the durable ledger state,
+	// replaying the block or verifying untrusted signatures. The receiver's
+	// full signed-delivery budget reserves space for this exact maximum.
+	validatorCount := len(s.validatorSnapshot.Validators)
+	if validatorCount == 0 {
 		return ErrNoValidatorSet
 	}
+	if len(evidence.Votes) > validatorCount {
+		return ErrCertifiedEvidenceInvalid
+	}
 
+	state := s.snapshotLocked()
 	nextState, err := importBlockIntoState(state, block, s.chainID)
 	if err != nil {
 		return err
@@ -179,6 +187,11 @@ func (s *Store) ImportBlockWithEvidence(block Block, evidence CertifiedBlockEvid
 }
 
 func attachCertifiedBlockEvidence(state persistedState, block Block, evidence CertifiedBlockEvidence, chainID string) (persistedState, error) {
+	// Keep the helper fail-closed as well: callers must not allocate large
+	// vote maps or authenticate a sender-provided overlong roster of votes.
+	if len(evidence.Votes) > len(state.ValidatorSnapshot.Validators) {
+		return state, ErrCertifiedEvidenceInvalid
+	}
 	state = normalizeState(state)
 	proposal := cloneProposal(evidence.Proposal)
 	if err := proposal.ValidateForChain(chainID); err != nil {

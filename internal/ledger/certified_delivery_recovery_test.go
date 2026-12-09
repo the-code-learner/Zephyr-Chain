@@ -158,6 +158,21 @@ func TestCertifiedDeliveryTwoHeightSevenValidatorColdRecoveryWithEscapedTransact
 		if err := json.Unmarshal(wire, &decoded); err != nil {
 			t.Fatal(err)
 		}
+		// More vote entries than the pinned roster is invalid even when
+		// the block is malformed. The preflight must run before expensive
+		// block import, state cloning and any signature checks.
+		oversubscribed := decoded.Evidence
+		oversubscribed.Votes = make([]consensus.Vote, validatorsCount+1)
+		for i := range oversubscribed.Votes {
+			oversubscribed.Votes[i] = decoded.Evidence.Votes[i%len(decoded.Evidence.Votes)]
+		}
+		if err := receiver.ImportBlockWithEvidence(Block{}, oversubscribed); !errors.Is(err, ErrCertifiedEvidenceInvalid) {
+			t.Fatalf("height %d malformed block bypassed vote-count preflight: %v", height, err)
+		}
+		if err := receiver.ImportBlockWithEvidence(decoded.Block, oversubscribed); !errors.Is(err, ErrCertifiedEvidenceInvalid) {
+			t.Fatalf("height %d accepted %d votes for %d validators: %v",
+				height, len(oversubscribed.Votes), validatorsCount, err)
+		}
 		// A below-threshold certificate and an authentic-looking but
 		// cryptographically invalid vote must never advance disk state.
 		minority := decoded.Evidence
