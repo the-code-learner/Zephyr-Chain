@@ -6,8 +6,8 @@ const source = await readFile(new URL('./zephyr-fly-source-lab.mjs', import.meta
 const { runZephyrFlyLab } = await import(
   'data:text/javascript;base64,' + Buffer.from(source).toString('base64')
 );
-const Z_ID = 'zephyr-fly-source-smoke-20261209b';
-const Z_APP = 'zephyr-v2-lab-srccheck-dec09b';
+const Z_ID = 'zephyr-fly-source-smoke-20261209c';
+const Z_APP = 'zephyr-v2-lab-srccheck-dec09c';
 const Z_SHA = '904f3a07e4d61cba3f4bdd72bf4f46c74d961dad';
 const TOKEN = 'FlyV1 fm2_' + 'a'.repeat(100);
 
