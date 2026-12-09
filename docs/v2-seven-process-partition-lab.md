@@ -135,3 +135,45 @@ SSH/WSS relay, not end-to-end QUIC. The local recovered QC history alone
 is not externally witnessed fresh, and independent physical operators
 and hardware custody remain unevidenced. This remains a CI devnet-only
 test; #211/#42 remain P0 OPEN and mainnet NO-GO.
+
+## Live full VM validator-group outage (not physical host reboot)
+
+After the previously proved height-3 two-runner single-process SIGKILL
+and protected-journal recovery, the multi-runner workflow adds **a second
+and stronger fault**. Both runner VMs independently determine the
+scheduled proposer for height 4. The *other* runner then SIGKILLs
+**BOTH** of its real V2 validator OS processes, eliminating **100% of
+the signing capacity on that VM**. The scheduled proposer remains live
+on the surviving VM, holding only 2/4 total validator keys; it must
+explicitly return HTTP 503 `insufficient signed QC quorum`.
+A same-run public artifact synchronization barrier prevents **any**
+signer restart until both VMs independently confirm this nonfinality.
+
+The validator-less VM stays live as a GitHub Actions job so it can
+prove its two owner-local Unix control sockets are unreachable. The
+SSH/WSS relay and unkeyed observer, if on that VM, remain running;
+these do not count as validator keys. Both signer processes then
+restart using their **original nonexported P-256 DER keys**, unchanged
+durable signing journals, existing certified history and original pinned
+libp2p identities. They must replay previous QC-certified height 3
+but return an explicit HTTP 503 rather than misrepresent recovery as a
+fresh live QC. Both runner groups reauthenticate against the original
+four PeerIDs over live tunneled WSS. After a second full barrier they
+must finalize and independently converge on a **NEW signed 3/4 QC at
+height 4**, with the nonvoting remote observer confirming it.
+
+A third independent GitHub runner verifies all FOUR certified QC
+snapshots against the same genesis and pins, all public staged fault
+evidence, unique proposer/no-quorum rejection, recovery provenance
+and tampered/underquorum negative proof cases. Private signing keys,
+signer journals, control socket paths and PID identities never leave
+their owner VM.
+
+**Strict claim boundary:** losing every signer *process* on one GitHub
+hosted runner VM **does not equal loss of the underlying VM or physical
+host**. This harness keeps that GitHub job and its private signer files
+alive to restart processes. It cannot prove surviving provider-level
+outages, independent physical providers/operators, rollback-resistant
+remote key custody, physically adversarial WAN partitions or native
+cross-host QUIC. The external SSH/WSS relay remains centralized.
+#211/#42 remain OPEN and production mainnet remains NO-GO.
