@@ -39,7 +39,132 @@ var (
 	errInvalidProbe = errors.New("invalid or untrusted lab-only WebSocket probe arguments")
 	hex40           = regexp.MustCompile(`^[a-f0-9]{40}$`)
 	hex32           = regexp.MustCompile(`^[a-f0-9]{32}$`)
-	tunnelAddr      = regexp.MustCompile(`^/dns4/([a-z0-9-]{4,80}\.trycloudflare\.com)/tcp/443/wss/p2p/([^/]+)$`)
+	tunnelAddr      = regexp.MustCompile(`^/dns4/([a-z0-9-]{4,80}\.trycloudflare\.com)/tcp/443/wss/p2p/([^/]+)// Command v2-ws-probe checks real authenticated libp2p WebSocket
+// connectivity across ephemeral lab hosts. It holds NO blockchain keys,
+// cannot vote or finalize and must never be treated as a validator.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/peer"
+	ma "github.com/multiformats/go-multiaddr"
+
+	"github.com/zephyr-chain/zephyr-chain/internal/v2/network/p2p"
+	"github.com/zephyr-chain/zephyr-chain/internal/v2/types"
+)
+
+const (
+	probeKind      = "ZEPHYR_V2_LAB_WS_TRANSPORT_V1"
+	networkDomain  = "zephyr-lab-websocket-cross-vm-only"
+	maxProbeBytes  = 1024
+	maxProbeWindow = 10 * time.Minute
+)
+
+var (
+	errInvalidProbe = errors.New("invalid or untrusted lab-only WebSocket probe arguments")
+	hex40           = regexp.MustCompile(`^[a-f0-9]{40}$`)
+	hex32           = regexp.MustCompile(`^[a-f0-9]{32}$`)
+	)
+	flyAddr         = regexp.MustCompile(`^/dns4/(zephyr-v2-lab-[a-z0-9][a-z0-9-]{0,40}\.fly\.dev)/tcp/443/wss/p2p/([^/]+)// Command v2-ws-probe checks real authenticated libp2p WebSocket
+// connectivity across ephemeral lab hosts. It holds NO blockchain keys,
+// cannot vote or finalize and must never be treated as a validator.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/peer"
+	ma "github.com/multiformats/go-multiaddr"
+
+	"github.com/zephyr-chain/zephyr-chain/internal/v2/network/p2p"
+	"github.com/zephyr-chain/zephyr-chain/internal/v2/types"
+)
+
+const (
+	probeKind      = "ZEPHYR_V2_LAB_WS_TRANSPORT_V1"
+	networkDomain  = "zephyr-lab-websocket-cross-vm-only"
+	maxProbeBytes  = 1024
+	maxProbeWindow = 10 * time.Minute
+)
+
+var (
+	errInvalidProbe = errors.New("invalid or untrusted lab-only WebSocket probe arguments")
+	hex40           = regexp.MustCompile(`^[a-f0-9]{40}$`)
+	hex32           = regexp.MustCompile(`^[a-f0-9]{32}$`)
+	)
+	flyAppName      = regexp.MustCompile(`^zephyr-v2-lab-[a-z0-9][a-z0-9-]{0,40}// Command v2-ws-probe checks real authenticated libp2p WebSocket
+// connectivity across ephemeral lab hosts. It holds NO blockchain keys,
+// cannot vote or finalize and must never be treated as a validator.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/peer"
+	ma "github.com/multiformats/go-multiaddr"
+
+	"github.com/zephyr-chain/zephyr-chain/internal/v2/network/p2p"
+	"github.com/zephyr-chain/zephyr-chain/internal/v2/types"
+)
+
+const (
+	probeKind      = "ZEPHYR_V2_LAB_WS_TRANSPORT_V1"
+	networkDomain  = "zephyr-lab-websocket-cross-vm-only"
+	maxProbeBytes  = 1024
+	maxProbeWindow = 10 * time.Minute
+)
+
+var (
+	errInvalidProbe = errors.New("invalid or untrusted lab-only WebSocket probe arguments")
+	hex40           = regexp.MustCompile(`^[a-f0-9]{40}$`)
+	hex32           = regexp.MustCompile(`^[a-f0-9]{32}$`)
+	)
 )
 
 type challenge struct {
@@ -100,7 +225,7 @@ func makeReceipt(c challenge, serverID, clientID peer.ID) receipt {
 }
 
 func strictPublicDialAddr(value string, expectedPeer peer.ID) (peer.AddrInfo, error) {
-	if expectedPeer == "" || !tunnelAddr.MatchString(value) {
+	if expectedPeer == "" || !(tunnelAddr.MatchString(value) || flyAddr.MatchString(value)) {
 		return peer.AddrInfo{}, errInvalidProbe
 	}
 	addr, err := ma.NewMultiaddr(value)
@@ -137,8 +262,17 @@ func writeOnce(path string, value receipt) error {
 	return file.Close()
 }
 
-func server(ctx context.Context, c challenge, evidence string) error {
-	if evidence == "" {
+func validServerListen(addr string) bool {
+	if addr == "/ip4/127.0.0.1/tcp/18891/ws" {
+		return true
+	}
+	return addr == "/ip4/0.0.0.0/tcp/18891/ws" &&
+		os.Getenv("ZEPHYR_FLY_LAB_ENABLE") == "1" &&
+		flyAppName.MatchString(os.Getenv("FLY_APP_NAME"))
+}
+
+func server(ctx context.Context, c challenge, evidence, listen string) error {
+	if evidence == "" || !validServerListen(listen) {
 		return errInvalidProbe
 	}
 	request, err := challengeBytes(c)
@@ -150,7 +284,7 @@ func server(ctx context.Context, c challenge, evidence string) error {
 	node, err = p2p.New(p2p.Config{
 		Network: networkID(), MaxMessageBytes: maxProbeBytes,
 		StreamTimeout: 8 * time.Second,
-		ListenAddrs:   []string{"/ip4/127.0.0.1/tcp/18891/ws"},
+		ListenAddrs:   []string{listen},
 		Handlers: p2p.Handlers{Consensus: func(_ context.Context, remote peer.ID, payload []byte) ([]byte, error) {
 			if !bytes.Equal(payload, request) || remote == "" {
 				return nil, errInvalidProbe
@@ -169,8 +303,19 @@ func server(ctx context.Context, c challenge, evidence string) error {
 	}
 	defer node.Close()
 	addresses := node.Addrs()
-	if len(addresses) != 1 || addresses[0].String() != "/ip4/127.0.0.1/tcp/18891/ws" {
+	if len(addresses) == 0 {
 		return errInvalidProbe
+	}
+	if listen == "/ip4/127.0.0.1/tcp/18891/ws" {
+		if len(addresses) != 1 || addresses[0].String() != listen {
+			return errInvalidProbe
+		}
+	} else {
+		for _, addr := range addresses {
+			if !strings.HasSuffix(addr.String(), "/tcp/18891/ws") {
+				return errInvalidProbe
+			}
+		}
 	}
 	boot := struct {
 		Kind         string `json:"kind"`
@@ -251,7 +396,8 @@ func run(args []string) error {
 	runID := flags.Uint64("run-id", 0, "source-pinned GitHub Actions run")
 	nonce := flags.String("nonce", "", "ephemeral public challenge")
 	evidence := flags.String("evidence", "", "server-only absolute JSON receipt location")
-	dial := flags.String("dial", "", "client-only exact /dns4/.../tcp/443/wss/p2p/<ID>")
+	dial := flags.String("dial", "", "client-only exact pinned trycloudflare.com or zephyr-v2-lab-*.fly.dev WSS PeerID")
+	listen := flags.String("listen", "/ip4/127.0.0.1/tcp/18891/ws", "server-only: loopback or guarded Fly.io port 18891")
 	expected := flags.String("expected-peer-id", "", "client-only pinned server libp2p PeerID")
 	ack := flags.Bool("acknowledge-lab-only", false, "required; cannot run on mainnet")
 	if err := flags.Parse(args); err != nil || !*ack || flags.NArg() != 0 {
@@ -270,9 +416,9 @@ func run(args []string) error {
 		}
 		ctx, cancel := context.WithTimeout(ctx, maxProbeWindow)
 		defer cancel()
-		return server(ctx, c, *evidence)
+		return server(ctx, c, *evidence, *listen)
 	case "client":
-		if *evidence != "" || *expected == "" || *dial == "" {
+		if *evidence != "" || *expected == "" || *dial == "" || *listen != "/ip4/127.0.0.1/tcp/18891/ws" {
 			return errInvalidProbe
 		}
 		id, err := peer.Decode(*expected)
