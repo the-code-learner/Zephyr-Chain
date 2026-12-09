@@ -1,0 +1,26 @@
+# TEMPLATE ONLY: use a UNIQUE app beginning zephyr-v2-lab-.
+# Do not deploy this over CORTEX or other existing Fly apps.
+# Supply exact runtime context via Fly deployment secrets/instance environment,
+# never in this tracked file. No production validators or external signer keys.
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = 5
+
+[env]
+  ZEPHYR_FLY_LAB_ENABLE = "1"
+
+[[services]]
+  internal_port = 18891
+  protocol = "tcp"
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  min_machines_running = 0
+
+  [[services.ports]]
+    port = 443
+    handlers = ["tls", "http"]
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 1024
