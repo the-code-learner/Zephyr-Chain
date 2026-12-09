@@ -6,6 +6,7 @@ on:
       - '.github/workflows/v2-live-two-runner-qc.yml'
       - 'cmd/v2-lab-anchors/**'
       - 'scripts/v2-multirunner-network.py'
+      - 'scripts/v2-multirunner-fault.py'
       - 'scripts/v2-multirunner-artifact.sh'
       - 'cmd/v2-lab-fixture/**'
       - 'cmd/v2-lab-validator/**'
@@ -226,6 +227,132 @@ jobs:
             --my-height "$ZEPHYR_PUBLIC_ROOT/height-2-$ZEPHYR_HOST.json" \
             --other-height "$ZEPHYR_V2_PRIVATE_ROOT/remote-height2/height-2-$ZEPHYR_OTHER_HOST.json"
 
+      - name: SIGKILL one real validator on EACH separate VM while keeping eligible proposer alive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/v2-multirunner-fault.py stop --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_V2_PRIVATE_ROOT" --evidence "$ZEPHYR_PUBLIC_ROOT" \
+            --local-rendezvous "share-ready-$ZEPHYR_HOST/peers.json" \
+            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-ready/peers.json"
+
+      - name: Publish public SIGKILL and unchanged certified tip, NEVER the signer journal
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-fault-stop-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-crosshost-${{ matrix.host }}/fault-stopped-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Demand live minority rejection with 2 of 4 signers across BOTH runner VMs
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-multirunner-artifact.sh \
+            "v2-fault-stop-$ZEPHYR_OTHER_HOST-$ZEPHYR_ART_SUFFIX" \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-stopped"
+          python3 scripts/v2-multirunner-fault.py reject --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_V2_PRIVATE_ROOT" --evidence "$ZEPHYR_PUBLIC_ROOT" \
+            --local-rendezvous "share-ready-$ZEPHYR_HOST/peers.json" \
+            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-ready/peers.json" \
+            --other-stopped "$ZEPHYR_V2_PRIVATE_ROOT/remote-stopped/fault-stopped-$ZEPHYR_OTHER_HOST.json"
+
+      - name: Publish public 2-of-4 nonfinality evidence before any validator restart
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-fault-reject-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-crosshost-${{ matrix.host }}/fault-rejected-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Confirm remote proposer refused no-quorum BEFORE restoring local signing key custody
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-multirunner-artifact.sh \
+            "v2-fault-reject-$ZEPHYR_OTHER_HOST-$ZEPHYR_ART_SUFFIX" \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-rejected"
+          python3 scripts/v2-multirunner-fault.py restart --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_V2_PRIVATE_ROOT" --evidence "$ZEPHYR_PUBLIC_ROOT" \
+            --validator "$RUNNER_TEMP/v2-lab-validator" \
+            --local-rendezvous "share-ready-$ZEPHYR_HOST/peers.json" \
+            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-ready/peers.json" \
+            --other-rejected "$ZEPHYR_V2_PRIVATE_ROOT/remote-rejected/fault-rejected-$ZEPHYR_OTHER_HOST.json"
+
+      - name: Publish recovered QC history and explicit no-fresh-QC evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-fault-restart-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-crosshost-${{ matrix.host }}/fault-restarted-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Re-authenticate four original pinned peer IDs over live cross-VM WSS
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-multirunner-artifact.sh \
+            "v2-fault-restart-$ZEPHYR_OTHER_HOST-$ZEPHYR_ART_SUFFIX" \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-restarted"
+          python3 scripts/v2-multirunner-fault.py rejoin --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_V2_PRIVATE_ROOT" --evidence "$ZEPHYR_PUBLIC_ROOT" \
+            --local-rendezvous "share-ready-$ZEPHYR_HOST/peers.json" \
+            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-ready/peers.json" \
+            --other-restarted "$ZEPHYR_V2_PRIVATE_ROOT/remote-restarted/fault-restarted-$ZEPHYR_OTHER_HOST.json" \
+            --connected "$ZEPHYR_V2_PRIVATE_ROOT/rejoined-connections.json"
+
+      - name: Publish public restored cross-VM connectivity without leaking private signer paths
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-fault-rejoin-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-crosshost-${{ matrix.host }}/fault-rejoined-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Require BOTH host groups rejoined BEFORE any new certified proposal
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-multirunner-artifact.sh \
+            "v2-fault-rejoin-$ZEPHYR_OTHER_HOST-$ZEPHYR_ART_SUFFIX" \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-rejoined"
+          jq -e --arg sha "$GITHUB_SHA" \
+            '.sourceSHA == $sha and .fourAuthenticatedPeersReconnectedForEachLocalValidator == true and .recoveredHistoryStillNotMisreportedAsLiveQC == true and .readyToProposeHeight == 3' \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-rejoined/fault-rejoined-$ZEPHYR_OTHER_HOST.json"
+
+      - name: Finalize genuinely NEW signed QC height THREE only AFTER cross-runner SIGKILL recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/v2-multirunner-network.py height --host "$ZEPHYR_HOST" \
+            --height 3 --work "$ZEPHYR_V2_PRIVATE_ROOT" \
+            --evidence "$ZEPHYR_PUBLIC_ROOT" \
+            --local-rendezvous "share-ready-$ZEPHYR_HOST/peers.json" \
+            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-ready/peers.json" \
+            --other-connected "$ZEPHYR_V2_PRIVATE_ROOT/remote-connected/connected.json"
+
+      - name: Publish post-recovery signed height-three QC and local observations
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-height3-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            public-crosshost-${{ matrix.host }}/height-3-${{ matrix.host }}.json
+            public-crosshost-${{ matrix.host }}/proof-3.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Require identical height-three certified hash on BOTH rejoined GitHub VM kernels
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-multirunner-artifact.sh \
+            "v2-height3-$ZEPHYR_OTHER_HOST-$ZEPHYR_ART_SUFFIX" \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-height3"
+          python3 scripts/v2-multirunner-network.py check-height --host "$ZEPHYR_HOST" \
+            --height 3 --work "$ZEPHYR_V2_PRIVATE_ROOT" \
+            --my-height "$ZEPHYR_PUBLIC_ROOT/height-3-$ZEPHYR_HOST.json" \
+            --other-height "$ZEPHYR_V2_PRIVATE_ROOT/remote-height3/height-3-$ZEPHYR_OTHER_HOST.json"
+
       - name: Destroy ephemeral validator processes, tunnels and signing state
         if: always()
         shell: bash
@@ -247,7 +374,7 @@ jobs:
           retention-days: 30
 
   cross-runner-cryptographic-proof:
-    name: Independent third runner verifies BOTH live cross-runner QC heights
+    name: Independent third runner verifies three live cross-runner QCs and fault recovery
     needs: host-pair
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -305,7 +432,7 @@ jobs:
               assert item["host"] == host
               assert item["networkId"] == pins["networkId"]
               assert item["validatorRoot"] == pins["validatorRoot"]
-          for height in (1, 2):
+          for height in (1, 2, 3):
               sa = read(a / f"height-{height}-a.json")
               sb = read(b / f"height-{height}-b.json")
               assert sa["height"] == sb["height"] == height
@@ -323,7 +450,41 @@ jobs:
               (Path("evidence") / f"verified-height-{height}.json").write_bytes(
                   candidates[0].read_bytes())
               print(f"PASS: TWO distinct VM boot IDs and matching 3/4 signed finality height={height}")
-          assert read(a / "height-1-a.json")["headerHash"] != read(a / "height-2-a.json")["headerHash"]
+          assert len({read(a / f"height-{h}-a.json")["headerHash"] for h in (1, 2, 3)}) == 3
+          for host, runner in (("a", a), ("b", b)):
+              stop = read(runner / f"fault-stopped-{host}.json")
+              reject = read(runner / f"fault-rejected-{host}.json")
+              restart = read(runner / f"fault-restarted-{host}.json")
+              rejoin = read(runner / f"fault-rejoined-{host}.json")
+              assert all(x["sourceSHA"] == os.environ["GITHUB_SHA"]
+                         and x["runID"] == os.environ["GITHUB_RUN_ID"]
+                         and x["runAttempt"] == os.environ["GITHUB_RUN_ATTEMPT"]
+                         for x in (stop, reject, restart, rejoin))
+              assert stop["bootFingerprint"] == reject["bootFingerprint"] == (
+                  restart["bootFingerprint"]) == rejoin["bootFingerprint"] == (
+                  read(runner / f"rendezvous-{host}.json")["bootFingerprint"])
+              assert stop["sigkillControlEndpointUnreachable"] is True
+              assert stop["remainingLocalValidators"] == 1
+              assert stop["killedLocalIndex"] != stop["survivorLocalIndex"]
+              assert stop["previousHeight"] == 2
+              assert stop["previousHeaderHash"] == read(runner / f"height-2-{host}.json")["headerHash"]
+              assert reject["liveValidatorCount"] == 2
+              assert reject["quorumRequired"] == 3
+              assert reject["certifiedHeightRemains"] == 2
+              assert reject["noConflictingHeightThree"] is True
+              assert restart["recoveredHeight"] == 2
+              assert restart["replayedHistoryExplicitlyNotLiveQC"] is True
+              assert restart["recoveredPeerIDUnchanged"] is True
+              assert restart["privateSigningJournalReusedNotReset"] is True
+              assert rejoin["fourAuthenticatedPeersReconnectedForEachLocalValidator"] is True
+              assert rejoin["recoveredHistoryStillNotMisreportedAsLiveQC"] is True
+              assert rejoin["readyToProposeHeight"] == 3
+          arj = read(a / "fault-rejected-a.json")
+          brj = read(b / "fault-rejected-b.json")
+          assert arj["eligibleProposerAttempted"] != brj["eligibleProposerAttempted"]
+          assert arj["eligibleProposerReturnedNoQuorum503"] != brj["eligibleProposerReturnedNoQuorum503"]
+          assert any(x["eligibleProposerReturnedNoQuorum503"] for x in (arj, brj))
+          print("PASS: distinct GitHub VM kernels each SIGKILLed one signer; live 2/4 proposer rejected, original journals recovered, rejoined, signed new QC height 3")
           PY
       - name: Verify BOTH certified QCs against canonical independently derived pins
         shell: bash
@@ -334,7 +495,7 @@ jobs:
           PINS=evidence/a/public-pins.json
           NETWORK="$(jq -er '.networkId' "$PINS")"
           ROOT="$(jq -er '.validatorRoot' "$PINS")"
-          for HEIGHT in 1 2; do
+          for HEIGHT in 1 2 3; do
             HASH="$(jq -er '.headerHash' "evidence/a/height-$HEIGHT-a.json")"
             "$RUNNER_TEMP/v2-lab-qc-verify" \
               -genesis "$GENESIS" \
@@ -364,8 +525,8 @@ jobs:
               exit 1
             fi
           done
-          echo "PASS: two live runner VM groups, two signed QC heights, independent verification, tamper and underquorum rejected"
-          echo "scope=real-concurrent-distinct-GitHub-runner-VMs-SSH-WSS-overlay-not-direct-QUIC-not-distinct-physical-host-or-independent-operators" \
+          echo "PASS: two live runner VM groups, THREE signed QC heights (including post-SIGKILL recovery), independent verification, tamper and underquorum rejected"
+          echo "scope=live-two-VM-kernels-2-of-4-quorum-failure-SIGKILL-original-signer-recovery-and-third-QC-SSH-WSS-relay-not-physical-operator-independence" \
             > evidence/scope.txt
       - name: Upload independent public proof
         if: always()

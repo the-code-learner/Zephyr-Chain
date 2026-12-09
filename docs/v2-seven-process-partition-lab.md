@@ -97,3 +97,41 @@ empty blocks only, with no production minting/TPS or adversarial WAN
 partition recovery. #211 and #42 remain OPEN, mainnet NO-GO.
 
 The first Cloudflare Quick Tunnel approach failed HTTP 429 on a GitHub runner. The lab has switched to the open-source anonymized SSH/HTTPS tunnel with the relay's published ED25519 SSH host-key fingerprint pinned in CI; this is still an external single relay dependency, not an operator-independent private mesh. Full live QC success is required before any cross-runner finality claim.
+
+## Live cross-runner SIGKILL / minority quorum / signed recovery tranche
+
+The V2 two-runner CI laboratory now extends the existing **two signed-QC
+heights** with a controlled third-height failure/recovery acceptance case:
+after both runner VMs independently certify height 2, the controller kills
+**one real V2 validator OS process on each runner using SIGKILL**. The
+scheduled height-3 proposer is kept alive on its own VM, along with one
+validator on the other VM. Each runner proves its local validator remained
+on the height-2 certified hash; the scheduled proposer MUST explicitly
+reject height 3 with HTTP 503 `insufficient signed QC quorum` because
+only 2/4 signer processes remain. The test synchronizes the no-quorum
+evidence from BOTH jobs **before** allowing either restart.
+
+Each killed signer then starts again from its original private state,
+original durable signing journal and original P-256 key **on the same
+runner VM**. It must replay verified height-2 certified history, preserve
+its original pinned libp2p peer identity, and return a **503** status that
+explicitly distinguishes locally replayed history from a fresh live QC.
+Once both revived nodes re-authenticate against the four original pinned
+PeerIDs and both runner groups confirm the rejoin, height 3 MUST be
+freshly signed with >2/3 voting power, converging at both independently
+running GitHub VM groups and the keyless observer.
+
+The independent third-runner verifier checks public fault sequencing,
+the unique scheduled-proposer rejection, recovery status, identities,
+distinct kernel boot fingerprints, identical 3 certified hashes, three
+actual signed QCs, plus signature forgery and underquorum negative cases.
+It never receives private DER keys, signing journals or the Unix
+lab-control sockets.
+
+**No physical decentralization claim.** The forced fault is SIGKILL of
+one validator on each *virtual machine*, not real loss of a host/provider
+or a hostile WAN partition. The nodes use a centralized third-party
+SSH/WSS relay, not end-to-end QUIC. The local recovered QC history alone
+is not externally witnessed fresh, and independent physical operators
+and hardware custody remain unevidenced. This remains a CI devnet-only
+test; #211/#42 remain P0 OPEN and mainnet NO-GO.

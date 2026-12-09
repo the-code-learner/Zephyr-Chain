@@ -385,8 +385,29 @@ def height(args):
     observer = work / "observer" / "lab-observer-status.sock"
     proposer = []
     for i, path in enumerate(paths):
+        # Both GitHub runner jobs execute independently. A real scheduled
+        # proposer on the OTHER VM may have committed the target height
+        # before this VM reads its proposer schedule. Accept that race
+        # ONLY if our own validator already authenticated the exact
+        # target-height signed QC; never accept an unchecked height jump.
+        current_code, current = control(path, "GET", "/status")
+        if (current_code == 200 and current.get("height") == args.height
+                and current.get("qcVerified") is True
+                and current.get("voteCount", 0) >= 3):
+            continue
         code, result = control(path, "GET", "/scheduled-proposer")
-        assert code == 200 and result["height"] == args.height, result
+        assert code == 200, (code, result)
+        if result.get("height") == args.height + 1:
+            committed_code, committed = control(path, "GET", "/status")
+            assert (committed_code == 200
+                    and committed.get("height") == args.height
+                    and committed.get("qcVerified") is True
+                    and committed.get("voteCount", 0) >= 3), (
+                "ahead-of-target schedule without matching independently signed QC",
+                i, result, committed,
+            )
+            continue
+        assert result.get("height") == args.height, result
         if result.get("scheduled") is True:
             proposer.append(i)
     assert len(proposer) <= 1
@@ -436,8 +457,8 @@ def height(args):
     if signed is not None:
         assert signed["headerHash"] == header
         dump(Path(args.evidence) / f"proof-{args.height}.json", signed["snapshot"])
-    if args.height == 2:
-        old = load(Path(args.evidence) / f"height-1-{args.host}.json")
+    if args.height > 1:
+        old = load(Path(args.evidence) / f"height-{args.height - 1}-{args.host}.json")
         assert old["headerHash"] != header
     result = {
         **context(args.host),
@@ -516,7 +537,7 @@ def main():
     parser.add_argument("--other-connected")
     parser.add_argument("--my-height")
     parser.add_argument("--other-height")
-    parser.add_argument("--height", type=int, choices=(1, 2))
+    parser.add_argument("--height", type=int, choices=(1, 2, 3))
     args = parser.parse_args()
     if args.phase == "prepare":
         prepare(args)
