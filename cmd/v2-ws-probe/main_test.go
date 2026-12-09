@@ -76,6 +76,55 @@ func TestStrictWSSPinAndHostAllowlist(t *testing.T) {
 	}
 }
 
+func TestFlyOnlyExactLabDNSAndPinnedPeer(t *testing.T) {
+	id, wrongID := randomPeerID(t), randomPeerID(t)
+	good := "/dns4/zephyr-v2-lab-20261209.fly.dev/tcp/443/wss/p2p/" + id.String()
+	if parsed, err := strictPublicDialAddr(good, id); err != nil || parsed.ID != id {
+		t.Fatalf("source-pinned Fly lab hostname refused: %v", err)
+	}
+	for _, host := range []string{
+		"cortex-24b.fly.dev",
+		"zephyr-v2-lab-20261209.fly.dev.evil.invalid",
+		"zephyr-v2-lab-20261209.evil.fly.dev",
+		"zephyr-v2-lab-.fly.dev",
+		"zephyr-v2-lab-20261209.FLY.DEV",
+	} {
+		value := "/dns4/" + host + "/tcp/443/wss/p2p/" + id.String()
+		if _, err := strictPublicDialAddr(value, id); err == nil {
+			t.Fatalf("untrusted Fly app/domain accepted: %s", host)
+		}
+	}
+	for _, addr := range []string{
+		"/dns4/zephyr-v2-lab-20261209.fly.dev/tcp/80/ws/p2p/" + id.String(),
+		"/dns4/zephyr-v2-lab-20261209.fly.dev/tcp/443/wss/p2p/" + wrongID.String(),
+		"/dns4/zephyr-v2-lab-20261209.fly.dev/tcp/443/wss/p2p/" + id.String() + "/extra",
+	} {
+		if _, err := strictPublicDialAddr(addr, id); err == nil {
+			t.Fatalf("untrusted Fly transport accepted: %s", addr)
+		}
+	}
+}
+
+func TestPublicListenRequiresDedicatedFlyAppAndExplicitOptIn(t *testing.T) {
+	const loopback = "/ip4/127.0.0.1/tcp/18891/ws"
+	const fly = "/ip4/0.0.0.0/tcp/18891/ws"
+	if !validServerListen(loopback) {
+		t.Fatal("previous loopback-only behavior removed")
+	}
+	t.Setenv("FLY_APP_NAME", "zephyr-v2-lab-20261209")
+	t.Setenv("ZEPHYR_FLY_LAB_ENABLE", "0")
+	if validServerListen(fly) { t.Fatal("fly public listener activated without opt-in") }
+	t.Setenv("ZEPHYR_FLY_LAB_ENABLE", "1")
+	if !validServerListen(fly) { t.Fatal("explicit dedicated Fly lab refused") }
+	for _, app := range []string{"cortex-24b", "zephyr-mainnet", "zephyr-v2-lab-", "zephyr-v2-lab-foo.evil"} {
+		t.Setenv("FLY_APP_NAME", app)
+		if validServerListen(fly) { t.Fatalf("unrelated app could bind public lab port: %s", app) }
+	}
+	for _, addr := range []string{"/ip4/0.0.0.0/tcp/18892/ws", "/ip4/0.0.0.0/udp/18891/quic-v1", "/ip4/127.0.0.1/tcp/18892/ws"} {
+		if validServerListen(addr) { t.Fatalf("arbitrary server listener accepted: %s", addr) }
+	}
+}
+
 func TestReceiptBindsBothAuthenticatedPeerIDsAndRun(t *testing.T) {
 	c := sampleChallenge()
 	srv, cli, another := randomPeerID(t), randomPeerID(t), randomPeerID(t)
