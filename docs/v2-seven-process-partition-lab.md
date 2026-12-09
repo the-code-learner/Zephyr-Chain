@@ -29,3 +29,38 @@ or a production TPS/mainnet GO test. The next acceptance step for #211
 requires actual simultaneous validator peers on separately reachable hosts,
 authenticated connectivity, packet-level fault injection and operator/custody
 independence.
+
+## Isolated Docker network-namespace V2 QUIC laboratory
+
+`V2 Docker Namespace Signed QC` runs the **actual** `cmd/v2-lab-validator`
+binary inside **four separate unprivileged Docker containers** with a fifth
+keyless `cmd/v2-observer` container. Each container has its own Linux network
+namespace and a distinct Docker bridge IPv4 address. All peers connect using
+explicit full `/p2p/<PeerID>`-pinned, non-loopback QUIC multiaddrs;
+anonymous addresses are rejected. The controller never exposes the
+`/propose` or `/connect` test-only driver on TCP: only the owner-local
+bind-mounted Unix socket can invoke it.
+
+Every validator's random ephemeral DER signing key, signing journal and
+certified state live on a **separate private bind-mounted directory**. No
+container can read another container's signing-key volume, the Docker bridge
+is `--internal` with no published ports, and containers have read-only root
+filesystems, all Linux capabilities dropped, `no-new-privileges`, bounded
+memory/PIDs and nonroot users. The test finalizes **two consecutive empty
+blocks** with at least 3/4 signed votes, checks each validator and the
+nonvoting observer for identical signed-QC height/hash, and publishes only
+public genesis and full QC snapshots. A separate verifier rebuild checks both
+cryptographic proofs, rejects tampered vote signatures, below-quorum
+certificates and mismatched pinned block hashes. Evidence records distinct
+network namespace IDs, Docker bridge addresses, signed QC header hashes,
+exact source SHA and public Docker image digest. The harness stops and removes
+the containers and internal Docker bridge on success/failure.
+
+**Scope is still ONE shared GitHub runner, Linux kernel, Docker daemon and
+operator**, with virtual networking rather than physically independent
+validator hosts or separately administered signing custody. This does not
+prove external packet-loss/ISP partition resilience, rollback protection,
+full multi-round unlocking, actual cross-runner live QUIC, nonempty
+transaction throughput or mainnet readiness. Issue #211 and mainnet #42
+remain P0 OPEN. The preexisting seven-process kill/rejoin test runs on
+loopback and remains a different, complementary acceptance tranche.
