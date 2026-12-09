@@ -1,4 +1,4 @@
-// MIRROR ONLY of authenticated Cloudflare Worker postmaster-v10-kaggle-autolaunch v147.
+// MIRROR ONLY of authenticated Cloudflare Worker postmaster-v10-kaggle-autolaunch v149.
 // This file is NOT deployed from GitHub Actions; credentials stay in Cloudflare.
 
 /**
@@ -60,7 +60,7 @@ function machineExitFinality(machine){
 }
 function validateFinality(row,now){
  return row&&row.id===F_ID&&row.app_name===F_APP&&row.repo_branch===F_BRANCH&&
-  row.region==='iad'&&row.memory_mb===2048&&row.max_run_seconds===420&&
+  row.region==='iad'&&row.memory_mb===4096&&row.max_run_seconds===420&&
   F_SHA.test(row.source_sha)&&F_NONCE.test(row.nonce)&&F_HOST.test(row.hostname)&&
   F_PEER.test(row.server_peer_id)&&Number.isSafeInteger(row.run_id)&&row.run_id>0&&
   Number.isSafeInteger(row.expires_ms)&&row.expires_ms>0&&row.trial_count<=1&&
@@ -114,7 +114,7 @@ export async function runZephyrFlyFinality(env){
     skip_launch:false,skip_service_registration:true,
     config:{image:'registry-1.docker.io/library/golang:1.26.6-bookworm',
       init:{exec:['/usr/bin/timeout','360','/bin/sh','-c',shell]},
-      guest:{cpu_kind:'shared',cpus:1,memory_mb:2048},
+      guest:{cpu_kind:'shared',cpus:4,memory_mb:4096},
       restart:{policy:'no'},auto_destroy:false,services:[]}};
    const made=await flyFinalityRequest(token,'POST',F_BASE+'/'+F_APP+'/machines',vm);
    const id=typeof made.json?.id==='string'&&/^[a-f0-9]{10,36}$/.test(made.json.id)?made.json.id:null;
