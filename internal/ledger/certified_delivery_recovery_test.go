@@ -54,10 +54,10 @@ func TestCertifiedDeliveryTwoHeightSevenValidatorColdRecoveryWithEscapedTransact
 		envelope := tx.Envelope{
 			ChainID: protocol.DefaultChainID,
 			Domain:  protocol.TransactionDomain,
-			From: owner.address, To: "zph_certified_recovery_receiver",
+			From:    owner.address, To: "zph_certified_recovery_receiver",
 			Amount: 1, Nonce: height,
 			// NUL, slash, quotes and newline expand under JSON escaping.
-			Memo: strings.Repeat("\x00\\\"\n", 350),
+			Memo:      strings.Repeat("\x00\\\"\n", 350),
 			PublicKey: owner.publicKey,
 		}
 		envelope.Payload = envelope.CanonicalPayload()
@@ -90,8 +90,8 @@ func TestCertifiedDeliveryTwoHeightSevenValidatorColdRecoveryWithEscapedTransact
 			BlockHash: candidate.Hash, PreviousHash: candidate.PreviousHash,
 			StateRoot: candidate.StateRoot, ProducedAt: candidate.ProducedAt,
 			TransactionIDs: append([]string(nil), candidate.TransactionIDs...),
-			Transactions: append([]tx.Envelope(nil), candidate.Transactions...),
-			Proposer: proposer.address, PublicKey: proposer.publicKey,
+			Transactions:   append([]tx.Envelope(nil), candidate.Transactions...),
+			Proposer:       proposer.address, PublicKey: proposer.publicKey,
 			ProposedAt: time.Now().UTC(),
 		}
 		proposal.Payload = proposal.CanonicalPayload()
@@ -129,7 +129,7 @@ func TestCertifiedDeliveryTwoHeightSevenValidatorColdRecoveryWithEscapedTransact
 		// Exact shape used by /v1/internal/certified-blocks; the receiver
 		// verifies independently after a normal JSON marshal/unmarshal.
 		delivery := struct {
-			Block Block `json:"block"`
+			Block    Block                  `json:"block"`
 			Evidence CertifiedBlockEvidence `json:"evidence"`
 		}{Block: block, Evidence: evidence}
 		wire, err := json.Marshal(delivery)
@@ -152,7 +152,7 @@ func TestCertifiedDeliveryTwoHeightSevenValidatorColdRecoveryWithEscapedTransact
 				height, len(wire), reservation, MaxCertifiedDeliveryJSONBytes)
 		}
 		var decoded struct {
-			Block Block `json:"block"`
+			Block    Block                  `json:"block"`
 			Evidence CertifiedBlockEvidence `json:"evidence"`
 		}
 		if err := json.Unmarshal(wire, &decoded); err != nil {
