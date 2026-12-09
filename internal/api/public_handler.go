@@ -24,11 +24,12 @@ func (s *Server) PublicHandler(options PublicHandlerOptions) http.Handler {
 		}
 
 		if requestMayHaveBody(r.Method) && r.Body != nil {
-			if r.ContentLength > maxPublicRequestBodyBytes {
+			limit := requestBodyByteLimit(r)
+			if r.ContentLength > limit {
 				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, maxPublicRequestBodyBytes)
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 
 		if strings.HasPrefix(r.URL.Path, "/v1/internal/") && requestSourceNode(r) == "" {
@@ -47,4 +48,16 @@ func requestMayHaveBody(method string) bool {
 	default:
 		return false
 	}
+}
+
+// requestBodyByteLimit must match the peer request proof reader. The certified
+// quorum delivery endpoint is the sole exception to the 1 MiB generic cap:
+// its full signed {block,evidence} JSON may be up to 64 MiB. Keep every other
+// method/path (including unrelated internal routes) at the original 1 MiB.
+func requestBodyByteLimit(r *http.Request) int64 {
+	if r != nil && r.URL != nil && r.Method == http.MethodPost &&
+		r.URL.Path == "/v1/internal/certified-blocks" {
+		return maxCertifiedBlockDeliveryBytes
+	}
+	return maxPublicRequestBodyBytes
 }
