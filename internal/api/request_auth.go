@@ -187,11 +187,15 @@ func readAndRestoreRequestBody(r *http.Request) ([]byte, error) {
 	if r.Body == nil {
 		return nil, nil
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxPublicRequestBodyBytes+1))
+	// This proof hashes the same bytes eventually JSON-decoded. The exact
+	// certified-block POST is allowed its protocol 64 MiB budget; all other
+	// requests retain the 1 MiB public-body guard.
+	limit := requestBodyByteLimit(r)
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(body)) > maxPublicRequestBodyBytes {
+	if int64(len(body)) > limit {
 		return nil, errRequestBodyTooLarge
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
