@@ -22,5 +22,17 @@ jobs:
         run: |
           node --test ci/cloudflare/test_zephyr_fly_source.mjs
           node --test ci/cloudflare/test_zephyr_fly_finality.mjs
+      - name: Verify Fly base image has the exact exec binaries before any VM attempt
+        run: |
+          set -euo pipefail
+          docker run --rm --pull always --entrypoint /bin/sh golang:1.26.6-bookworm -lc '
+            set -eu
+            command -v git
+            command -v go
+            test -x /usr/bin/timeout
+            test -x /bin/sh
+            go version
+            /usr/bin/timeout 3 /bin/sh -lc "echo ZEPHYR_FLY_RUNTIME_BINARIES_OK"
+          '
       - name: Evidence boundary
         run: echo 'Worker source test only, no Fly VM or cross-provider QC launched by GitHub.'
