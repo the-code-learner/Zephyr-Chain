@@ -19,6 +19,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Node built-in harness for isolated Fly-only DO race and cleanup
-        run: node --test ci/cloudflare/test_zephyr_fly_source.mjs
+        run: |
+          node --test ci/cloudflare/test_zephyr_fly_source.mjs
+          node --test ci/cloudflare/test_zephyr_fly_finality.mjs
       - name: Evidence boundary
         run: echo 'Worker source test only, no Fly VM or cross-provider QC launched by GitHub.'
