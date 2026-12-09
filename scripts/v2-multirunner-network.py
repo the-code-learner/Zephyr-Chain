@@ -222,7 +222,7 @@ def await_tunnel(work, name, proc, timeout=90):
             assert proc.poll() is None
             return host
         if proc.poll() is not None:
-            fail(f"{name} tunnel stopped before ready; exit={proc.returncode}")
+            fail(f"{name} tunnel stopped before ready; exit={proc.returncode}; diagnostic={path.read_text()[-1800:]}")
         time.sleep(0.35)
     fail(f"{name} Cloudflare Quick Tunnel did not supply a public WSS URL")
 
