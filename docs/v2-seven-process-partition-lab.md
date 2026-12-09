@@ -177,3 +177,50 @@ outages, independent physical providers/operators, rollback-resistant
 remote key custody, physically adversarial WAN partitions or native
 cross-host QUIC. The external SSH/WSS relay remains centralized.
 #211/#42 remain OPEN and production mainnet remains NO-GO.
+
+## Live cross-VM network-path cut while ALL signer processes remain alive
+
+The next stage of the same two-runner devnet CI deliberately interrupts
+the **actual active SSH reverse-tunnel processes** that carry authenticated
+libp2p WSS streams between the two independent GitHub hosted VM kernels.
+It does NOT stop any of the four validator OS processes, change their
+signer journals, destroy an observer, modify the genesis or rotate keys.
+
+After four independently verified real 3/4 signed-QC block heights and
+the previous crash/recovery scenarios, both runner jobs record
+unidentifying SHA-256 runtime-process start anchors for their own TWO
+live validators, still on QC-certified height 4. They also determine
+which VM hosts the scheduled height-5 proposer. Each runner verifies
+the identity and exact local port of its own owner-created SSH relay
+processes (two on runner A, three on runner B), pinned server SSH
+host key and GitHub-run private PID inventory BEFORE safely SIGKILLing
+**ONLY those five transport relay processes**. At a public-artifact
+barrier BOTH runners must attest zero remaining live relay processes,
+the SAME two validator-process anchors, and unchanged certified tip.
+The still-live scheduled proposer MUST return HTTP 503 with
+`insufficient signed QC quorum`; all four validator processes are
+alive, yet only their local 2/4 peers are reachable. No node may
+claim height 5 QC during this cut.
+
+ONLY once BOTH jobs publish signed-quorum-refusal evidence may they
+re-create fresh, SSH-host-fingerprint-pinned, outbound WSS ingress
+tunnels. They exchange NEW ephemeral public relay hostnames, requiring
+the EXACT original libp2p PeerIDs, genesis, validator root, private
+signer process anchors and original local listener identity. Each
+validator reconnects to freshly published remote WSS endpoints and
+a second public barrier demands complete restored connectivity
+before the next proposal. Genuine 3/4 signed QC height 5 is then
+finalized and converges independently on both runner VM groups and
+the nonvoting observer. A separate THIRD runner checks ALL five QC
+signatures/expected hashes and public staged fault evidence, plus
+forged-signature and underquorum negative controls.
+
+**Scope:** This proves a CI-mediated temporary *application WAN data
+path* cut/heal for live signed consensus without signer restarts;
+it does NOT prove arbitrary Internet partitions, BGP/cloud network
+failure, independently operated physical hardware/provider, removal
+of the centralized external tunnl.gg relay, remote rollback-proof
+custody, or native direct QUIC. The SSH forwarding relay is a single
+third-party operator. The validator keys in this lab remain ephemeral
+and are not production signers. #211 and #42 remain P0 OPEN,
+production mainnet stays NO-GO; no minting or measured production TPS.
