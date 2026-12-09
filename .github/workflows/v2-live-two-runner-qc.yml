@@ -8,6 +8,7 @@ on:
       - 'scripts/v2-multirunner-network.py'
       - 'scripts/v2-multirunner-fault.py'
       - 'scripts/v2-multirunner-group-outage.py'
+      - 'scripts/v2-multirunner-network-partition.py'
       - 'scripts/v2-multirunner-artifact.sh'
       - 'cmd/v2-lab-fixture/**'
       - 'cmd/v2-lab-validator/**'
@@ -502,6 +503,169 @@ jobs:
             --my-height "$ZEPHYR_PUBLIC_ROOT/height-4-$ZEPHYR_HOST.json" \
             --other-height "$ZEPHYR_V2_PRIVATE_ROOT/remote-height4/height-4-$ZEPHYR_OTHER_HOST.json"
 
+      - name: Validate both VM signer process identities and schedule before WAN partition
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/v2-multirunner-network-partition.py
+          python3 scripts/v2-multirunner-network-partition.py prepare --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_V2_PRIVATE_ROOT" --evidence "$ZEPHYR_PUBLIC_ROOT" \
+            --validator "$RUNNER_TEMP/v2-lab-validator" \
+            --ssh-known-hosts "$RUNNER_TEMP/tunnl-known-hosts" \
+            --local-rendezvous "share-ready-$ZEPHYR_HOST/peers.json" \
+            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-ready/peers.json"
+
+      - name: Publish prep public-only stage evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-partition-prep-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-crosshost-${{ matrix.host }}/partition-prepared-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: SIGKILL ONLY owner-created SSH relay processes, cutting authenticated WSS cross-VM transport
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-multirunner-artifact.sh \
+            "v2-partition-prep-$ZEPHYR_OTHER_HOST-$ZEPHYR_ART_SUFFIX" \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-prep"
+          python3 scripts/v2-multirunner-network-partition.py cut --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_V2_PRIVATE_ROOT" --evidence "$ZEPHYR_PUBLIC_ROOT" \
+            --validator "$RUNNER_TEMP/v2-lab-validator" \
+            --ssh-known-hosts "$RUNNER_TEMP/tunnl-known-hosts" \
+            --local-rendezvous "share-ready-$ZEPHYR_HOST/peers.json" \
+            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-ready/peers.json" \
+            --other-prepared "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-prep/partition-prepared-$ZEPHYR_OTHER_HOST.json"
+
+      - name: Publish cut public-only stage evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-partition-cut-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-crosshost-${{ matrix.host }}/partition-cut-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Require the REAL scheduled proposer to reject height FIVE with 4 signers alive but ZERO WAN tunnels
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-multirunner-artifact.sh \
+            "v2-partition-cut-$ZEPHYR_OTHER_HOST-$ZEPHYR_ART_SUFFIX" \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-cut"
+          python3 scripts/v2-multirunner-network-partition.py deny --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_V2_PRIVATE_ROOT" --evidence "$ZEPHYR_PUBLIC_ROOT" \
+            --validator "$RUNNER_TEMP/v2-lab-validator" \
+            --ssh-known-hosts "$RUNNER_TEMP/tunnl-known-hosts" \
+            --local-rendezvous "share-ready-$ZEPHYR_HOST/peers.json" \
+            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-ready/peers.json" \
+            --other-cut "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-cut/partition-cut-$ZEPHYR_OTHER_HOST.json"
+
+      - name: Publish deny public-only stage evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-partition-deny-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-crosshost-${{ matrix.host }}/partition-denied-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Reopen fresh host-key-pinned WSS ingress only AFTER BOTH real cross-runner no-quorum proofs
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-multirunner-artifact.sh \
+            "v2-partition-deny-$ZEPHYR_OTHER_HOST-$ZEPHYR_ART_SUFFIX" \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-deny"
+          mkdir -p "share-partition-healed-$ZEPHYR_HOST"
+          python3 scripts/v2-multirunner-network-partition.py heal --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_V2_PRIVATE_ROOT" --evidence "$ZEPHYR_PUBLIC_ROOT" \
+            --validator "$RUNNER_TEMP/v2-lab-validator" \
+            --ssh-known-hosts "$RUNNER_TEMP/tunnl-known-hosts" \
+            --local-rendezvous "share-ready-$ZEPHYR_HOST/peers.json" \
+            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-ready/peers.json" \
+            --other-denied "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-deny/partition-denied-$ZEPHYR_OTHER_HOST.json" \
+            --healed-rendezvous "share-partition-healed-$ZEPHYR_HOST/peers.json"
+
+      - name: Publish healed public-only stage evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-partition-healed-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            share-partition-healed-${{ matrix.host }}/peers.json
+            public-crosshost-${{ matrix.host }}/partition-healed-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Reauthenticate original libp2p PeerIDs across new WSS endpoints without restarting any signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-multirunner-artifact.sh \
+            "v2-partition-healed-$ZEPHYR_OTHER_HOST-$ZEPHYR_ART_SUFFIX" \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-healed"
+          python3 scripts/v2-multirunner-network-partition.py rejoin --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_V2_PRIVATE_ROOT" --evidence "$ZEPHYR_PUBLIC_ROOT" \
+            --validator "$RUNNER_TEMP/v2-lab-validator" \
+            --ssh-known-hosts "$RUNNER_TEMP/tunnl-known-hosts" \
+            --local-rendezvous "share-ready-$ZEPHYR_HOST/peers.json" \
+            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-ready/peers.json" \
+            --healed-rendezvous "share-partition-healed-$ZEPHYR_HOST/peers.json" \
+            --other-healed-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-healed/peers.json" \
+            --other-healed "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-healed/partition-healed-$ZEPHYR_OTHER_HOST.json" \
+            --connected "$ZEPHYR_V2_PRIVATE_ROOT/partition-reconnected.json"
+
+      - name: Publish rejoined public-only stage evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-partition-rejoined-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-crosshost-${{ matrix.host }}/partition-rejoined-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Require BOTH live VMs signed-process-stable and network-rejoined BEFORE height FIVE QC
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-multirunner-artifact.sh \
+            "v2-partition-rejoined-$ZEPHYR_OTHER_HOST-$ZEPHYR_ART_SUFFIX" \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-rejoined"
+          jq -e --arg sha "$GITHUB_SHA" \
+            '.sourceSHA == $sha and .newRelayEndpointsAuthenticated == true and .originalSignerProcessesKeptAlive == true and .originalLibp2pPeerIDsPreserved == true and .nextCertifiedHeight == 5' \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-rejoined/partition-rejoined-$ZEPHYR_OTHER_HOST.json"
+
+      - name: Finalize genuine fifth signed V2 QC across authenticated healed WAN paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/v2-multirunner-network.py height --host "$ZEPHYR_HOST" \
+            --height 5 --work "$ZEPHYR_V2_PRIVATE_ROOT" \
+            --evidence "$ZEPHYR_PUBLIC_ROOT" \
+            --local-rendezvous "share-partition-healed-$ZEPHYR_HOST/peers.json" \
+            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-healed/peers.json" \
+            --other-connected "$ZEPHYR_V2_PRIVATE_ROOT/remote-connected/connected.json"
+
+      - name: Publish height5 public-only stage evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-partition-height5-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            public-crosshost-${{ matrix.host }}/height-5-${{ matrix.host }}.json
+            public-crosshost-${{ matrix.host }}/proof-5.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Compare independently signed fifth-height QC hashes across both previously isolated VM groups
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-multirunner-artifact.sh \
+            "v2-partition-height5-$ZEPHYR_OTHER_HOST-$ZEPHYR_ART_SUFFIX" \
+            "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-height5"
+          python3 scripts/v2-multirunner-network.py check-height --host "$ZEPHYR_HOST" \
+            --height 5 --work "$ZEPHYR_V2_PRIVATE_ROOT" \
+            --my-height "$ZEPHYR_PUBLIC_ROOT/height-5-$ZEPHYR_HOST.json" \
+            --other-height "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-height5/height-5-$ZEPHYR_OTHER_HOST.json"
+
       - name: Destroy ephemeral validator processes, tunnels and signing state
         if: always()
         shell: bash
@@ -523,7 +687,7 @@ jobs:
           retention-days: 30
 
   cross-runner-cryptographic-proof:
-    name: Third runner verifies FOUR QCs, 2/4 minority and complete VM validator-group outage recovery
+    name: Third runner verifies FIVE signed QCs including true WSS data-path partition and heal
     needs: host-pair
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -581,7 +745,7 @@ jobs:
               assert item["host"] == host
               assert item["networkId"] == pins["networkId"]
               assert item["validatorRoot"] == pins["validatorRoot"]
-          for height in (1, 2, 3, 4):
+          for height in (1, 2, 3, 4, 5):
               sa = read(a / f"height-{height}-a.json")
               sb = read(b / f"height-{height}-b.json")
               assert sa["height"] == sb["height"] == height
@@ -599,7 +763,7 @@ jobs:
               (Path("evidence") / f"verified-height-{height}.json").write_bytes(
                   candidates[0].read_bytes())
               print(f"PASS: TWO distinct VM boot IDs and matching 3/4 signed finality height={height}")
-          assert len({read(a / f"height-{h}-a.json")["headerHash"] for h in (1, 2, 3, 4)}) == 4
+          assert len({read(a / f"height-{h}-a.json")["headerHash"] for h in (1, 2, 3, 4, 5)}) == 5
           for host, runner in (("a", a), ("b", b)):
               stop = read(runner / f"fault-stopped-{host}.json")
               reject = read(runner / f"fault-rejected-{host}.json")
@@ -686,8 +850,73 @@ jobs:
           assert ra["eligibleProposerReturnedNoQuorum503"] or rb["eligibleProposerReturnedNoQuorum503"]
           print("PASS: a complete 2-validator VM group SIGKILLed; other VM's real proposer refused 2/4; both original custody journals resumed; certified height 4")
 
+          # Public-only, complete evidence of live cross-runner WAN data-path cut:
+          # all validator processes stay the SAME while 5 relay SSH processes die.
+          for host, runner in (("a", a), ("b", b)):
+              initial = read(runner / f"rendezvous-{host}.json")
+              h4 = read(runner / f"height-4-{host}.json")["headerHash"]
+              phases = [read(runner / f"partition-{phase}-{host}.json")
+                        for phase in ("prepared", "cut", "denied", "healed", "rejoined")]
+              prepared, cut, denied, healed, rejoined = phases
+              for item in phases:
+                  assert item["host"] == host
+                  assert item["sourceSHA"] == os.environ["GITHUB_SHA"]
+                  assert item["runID"] == os.environ["GITHUB_RUN_ID"]
+                  assert item["runAttempt"] == os.environ["GITHUB_RUN_ATTEMPT"]
+                  assert item["bootFingerprint"] == initial["bootFingerprint"]
+                  assert item["previousHeight"] == 4
+                  assert item["previousHeaderHash"] == h4
+                  assert "both runner VMs and signers stay alive" in item["scope"]
+                  assert item["validatorProcessAnchors"] == prepared["validatorProcessAnchors"]
+              anchors = prepared["validatorProcessAnchors"]
+              assert len(anchors) == len(set(anchors)) == 2
+              assert all(len(x) == 64 for x in anchors)
+              assert prepared["allValidatorProcessesRemainUp"] is True
+              assert prepared["readyToRejectHeight"] == 5
+              assert prepared["activeRelayTunnelCount"] == (2 if host == "a" else 3)
+              assert prepared["publicPinnedPeerIDs"] == [p["peerId"] for p in initial["peers"]]
+              assert cut["killedRelayTunnelCount"] == prepared["activeRelayTunnelCount"]
+              assert cut["remainingRelayTunnelCount"] == 0
+              assert cut["bothLocalValidatorProcessesStillAlive"] is True
+              assert denied["allFourSignerProcessesStayAliveAcrossBothVMs"] is True
+              assert denied["noHeightFiveSignedQCWhilePartitioned"] is True
+              assert denied["certifiedHeightRemains"] == 4
+              assert denied["quorumRequired"] == 3 and denied["isolatedGroupSignerCount"] == 2
+              assert denied["localScheduledProposerAttempted"] == prepared["scheduledProposerOnRunner"]
+              assert denied["localProposerReturnedNoQuorum503"] == prepared["scheduledProposerOnRunner"]
+              assert healed["replacementRelayTunnelCount"] == prepared["activeRelayTunnelCount"]
+              assert healed["oldWSRelayEndpointsAllChanged"] is True
+              assert healed["allSignerProcessesUnchanged"] is True
+              assert healed["allOriginalPeerIDsUnchanged"] is True
+              assert rejoined["newRelayEndpointsAuthenticated"] is True
+              assert rejoined["originalSignerProcessesKeptAlive"] is True
+              assert rejoined["originalPrivateKeysAndJournalsNeverRestarted"] is True
+              assert rejoined["originalLibp2pPeerIDsPreserved"] is True
+              assert rejoined["nextCertifiedHeight"] == 5
+              fresh = read(runner / f"rendezvous-healed-{host}.json")
+              assert len(initial["peers"]) == len(fresh["peers"])
+              assert initial["networkId"] == fresh["networkId"]
+              assert initial["validatorRoot"] == fresh["validatorRoot"]
+              assert initial["bootFingerprint"] == fresh["bootFingerprint"]
+              for before, after in zip(initial["peers"], fresh["peers"]):
+                  assert before["peerId"] == after["peerId"]
+                  assert before["role"] == after["role"]
+                  assert before["localAddress"] == after["localAddress"]
+                  assert before["wsAddress"] != after["wsAddress"]
+                  assert after["wsAddress"].startswith("/dns4/")
+                  assert "/tcp/443/wss/p2p/" + before["peerId"] in after["wsAddress"]
+              assert read(runner / f"height-5-{host}.json")["headerHash"] != h4
+          denied_a = read(a / "partition-denied-a.json")
+          denied_b = read(b / "partition-denied-b.json")
+          assert denied_a["localScheduledProposerAttempted"] != denied_b["localScheduledProposerAttempted"]
+          assert denied_a["localProposerReturnedNoQuorum503"] != denied_b["localProposerReturnedNoQuorum503"]
+          assert denied_a["localProposerReturnedNoQuorum503"] or denied_b["localProposerReturnedNoQuorum503"]
+          assert set(read(a / "partition-prepared-a.json")["validatorProcessAnchors"]).isdisjoint(
+              set(read(b / "partition-prepared-b.json")["validatorProcessAnchors"])
+          )
+          print("PASS: all four original validator processes survive a real FIVE WSS-tunnel network partition, no 2/4 quorum, new pinned endpoints, signed height 5")
           PY
-      - name: Independently verify FOUR signed QCs, prior hashes and negative signature/quorum cases
+      - name: Independently verify FIVE signed QCs, prior hashes and negative signature/quorum cases
         shell: bash
         run: |
           set -euo pipefail
@@ -696,7 +925,7 @@ jobs:
           PINS=evidence/a/public-pins.json
           NETWORK="$(jq -er '.networkId' "$PINS")"
           ROOT="$(jq -er '.validatorRoot' "$PINS")"
-          for HEIGHT in 1 2 3 4; do
+          for HEIGHT in 1 2 3 4 5; do
             HASH="$(jq -er '.headerHash' "evidence/a/height-$HEIGHT-a.json")"
             "$RUNNER_TEMP/v2-lab-qc-verify" \
               -genesis "$GENESIS" \
@@ -726,8 +955,8 @@ jobs:
               exit 1
             fi
           done
-          echo "PASS: two live runner VM groups, FOUR signed QC heights (including two distinct cross-VM SIGKILL/recovery scenarios), independent verification, tamper and underquorum rejected"
-          echo "scope=live-two-VM-kernels-single-validator-fault-then-full-two-validator-group-SIGKILL-2-of-4-quorum-rejection-journal-recovery-and-fourth-QC-not-physical-host-or-operator-independence" \
+          echo "PASS: two live runner VM groups, FIVE signed QC heights (process/group SIGKILL plus network-path partition/heal), independent verification, tamper and underquorum rejected"
+          echo "scope=two-VM-signer-processes-stay-alive-while-five-WSS-network-relays-die-refused-2of4-then-healed-fifth-QC-not-physical-provider-independence" \
             > evidence/scope.txt
       - name: Upload independent public proof
         if: always()
