@@ -641,7 +641,7 @@ jobs:
             --height 5 --work "$ZEPHYR_V2_PRIVATE_ROOT" \
             --evidence "$ZEPHYR_PUBLIC_ROOT" \
             --local-rendezvous "share-partition-healed-$ZEPHYR_HOST/peers.json" \
-            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-healed/peers.json" \
+            --remote-rendezvous "$ZEPHYR_V2_PRIVATE_ROOT/remote-partition-healed/share-partition-healed-$ZEPHYR_OTHER_HOST/peers.json" \
             --other-connected "$ZEPHYR_V2_PRIVATE_ROOT/remote-connected/connected.json"
 
       - name: Publish height5 public-only stage evidence
