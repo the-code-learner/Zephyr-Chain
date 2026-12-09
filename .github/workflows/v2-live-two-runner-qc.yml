@@ -687,7 +687,7 @@ jobs:
           print("PASS: a complete 2-validator VM group SIGKILLed; other VM's real proposer refused 2/4; both original custody journals resumed; certified height 4")
 
           PY
-      - name: Verify BOTH certified QCs against canonical independently derived pins
+      - name: Independently verify FOUR signed QCs, prior hashes and negative signature/quorum cases
         shell: bash
         run: |
           set -euo pipefail
