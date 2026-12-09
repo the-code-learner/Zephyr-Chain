@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -65,8 +66,14 @@ func TestCertifiedDeliveryMaxAdmissibleSignedTransactionsOverHTTP(t *testing.T) 
 		}
 	}
 	owner := newConsensusSigner(t)
+	// A second independent sender is funded BEFORE height one so both
+	// databases agree on the initial state root at each certified height.
+	secondOwner := newConsensusSigner(t)
 	for _, node := range []*Server{producer, receiver} {
 		if _, err := node.ledger.Credit(owner.address, transactionCount); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := node.ledger.Credit(secondOwner.address, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -202,21 +209,108 @@ func TestCertifiedDeliveryMaxAdmissibleSignedTransactionsOverHTTP(t *testing.T) 
 	if view := receiver.ledger.View(receiverAddress); view.Balance != transactionCount {
 		t.Fatalf("receiver credited %d expected %d", view.Balance, transactionCount)
 	}
+	// This is the FULL 15-18 MiB signed 7-validator body with an unknown
+	// Content-Length (not an unsigned or whitespace-filled size probe).
+	// Authenticated chunked replay must be accepted without height drift.
+	chunked := signedPeerRequestWithSigner(t, signers[validators[0].Address], http.MethodPost,
+		"/v1/internal/certified-blocks", wire)
+	chunked.ContentLength = -1
+	recorder := httptest.NewRecorder()
+	receiver.PublicHandler(PublicHandlerOptions{}).ServeHTTP(recorder, chunked)
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("maximum signed 512-tx chunked replay status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if receiver.ledger.Status().Height != 1 {
+		t.Fatal("maximum signed chunked replay unexpectedly changed finalized height")
+	}
+
+	// Continue from the 512-transaction finalized state with a DIFFERENT
+	// signed transaction and a new 7-vote QC. This checks that near-wire-cap
+	// delivery does not poison the next height or its recovered state root.
+	secondTx := tx.Envelope{
+		ChainID: protocol.DefaultChainID, Domain: protocol.TransactionDomain,
+		From: secondOwner.address, To: receiverAddress,
+		Amount: 1, Nonce: 1, PublicKey: secondOwner.publicKey,
+		Memo: "following maximal signed certified delivery",
+	}
+	secondTx.Payload = secondTx.CanonicalPayload()
+	secondTx.Signature = signPayload(t, secondOwner.privateKey, secondTx.Payload)
+	if err := secondTx.ValidateForChain(protocol.DefaultChainID); err != nil {
+		t.Fatalf("second-height signed transaction invalid: %v", err)
+	}
+	nextProposerAddress := receiver.ledger.Consensus().NextProposer
+	nextProposer, ok := signers[nextProposerAddress]
+	if !ok {
+		t.Fatalf("no scheduled height-two proposer in pinned roster: %s", nextProposerAddress)
+	}
+	secondProposal := signedConsensusProposalForServer(t, receiver, nextProposer, 2, 0,
+		block.Hash, time.Now().UTC(), []tx.Envelope{secondTx})
+	if err := secondProposal.ValidateForChain(protocol.DefaultChainID); err != nil {
+		t.Fatalf("height-two consensus proposal invalid: %v", err)
+	}
+	secondBlock := ledger.Block{
+		ChainID: secondProposal.ChainID, Height: secondProposal.Height,
+		Hash: secondProposal.BlockHash, PreviousHash: secondProposal.PreviousHash,
+		StateRoot: secondProposal.StateRoot, ProducedAt: secondProposal.ProducedAt,
+		TransactionCount: 1,
+		TransactionIDs:   append([]string(nil), secondProposal.TransactionIDs...),
+		Transactions:     []tx.Envelope{secondTx},
+	}
+	secondVotes := make([]consensus.Vote, 0, validatorCount)
+	for _, validator := range validators {
+		secondVotes = append(secondVotes, signedConsensusVote(t, signers[validator.Address], 2, 0, secondProposal.BlockHash))
+	}
+	secondDelivery := certifiedBlockDelivery{Block: secondBlock, Evidence: ledger.CertifiedBlockEvidence{
+		Proposal: secondProposal, Votes: secondVotes,
+	}}
+	brokenAncestry := secondDelivery
+	brokenAncestry.Block.PreviousHash = strings.Repeat("0", 64)
+	if err := transport.PostCertifiedBlock(httpReceiver.URL, brokenAncestry); err == nil {
+		t.Fatal("validly signed height-two QC with tampered block ancestry unexpectedly imported")
+	}
+	if receiver.ledger.Status().Height != 1 {
+		t.Fatal("tampered height-two block changed finalized state")
+	}
+	if err := transport.PostCertifiedBlock(httpReceiver.URL, secondDelivery); err != nil {
+		t.Fatalf("real second-height seven-vote HTTP certified delivery after maximal body: %v", err)
+	}
+	if receiver.ledger.Status().Height != 2 {
+		t.Fatalf("receiver failed to finalize second certified height: %d", receiver.ledger.Status().Height)
+	}
+	if view := receiver.ledger.View(secondOwner.address); view.Nonce != 1 || view.Balance != 0 {
+		t.Fatalf("second-height sender state invalid: %+v", view)
+	}
+	if view := receiver.ledger.View(receiverAddress); view.Balance != transactionCount+1 {
+		t.Fatalf("second-height recipient balance %d, want %d", view.Balance, transactionCount+1)
+	}
+
 	receiver.Close()
 	reopened, err := NewServerWithConfig(receiverConfig)
 	if err != nil {
 		t.Fatalf("cold-open 512-transaction recipient: %v", err)
 	}
 	defer reopened.Close()
+	if first, ok := reopened.ledger.BlockAtHeight(1); !ok ||
+		first.Hash != block.Hash || len(first.Transactions) != transactionCount {
+		t.Fatal("cold-reopened recipient lost original 512-transaction signed block")
+	}
 	if latest, ok := reopened.ledger.LatestBlock(); !ok ||
-		reopened.ledger.Status().Height != 1 || latest.Hash != block.Hash ||
-		len(latest.Transactions) != transactionCount {
-		t.Fatal("cold-reopened recipient lost 512-transaction signed block")
+		reopened.ledger.Status().Height != 2 || latest.Hash != secondBlock.Hash ||
+		len(latest.Transactions) != 1 {
+		t.Fatal("cold-reopened recipient lost signed second height after maximum body")
+	}
+	for _, height := range []uint64{1, 2} {
+		if _, ok := reopened.ledger.CertifiedBlockEvidenceAt(height); !ok {
+			t.Fatalf("cold-reopened recipient lost genuine signed certificate at height %d", height)
+		}
 	}
 	if view := reopened.ledger.View(owner.address); view.Nonce != transactionCount {
 		t.Fatalf("reopened sender nonce %d, expected %d", view.Nonce, transactionCount)
 	}
-	if view := reopened.ledger.View(receiverAddress); view.Balance != transactionCount {
-		t.Fatalf("reopened recipient balance %d, expected %d", view.Balance, transactionCount)
+	if view := reopened.ledger.View(receiverAddress); view.Balance != transactionCount+1 {
+		t.Fatalf("reopened recipient balance %d, expected %d", view.Balance, transactionCount+1)
+	}
+	if view := reopened.ledger.View(secondOwner.address); view.Nonce != 1 || view.Balance != 0 {
+		t.Fatalf("reopened second-height signer state invalid: %+v", view)
 	}
 }
