@@ -75,7 +75,7 @@ pin a common four-validator genesis, and run two real validator OS
 processes each. Runner B also runs a keyless observer.
 
 Because GitHub-hosted runners do not directly accept inbound traffic,
-temporary credential-free Cloudflare Quick Tunnels expose only
+temporary credential-free SSH reverse tunnels (tunnl.gg) expose only
 libp2p WebSocket listener ports; **never** the Unix control plane.
 Nodes dial independently pinned `/p2p/<PeerID>` authenticated
 `/dns4/.../tcp/443/wss` addresses. A 3/4 signed QC with two
@@ -95,3 +95,5 @@ not establish independent physical hardware, provider/operator
 administration or rollback-resistant key custody. This lab uses
 empty blocks only, with no production minting/TPS or adversarial WAN
 partition recovery. #211 and #42 remain OPEN, mainnet NO-GO.
+
+The first Cloudflare Quick Tunnel approach failed HTTP 429 on a GitHub runner. The lab has switched to the open-source anonymized SSH/HTTPS tunnel with the relay's published ED25519 SSH host-key fingerprint pinned in CI; this is still an external single relay dependency, not an operator-independent private mesh. Full live QC success is required before any cross-runner finality claim.
