@@ -113,15 +113,23 @@ func TestPublicListenRequiresDedicatedFlyAppAndExplicitOptIn(t *testing.T) {
 	}
 	t.Setenv("FLY_APP_NAME", "zephyr-v2-lab-20261209")
 	t.Setenv("ZEPHYR_FLY_LAB_ENABLE", "0")
-	if validServerListen(fly) { t.Fatal("fly public listener activated without opt-in") }
+	if validServerListen(fly) {
+		t.Fatal("fly public listener activated without opt-in")
+	}
 	t.Setenv("ZEPHYR_FLY_LAB_ENABLE", "1")
-	if !validServerListen(fly) { t.Fatal("explicit dedicated Fly lab refused") }
+	if !validServerListen(fly) {
+		t.Fatal("explicit dedicated Fly lab refused")
+	}
 	for _, app := range []string{"cortex-24b", "zephyr-mainnet", "zephyr-v2-lab-", "zephyr-v2-lab-foo.evil"} {
 		t.Setenv("FLY_APP_NAME", app)
-		if validServerListen(fly) { t.Fatalf("unrelated app could bind public lab port: %s", app) }
+		if validServerListen(fly) {
+			t.Fatalf("unrelated app could bind public lab port: %s", app)
+		}
 	}
 	for _, addr := range []string{"/ip4/0.0.0.0/tcp/18892/ws", "/ip4/0.0.0.0/udp/18891/quic-v1", "/ip4/127.0.0.1/tcp/18892/ws"} {
-		if validServerListen(addr) { t.Fatalf("arbitrary server listener accepted: %s", addr) }
+		if validServerListen(addr) {
+			t.Fatalf("arbitrary server listener accepted: %s", addr)
+		}
 	}
 }
 
