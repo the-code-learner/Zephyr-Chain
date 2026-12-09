@@ -32,6 +32,11 @@ jobs:
           set -euo pipefail
           go test ./cmd/v2-ws-probe -count=1 -timeout=90s -v
           python3 -m unittest discover -s ci/fly -p 'test_*.py' -v
+      - name: Build isolated Fly runtime image locally (never push or deploy)
+        run: |
+          set -euo pipefail
+          docker build --file ci/fly/Dockerfile --tag zephyr-fly-wss-lab:preflight .
+          echo "Docker image build PASS only. No Fly resource created."
       - name: Compile real lab transport executable (without secrets or provider mutation)
         run: |
           set -euo pipefail
