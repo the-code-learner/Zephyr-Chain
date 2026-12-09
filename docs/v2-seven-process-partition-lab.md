@@ -64,3 +64,34 @@ full multi-round unlocking, actual cross-runner live QUIC, nonempty
 transaction throughput or mainnet readiness. Issue #211 and mainnet #42
 remain P0 OPEN. The preexisting seven-process kill/rejoin test runs on
 loopback and remains a different, complementary acceptance tranche.
+
+## Experimental live network across two GitHub runner VMs
+
+`V2 Live Two-Runner Signed QC Lab` pairs TWO concurrent GitHub Actions
+jobs. Each runner exclusively generates and holds two ephemeral P-256
+signing keys and protected signer journals. They exchange **public
+validator keys only** using same-run artifacts, build and independently
+pin a common four-validator genesis, and run two real validator OS
+processes each. Runner B also runs a keyless observer.
+
+Because GitHub-hosted runners do not directly accept inbound traffic,
+temporary credential-free Cloudflare Quick Tunnels expose only
+libp2p WebSocket listener ports; **never** the Unix control plane.
+Nodes dial independently pinned `/p2p/<PeerID>` authenticated
+`/dns4/.../tcp/443/wss` addresses. A 3/4 signed QC with two
+validators per runner mathematically requires votes from BOTH runner
+groups. The two jobs require matching finalized headers at heights
+1 and 2, checked observer state and distinct Linux boot-ID hashes.
+A third GitHub runner independently validates the exported signed QCs,
+rejecting forged signatures and deficient quorum. Only public genesis,
+pins, peer identities, snapshots and runner-kernel hash fingerprints
+are exported; keys and journals are removed on cleanup.
+
+**Safety scope:** The workflow must succeed to establish ANY live
+cross-runner result; it fails closed if tunnels, connections, quorum
+or independent verification do not work. The WAN leg uses Cloudflare
+WSS relay, **not direct QUIC**. Two different runner VM kernels do
+not establish independent physical hardware, provider/operator
+administration or rollback-resistant key custody. This lab uses
+empty blocks only, with no production minting/TPS or adversarial WAN
+partition recovery. #211 and #42 remain OPEN, mainnet NO-GO.
