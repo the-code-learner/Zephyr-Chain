@@ -1,0 +1,129 @@
+name: V2 Docker Namespace Signed QC
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v2-docker-network-qc.yml'
+      - 'scripts/v2-docker-network-qc.py'
+      - 'cmd/v2-lab-validator/**'
+      - 'cmd/v2-lab-fixture/**'
+      - 'cmd/v2-observer/**'
+      - 'cmd/v2-lab-qc-verify/**'
+      - 'internal/v2/bootstrap/**'
+      - 'internal/v2/consensus/**'
+      - 'internal/v2/node/**'
+      - 'internal/v2/network/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-docker-namespace-qc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-quic:
+    name: Five isolated network namespaces with real signed V2 QUIC QC
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build static lab executables and pull minimal nonprivileged image
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-validator" ./cmd/v2-lab-validator
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-observer" ./cmd/v2-observer
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-fixture" ./cmd/v2-lab-fixture
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-qc-verify" ./cmd/v2-lab-qc-verify
+          docker pull alpine:3.22
+          docker image inspect alpine:3.22 --format '{{json .RepoDigests}}' > evidence/container-image-digest.json
+          {
+            echo "commit=$GITHUB_SHA"
+            echo "runner_os=$RUNNER_OS"
+            echo "runner_arch=$RUNNER_ARCH"
+            echo "cpu_count=$(nproc)"
+            echo "go_version=$(go version)"
+            echo "topology=five-distinct-Docker-network-namespaces-on-ONE-GitHub-runner"
+            echo "scope=real-QUIC-signed-QC-no-physical-host-or-operator-independence"
+            sha256sum "$RUNNER_TEMP/v2-lab-validator" "$RUNNER_TEMP/v2-observer" "$RUNNER_TEMP/v2-lab-qc-verify"
+          } > evidence/environment.txt
+
+      - name: Finalize two heights across Docker bridge IPs and verify external signed QC
+        shell: bash
+        run: |
+          set -euo pipefail
+          PRIVATE_ROOT="$(mktemp -d)"
+          chmod 700 "$PRIVATE_ROOT"
+          trap 'rm -rf "$PRIVATE_ROOT"' EXIT
+          "$RUNNER_TEMP/v2-lab-fixture" -acknowledge-lab-only \
+            -dir "$PRIVATE_ROOT/lab" -validators 4 > "$PRIVATE_ROOT/manifest.json"
+          python3 scripts/v2-docker-network-qc.py \
+            --binary "$RUNNER_TEMP/v2-lab-validator" \
+            --observer-binary "$RUNNER_TEMP/v2-observer" \
+            --manifest "$PRIVATE_ROOT/manifest.json" \
+            --evidence evidence
+
+          GENESIS=evidence/docker-lab-public-genesis.json
+          SUMMARY=evidence/v2-docker-network-qc-summary.json
+          NETWORK="$(jq -er '.networkId' "$SUMMARY")"
+          ROOT="$(jq -er '.validatorRoot' "$SUMMARY")"
+          FIRST="$(jq -er '.heightOneHeaderHash' "$SUMMARY")"
+          SECOND="$(jq -er '.heightTwoHeaderHash' "$SUMMARY")"
+          VERIFY="$RUNNER_TEMP/v2-lab-qc-verify"
+          "$VERIFY" -genesis "$GENESIS" -snapshot evidence/v2-height-1-snapshot.json \
+            -network-id "$NETWORK" -validator-root "$ROOT" -header-hash "$FIRST" -expected-height 1
+          "$VERIFY" -genesis "$GENESIS" -snapshot evidence/v2-finalized-snapshot.json \
+            -network-id "$NETWORK" -validator-root "$ROOT" -header-hash "$SECOND" -expected-height 2
+
+          # Verify independently of producer status flags: tampered vote,
+          # fewer than 3/4 votes and different expected hash MUST fail.
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          snapshot = json.loads(Path("evidence/v2-finalized-snapshot.json").read_text())
+          votes = snapshot["Certificate"]["Votes"]
+          assert len(votes) >= 3
+          signature = votes[0]["Signature"]
+          votes[0]["Signature"] = ("A" if signature[0] != "A" else "B") + signature[1:]
+          Path("evidence/tampered-docker-qc.json").write_text(json.dumps(snapshot))
+          snapshot = json.loads(Path("evidence/v2-finalized-snapshot.json").read_text())
+          snapshot["Certificate"]["Votes"] = snapshot["Certificate"]["Votes"][:2]
+          Path("evidence/underquorum-docker-qc.json").write_text(json.dumps(snapshot))
+          PY
+          for bad in tampered-docker-qc.json underquorum-docker-qc.json; do
+            if "$VERIFY" -genesis "$GENESIS" -snapshot "evidence/$bad" \
+              -network-id "$NETWORK" -validator-root "$ROOT" \
+              -header-hash "$SECOND" -expected-height 2 > /dev/null 2>&1; then
+              echo "ERROR: invalid Docker QUIC certificate accepted: $bad" >&2
+              exit 1
+            fi
+          done
+          if "$VERIFY" -genesis "$GENESIS" -snapshot evidence/v2-finalized-snapshot.json \
+            -network-id "$NETWORK" -validator-root "$ROOT" \
+            -header-hash "$FIRST" -expected-height 2 > /dev/null 2>&1; then
+            echo "ERROR: wrong height-two header pin accepted" >&2
+            exit 1
+          fi
+          echo "PASS: four isolated Docker-network validators and unkeyed observer achieved signed-QC height two"
+          echo "PASS: separate cryptographic verifier rejected tampered vote, 2/4 votes and wrong pin"
+          echo "finished_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> evidence/environment.txt
+
+      - name: Upload public QC proofs and network namespace evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-docker-namespace-qc-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 30
