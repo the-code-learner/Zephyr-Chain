@@ -15,7 +15,7 @@ const trusted = () => ({
   server_peer_id: '12D3KooW' + '3'.repeat(44),
   run_id: 48400000000, expires_ms: Date.now() + 590_000,
   state: 'QUEUED', trial_count: 0, region: 'iad',
-  memory_mb: 2048, max_run_seconds: 420,
+  memory_mb: 4096, max_run_seconds: 420,
   started_ms: null,
 });
 function fixture(row, activeSourceVMs = 0) {
@@ -143,7 +143,7 @@ test('valid source/run/peer creates ONLY a dedicated Fly V2 lab VM with nonlogin
     assert.ok(vm.config.init.exec[4].includes(row.server_peer_id));
     assert.ok(vm.config.init.exec[4].includes('./cmd/v2-cross-provider-fly-finality'));
     assert.deepEqual(vm.config.services, []);
-    assert.deepEqual(vm.config.guest, {cpu_kind:'shared', cpus:1, memory_mb:2048});
+    assert.deepEqual(vm.config.guest, {cpu_kind:'shared', cpus:4, memory_mb:4096});
     assert.equal(vm.config.restart.policy,'no');
   } finally { globalThis.fetch = old; }
 });
