@@ -253,8 +253,8 @@ func TestCertifiedDeliveryMaxAdmissibleSignedTransactionsOverHTTP(t *testing.T) 
 		Hash: secondProposal.BlockHash, PreviousHash: secondProposal.PreviousHash,
 		StateRoot: secondProposal.StateRoot, ProducedAt: secondProposal.ProducedAt,
 		TransactionCount: 1,
-		TransactionIDs: append([]string(nil), secondProposal.TransactionIDs...),
-		Transactions: []tx.Envelope{secondTx},
+		TransactionIDs:   append([]string(nil), secondProposal.TransactionIDs...),
+		Transactions:     []tx.Envelope{secondTx},
 	}
 	secondVotes := make([]consensus.Vote, 0, validatorCount)
 	for _, validator := range validators {
