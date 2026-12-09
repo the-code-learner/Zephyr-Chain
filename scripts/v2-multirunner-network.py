@@ -340,7 +340,7 @@ def connect(args):
     own_peers = local["peers"]
     for i, path in enumerate(local_paths):
         addr_list = (
-            [p["localAddress"] for j, p in enumerate(own_peers) if j != i]
+            [p["localAddress"] for j, p in enumerate(own_peers[:2]) if j != i]
             + [p["wsAddress"] for p in remote["peers"]]
         )
         # Host b's local observer has no signer key, and is reached locally.
