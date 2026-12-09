@@ -119,9 +119,9 @@ func TestCertifiedDeliveryAuthenticatedRouteUsesFullTransportLimit(t *testing.T)
 	// by a hidden 1 MiB wrapper, but limit+1 must be 413. These are
 	// DECLARED-length boundary checks, not 64 MiB signed transfer proofs.
 	for _, tt := range []struct {
-		name string
+		name  string
 		limit int64
-		want int
+		want  int
 	}{
 		{name: "exact certified limit", limit: maxCertifiedBlockDeliveryBytes, want: http.StatusForbidden},
 		{name: "one over certified limit", limit: maxCertifiedBlockDeliveryBytes + 1, want: http.StatusRequestEntityTooLarge},
