@@ -21,10 +21,10 @@ import (
 // These are separate HTTP node runtimes on ONE test host, not independent hosts.
 func TestCertifiedDeliveryValidSignedLargeBodyOverRealHTTPWithColdRecovery(t *testing.T) {
 	const (
-		validatorCount = 7
+		validatorCount   = 7
 		transactionCount = 100
-		route = "/v1/internal/certified-blocks"
-		recipient = "zph_large_certified_wire_recipient"
+		route            = "/v1/internal/certified-blocks"
+		recipient        = "zph_large_certified_wire_recipient"
 	)
 	signers := make([]consensusSigner, 0, validatorCount)
 	validators := make([]dpos.Validator, 0, validatorCount)
@@ -41,7 +41,7 @@ func TestCertifiedDeliveryValidSignedLargeBodyOverRealHTTPWithColdRecovery(t *te
 	config := dpos.ElectionConfig{MaxValidators: validatorCount, MinSelfStake: 1, MaxMissedBlocks: 100}
 	producerConfig := Config{
 		DataDir: t.TempDir(), NodeID: "large-certified-producer",
-		ValidatorPrivateKey: encodedPrivateKey(t, signers[0].privateKey),
+		ValidatorPrivateKey:   encodedPrivateKey(t, signers[0].privateKey),
 		EnableBlockProduction: false, EnablePeerSync: false,
 		BlockInterval: 0, SyncInterval: 0, MaxTransactionsPerBlock: 128,
 		RequireConsensusCertificates: true,
