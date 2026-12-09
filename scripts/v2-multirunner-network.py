@@ -4,7 +4,7 @@
 Each GitHub job generates and keeps its OWN P-256 signing keys. The only
 cross-job artifacts are public keys, genesis pins, libp2p PeerIDs/address
 rendezvous, QC snapshots and public finality checks. A free temporary
-Cloudflare Quick Tunnel provides outbound-created WSS ingress to each peer.
+SSH reverse tunnel provides outbound-created WSS ingress to each peer.
 This tests separate GitHub runner VMs, NOT physical operator independence,
 not native cross-host QUIC, and never an approved mainnet.
 """
@@ -27,7 +27,7 @@ PUBLIC_FIELDS = {
     "version", "chainName", "genesisUnix", "initialShardCount",
     "maxShardCount", "nativeSymbol", "validators", "allocations",
 }
-TUNNEL_RE = re.compile(r"https://([a-z0-9-]+\.trycloudflare\.com)(?:/|\s|$)")
+TUNNEL_RE = re.compile(r"https://([a-z0-9-]+\.tunnl\.gg)(?:/|\s|$)")
 HOSTS = {"a", "b"}
 KEYS_PER_RUNNER = 2
 
@@ -218,13 +218,13 @@ def await_tunnel(work, name, proc, timeout=90):
         found = TUNNEL_RE.findall(path.read_text())
         if found:
             host = found[-1]
-            assert host.endswith(".trycloudflare.com")
+            assert host.endswith(".tunnl.gg")
             assert proc.poll() is None
             return host
         if proc.poll() is not None:
             fail(f"{name} tunnel stopped before ready; exit={proc.returncode}; diagnostic={path.read_text()[-1800:]}")
         time.sleep(0.35)
-    fail(f"{name} Cloudflare Quick Tunnel did not supply a public WSS URL")
+    fail(f"{name} reverse SSH tunnel did not supply a public WSS URL")
 
 
 def launch(args):
@@ -279,11 +279,18 @@ def launch(args):
             "localAddress": f"/ip4/127.0.0.1/tcp/{19210+i}/ws/p2p/{ready['peerId']}",
         })
     for i, role in roles:
-        home = work / f"cloudflared-home-{i}"
-        home.mkdir(mode=0o700)
+        # SSH reverse-tunnel authentication: the server's published
+        # ED25519 fingerprint is checked by the workflow before startup.
         proc = spawn(work, f"tunnel-{i}", [
-            args.cloudflared, "tunnel", "--protocol", "http2",
-            "--url", f"http://127.0.0.1:{19210+i}",
+            "ssh", "-n", "-T",
+            "-o", "BatchMode=yes",
+            "-o", "StrictHostKeyChecking=yes",
+            "-o", f"UserKnownHostsFile={args.ssh_known_hosts}",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=20",
+            "-o", "ServerAliveCountMax=3",
+            "-R", f"80:127.0.0.1:{19210+i}",
+            "proxy.tunnl.gg", "output=json",
         ])
         processes.append((f"tunnel-{i}", proc))
     for i, role in roles:
@@ -320,7 +327,7 @@ def validate_rendezvous(args, local, other):
     assert len({p["peerId"] for p in peers}) == 5
     assert len({p["wsAddress"] for p in peers}) == 5
     for p in peers:
-        assert re.fullmatch(r"/dns4/[a-z0-9-]+\.trycloudflare\.com/tcp/443/wss/p2p/[A-Za-z0-9]+", p["wsAddress"])
+        assert re.fullmatch(r"/dns4/[a-z0-9-]+\.tunnl\.gg/tcp/443/wss/p2p/[A-Za-z0-9]+", p["wsAddress"])
     return peers
 
 
@@ -357,7 +364,7 @@ def connect(args):
         **context(args.host),
         "bootFingerprint": local["bootFingerprint"],
         "peerIDs": [p["peerId"] for p in all_peers],
-        "transport": "Cloudflare temporary WSS with libp2p peer identity; not native QUIC",
+        "transport": "SSH reverse-tunneled WSS with libp2p peer identity; not native QUIC",
         "locallyVerifiedConnections": 2,
         "remoteRunnerValidators": 2,
     }
@@ -442,7 +449,7 @@ def height(args):
         "locallyScheduledProposer": bool(proposer),
         "bootFingerprint": local["bootFingerprint"],
         "libp2pAcrossDistinctRunnerVMs": True,
-        "relayTransport": "Cloudflare WSS, not direct QUIC",
+        "relayTransport": "SSH tunnel WSS, not direct QUIC",
     }
     dump(Path(args.evidence) / f"height-{args.height}-{args.host}.json", result)
     print(f"PASS: runner {args.host} independent local QC finality height={args.height}, hash={header[:16]}...")
@@ -498,7 +505,7 @@ def main():
     parser.add_argument("--anchors")
     parser.add_argument("--validator")
     parser.add_argument("--observer")
-    parser.add_argument("--cloudflared")
+    parser.add_argument("--ssh-known-hosts")
     parser.add_argument("--share")
     parser.add_argument("--own-share")
     parser.add_argument("--other-share")
