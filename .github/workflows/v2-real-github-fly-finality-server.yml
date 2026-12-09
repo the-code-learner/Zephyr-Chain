@@ -63,7 +63,7 @@ jobs:
             > "$private/server.log" 2>&1 &
           peer_pid=$!
           "$RUNNER_TEMP/zephyr-cloudflared" --no-autoupdate tunnel \
-            --protocol http2 --url 'http://127.0.0.1:18894' \
+            --protocol http2 --url 'http://127.0.0.1:18896' \
             > "$private/tunnel.log" 2>&1 &
           tunnel_pid=$!
           trap 'kill "$tunnel_pid" "$peer_pid" 2>/dev/null || true' EXIT
