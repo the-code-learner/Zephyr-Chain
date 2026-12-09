@@ -85,13 +85,34 @@ jobs:
           peer="$(jq -er '.server_peer_id' "$private/ready.json")"
           network="$(jq -er '.network_id' "$private/ready.json")"
           url=""
-          for i in $(seq 1 50); do
-            url="$(grep -oE 'https://[a-z0-9-]+[.]trycloudflare[.]com' "$private/tunnel.log" | head -n 1 || true)"
+          # Cloudflare Quick Tunnel provisioning is a transient free external
+          # service. Retry boundedly without changing any validator identity,
+          # source SHA, public challenge, app or CORTEX resource. Every retry
+          # creates a fresh tunnel URL; only the final live URL is published.
+          for attempt in 1 2 3; do
+            if [[ "$attempt" -gt 1 ]]; then
+              kill "$tunnel_pid" 2>/dev/null || true
+              sleep 5
+              "$RUNNER_TEMP/zephyr-cloudflared" --no-autoupdate tunnel \
+                --protocol http2 --url 'http://127.0.0.1:18896' \
+                > "$private/tunnel.log" 2>&1 &
+              tunnel_pid=$!
+            fi
+            for i in $(seq 1 25); do
+              url="$(grep -oE 'https://[a-z0-9-]+[.]trycloudflare[.]com' "$private/tunnel.log" | head -n 1 || true)"
+              if [[ -n "$url" ]]; then break; fi
+              if ! kill -0 "$tunnel_pid" 2>/dev/null; then break; fi
+              sleep 2
+            done
             if [[ -n "$url" ]]; then break; fi
-            kill -0 "$tunnel_pid" 2>/dev/null || { echo "::error::Transient bridge died"; exit 1; }
-            sleep 2
+            echo "::warning::Quick Tunnel startup failed (bounded attempt $attempt / 3)"
+            # No credentials are passed to cloudflared; still redact any
+            # URLs/opaque material before surfacing diagnostic categories.
+            grep -Ei 'error|failed|timeout|connect|handshake' "$private/tunnel.log" \
+              | sed -E 's#https?://[^[:space:]]+#<redacted-url>#g;s#[A-Za-z0-9+/_=-]{28,}#<opaque>#g' \
+              | tail -n 3 || true
           done
-          if [[ -z "$url" ]]; then echo "::error::No bounded WSS HTTPS bridge"; exit 1; fi
+          if [[ -z "$url" ]]; then echo "::error::No verified WSS tunnel after bounded retries"; exit 1; fi
           export ZEPHYR_WS_URL="$url" ZEPHYR_WS_NONCE="$nonce" ZEPHYR_WS_PEER="$peer" ZEPHYR_WS_NETWORK="$network"
           comment_body="$(python3 - <<'PY'
           import json, os, time
