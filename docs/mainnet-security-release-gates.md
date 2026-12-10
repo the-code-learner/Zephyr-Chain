@@ -54,6 +54,23 @@ new production third consensus phase**. Stronger source
 evidence does **not** close the BFT mainnet P0 #290.
 See [V3 two-phase safety boundary](v3-pq-two-phase-lock-boundary.md).
 
+The V3 standalone module additionally contains a source-only
+`ZSJ3` canonical hash-chained PREVOTE/PRECOMMIT signing journal,
+an `ExperimentalMonotonicJournal` **interface** for atomic remote
+compare-and-swap, and an `ExperimentalFencedSigner` that reserves
+and reads back the new monotonic revision before generating a real
+ML-DSA-65 vote. Concurrent same-key conflicts, journal rollback,
+stale readback and failed CAS are covered by hostile tests.
+**Only a mutex-backed IN-MEMORY test mock exists; no provider-hosted
+durable monotonic journal, cryptographically exclusive key custody,
+multi-host fencing or remote signer deployment exists.** Hash
+chains do NOT prevent a rollback of the complete snapshot;
+`SignExperimental` remains callable with a software key.
+The journal is single-height and cannot authorize independent
+finality/checkpoint advancement. **Custody P0 #211 remains OPEN;
+mainnet remains NO-GO.** See
+[V3 signing-journal threat boundary](v3-pq-monotonic-signing-boundary.md).
+
 The V3 standalone module also now has a **source-only**
 nonce-bound, exact-host/exact-route/complete-body ML-DSA-65
 HTTPS response proof with a separately pinned serving public key.
