@@ -7,6 +7,34 @@ decentralized production network.
 
 ## Non-negotiable invariants
 
+## P0 cryptographic release block — V3 clean break
+
+**V2 classical-signature software is not an approved production cryptographic
+suite.** The current Go consensus/QC and transaction/wallet code uses ECDSA
+P-256; libp2p/witness uses Ed25519; randomness VRF uses P-256. No
+public mainnet is authorized. The V2 API server now refuses explicit
+mainnet/production modes and mainnet-shaped chain IDs before state/network
+startup; this negative gate is **not** a cryptographic security guarantee.
+
+Issue [#284](https://github.com/the-code-learner/Zephyr-Chain/issues/284)
+and [docs/crypto-pqc-v3-migration.md](crypto-pqc-v3-migration.md) establish
+mandatory *additional* release evidence: audited NIST ML-DSA consensus/QC,
+wallet/Citizen signatures, authenticated witness/peer identities, PQ
+randomness and protected key custody; TLS1.3 negotiated hybrid with no
+classical-only fallback, independently verifiable server authentication,
+certificate chain with no P-256 CA/leaf and origin/tunnel trust review.
+Green CI, experimental ML-DSA harnesses, synthetic QC, successful TLS KEM,
+or Chrome-valid certificates are **insufficient** for public mainnet.
+
+Live source-pinned 2026-12-10 TLS proof to the Zephyr Cloudflare Worker
+([GitHub Actions #48572852552](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48572852552))
+confirmed hybrid `X25519MLKEM768` but exposed P-256 public leaf and WE1
+intermediate CA; the job failed by policy. Chrome intends to distrust P-256
+CA chains from **2027-03-15**. Until the managed certificate rotates and the
+*new* live chain is independently verified, record TLS as **BLOCKED**.
+This is not evidence that P-256 has already been compromised.
+
+
 - **Safety dominates throughput:** fail closed when quorum, finalized
   validator roots, authentication or deterministic execution cannot be
   verified. Do not treat a missed progress deadline as permission to
