@@ -1,0 +1,422 @@
+name: V2 four separate GitHub runner VM signed QC lab
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v2-four-gh-runner-signed-qc.yml'
+      - 'scripts/v2-fourrunner-network.py'
+      - 'scripts/v2-multirunner-network.py'
+      - 'scripts/v2-multirunner-artifact.sh'
+      - 'cmd/v2-lab-validator/**'
+      - 'cmd/v2-lab-anchors/**'
+      - 'cmd/v2-lab-fixture/**'
+      - 'cmd/v2-observer/**'
+      - 'cmd/v2-lab-qc-verify/**'
+      - 'internal/v2/network/**'
+      - 'internal/v2/consensus/**'
+      - 'internal/v2/node/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: zephyr-v2-four-gh-runners-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  four-live-runner-validators:
+    name: Distinct GitHub VM and one signer - ${{ matrix.host }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [a, b, c, d]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ZEPHYR_HOST: ${{ matrix.host }}
+      ZEPHYR_SUFFIX: ${{ github.sha }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build exact-source lab binaries and require a pinned SSH relay identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/v2-fourrunner-network.py scripts/v2-multirunner-network.py
+          for pair in "v2-lab-fixture" "v2-lab-validator" "v2-observer" "v2-lab-anchors"; do
+            CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/$pair" "./cmd/$pair"
+          done
+          PRIVATE_ROOT="$(mktemp -d "$RUNNER_TEMP/zephyr-four-runner-XXXXXXXX")"
+          chmod 700 "$PRIVATE_ROOT"
+          echo "ZEPHYR_PRIVATE_ROOT=$PRIVATE_ROOT" >> "$GITHUB_ENV"
+          echo "ZEPHYR_PUBLIC_ROOT=public-four-gh-$ZEPHYR_HOST" >> "$GITHUB_ENV"
+          mkdir -p "public-four-gh-$ZEPHYR_HOST"
+          ssh-keyscan -T 15 -t ed25519 proxy.tunnl.gg \
+            > "$RUNNER_TEMP/zephyr-relay-known-hosts" 2>/dev/null
+          FINGERPRINT="$(ssh-keygen -lf "$RUNNER_TEMP/zephyr-relay-known-hosts" -E sha256 | awk '{print $2}')"
+          [[ "$FINGERPRINT" == "SHA256:5uQ6VobmUpY4wyMmm5jnAwFtt3aX06WYDDM4ER+2WUw" ]] || {
+            echo "::error::Relay SSH fingerprint does not match the previously reviewed pin"; exit 1;
+          }
+          echo 'Pinned temporary WSS relay verified; this is NOT physical operator independence.'
+      - name: Generate one protected signer P-256 key and export ONLY its public key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "key-share-$ZEPHYR_HOST"
+          python3 scripts/v2-fourrunner-network.py prepare --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_PRIVATE_ROOT" --fixture "$RUNNER_TEMP/v2-lab-fixture" \
+            --share "key-share-$ZEPHYR_HOST/keys.json"
+      - name: Publish one public signer key share
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-four-keys-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: key-share-${{ matrix.host }}/keys.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Independently derive shared 4/4 genesis from FOUR distinct VM boots
+        shell: bash
+        run: |
+          set -euo pipefail
+          pids=()
+          for other in a b c d; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            bash scripts/v2-multirunner-artifact.sh \
+              "v2-four-keys-$other-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/key-$other" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          extra=()
+          for other in a b c d; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            extra+=(--other-share "$ZEPHYR_PRIVATE_ROOT/key-$other/keys.json")
+          done
+          python3 scripts/v2-fourrunner-network.py assemble --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_PRIVATE_ROOT" \
+            --own-share "key-share-$ZEPHYR_HOST/keys.json" \
+            "${extra[@]}" --anchors "$RUNNER_TEMP/v2-lab-anchors" \
+            --evidence "$ZEPHYR_PUBLIC_ROOT"
+
+      - name: Start ONE independently journaled protected V2 process per VM and unkeyed observer on d
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "peer-share-$ZEPHYR_HOST"
+          python3 scripts/v2-fourrunner-network.py launch --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_PRIVATE_ROOT" --validator "$RUNNER_TEMP/v2-lab-validator" \
+            --observer "$RUNNER_TEMP/v2-observer" \
+            --ssh-known-hosts "$RUNNER_TEMP/zephyr-relay-known-hosts" \
+            --rendezvous "peer-share-$ZEPHYR_HOST/peers.json" \
+            --evidence "$ZEPHYR_PUBLIC_ROOT"
+      - name: Publish only public WSS PeerIDs and source/run-pinned rendezvous
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-four-ready-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: peer-share-${{ matrix.host }}/peers.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Authenticate cross-VM Noise libp2p WSS links and connect the unkeyed observer
+        shell: bash
+        run: |
+          set -euo pipefail
+          pids=()
+          for other in a b c d; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            bash scripts/v2-multirunner-artifact.sh \
+              "v2-four-ready-$other-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/peer-$other" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          extra=()
+          for other in a b c d; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            extra+=(--remote-rendezvous "$ZEPHYR_PRIVATE_ROOT/peer-$other/peers.json")
+          done
+          mkdir -p "connected-share-$ZEPHYR_HOST"
+          python3 scripts/v2-fourrunner-network.py connect --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_PRIVATE_ROOT" \
+            --local-rendezvous "peer-share-$ZEPHYR_HOST/peers.json" \
+            "${extra[@]}" --connected "connected-share-$ZEPHYR_HOST/connected.json"
+      - name: Publish each VM's OWN authenticated peer connection receipt
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-four-connected-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: connected-share-${{ matrix.host }}/connected.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Synchronize ALL FOUR connected VMs before signing real V2 height one
+        shell: bash
+        run: |
+          set -euo pipefail
+          pids=()
+          for other in a b c d; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            bash scripts/v2-multirunner-artifact.sh \
+              "v2-four-connected-$other-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/connected-$other" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          extraPeers=()
+          extraConnected=()
+          for other in a b c d; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            extraPeers+=(--remote-rendezvous "$ZEPHYR_PRIVATE_ROOT/peer-$other/peers.json")
+            extraConnected+=(--other-connected "$ZEPHYR_PRIVATE_ROOT/connected-$other/connected.json")
+          done
+          python3 scripts/v2-fourrunner-network.py height --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_PRIVATE_ROOT" --height 1 \
+            --local-rendezvous "peer-share-$ZEPHYR_HOST/peers.json" \
+            "${extraPeers[@]}" "${extraConnected[@]}" \
+            --evidence "$ZEPHYR_PUBLIC_ROOT"
+      - name: Export each host's genuine signed QC height-one observation
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-four-h1-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-four-gh-${{ matrix.host }}/height-1-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Require 4/4 matching height-one QCs BEFORE height two
+        shell: bash
+        run: |
+          set -euo pipefail
+          pids=()
+          for other in a b c d; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            bash scripts/v2-multirunner-artifact.sh \
+              "v2-four-h1-$other-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/h1-$other" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          extra=()
+          for other in a b c d; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            extra+=(--other-height "$ZEPHYR_PRIVATE_ROOT/h1-$other/height-1-$other.json")
+          done
+          python3 scripts/v2-fourrunner-network.py check-height --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_PRIVATE_ROOT" --height 1 \
+            --my-height "$ZEPHYR_PUBLIC_ROOT/height-1-$ZEPHYR_HOST.json" "${extra[@]}"
+      - name: Produce new genuine QC height two on FOUR live WSS-connected VM kernels
+        shell: bash
+        run: |
+          set -euo pipefail
+          extraPeers=()
+          extraConnected=()
+          for other in a b c d; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            extraPeers+=(--remote-rendezvous "$ZEPHYR_PRIVATE_ROOT/peer-$other/peers.json")
+            extraConnected+=(--other-connected "$ZEPHYR_PRIVATE_ROOT/connected-$other/connected.json")
+          done
+          python3 scripts/v2-fourrunner-network.py height --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_PRIVATE_ROOT" --height 2 \
+            --local-rendezvous "peer-share-$ZEPHYR_HOST/peers.json" \
+            "${extraPeers[@]}" "${extraConnected[@]}" \
+            --evidence "$ZEPHYR_PUBLIC_ROOT"
+      - name: Export public height-two signed QC observations
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-four-h2-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-four-gh-${{ matrix.host }}/height-2-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Require FOUR independently QC-observed identical height-two hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          pids=()
+          for other in a b c d; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            bash scripts/v2-multirunner-artifact.sh \
+              "v2-four-h2-$other-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/h2-$other" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          extra=()
+          for other in a b c d; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            extra+=(--other-height "$ZEPHYR_PRIVATE_ROOT/h2-$other/height-2-$other.json")
+          done
+          python3 scripts/v2-fourrunner-network.py check-height --host "$ZEPHYR_HOST" \
+            --work "$ZEPHYR_PRIVATE_ROOT" --height 2 \
+            --my-height "$ZEPHYR_PUBLIC_ROOT/height-2-$ZEPHYR_HOST.json" "${extra[@]}"
+      - name: Destroy ephemeral signing processes, tunnels and all private journals
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${ZEPHYR_PRIVATE_ROOT:-}" && -d "$ZEPHYR_PRIVATE_ROOT" ]]; then
+            python3 scripts/v2-fourrunner-network.py cleanup --host "$ZEPHYR_HOST" \
+              --work "$ZEPHYR_PRIVATE_ROOT" || true
+            # This is ONLY a freshly generated exclusive RUNNER_TEMP path.
+            if [[ "$ZEPHYR_PRIVATE_ROOT" == "$RUNNER_TEMP"/zephyr-four-runner-* ]]; then
+              rm -rf -- "$ZEPHYR_PRIVATE_ROOT"
+            fi
+          fi
+      - name: Upload ONLY public cross-VM evidence (NEVER private keys)
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-four-proof-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-four-gh-${{ matrix.host }}/
+          if-no-files-found: warn
+          retention-days: 14
+
+  independent-four-host-v2-verifier:
+    name: Fresh fifth runner independently verifies two 3-of-4 signed QCs
+    needs: four-live-runner-validators
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ZEPHYR_SUFFIX: ${{ github.sha }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Independently download FOUR public host receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p independent-proof
+          for host in a b c d; do
+            bash scripts/v2-multirunner-artifact.sh \
+              "v2-four-proof-$host-$ZEPHYR_SUFFIX" "independent-proof/$host"
+          done
+      - name: Check four separate VM kernels, no private keys and source/run-pinned signed QCs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, re, shutil
+          from pathlib import Path
+          root=Path("independent-proof")
+          hosts="abcd"
+          genesis={}
+          pins={}
+          receipts={1:{},2:{}}
+          for host in hosts:
+              directory=root/host
+              assert not any(("private" in p.name.lower() or "journal" in p.name.lower()
+                              or "keyfile" in p.name.lower() or p.suffix==".der")
+                             for p in directory.rglob("*")), "private key path included in public proof"
+              genesis[host]=json.loads((directory/"public-genesis.json").read_text())
+              pins[host]=json.loads((directory/"public-pins.json").read_text())
+              for height in (1,2):
+                  receipts[height][host]=json.loads(
+                      (directory/f"height-{height}-{host}.json").read_text())
+          assert all(genesis[h]==genesis["a"] for h in hosts)
+          assert all(pins[h]==pins["a"] for h in hosts)
+          keys=genesis["a"]["validators"]
+          assert len(keys)==4
+          assert len({k["consensusPublicKey"] for k in keys})==4
+          assert all(k["votingPower"]=="100" for k in keys)
+          for height in (1,2):
+              values=receipts[height]
+              assert len({r["bootFingerprint"] for r in values.values()})==4
+              assert len({r["headerHash"] for r in values.values()})==1
+              assert sum(r["locallyScheduledProposer"] for r in values.values())==1
+              assert sum(r["observerOnRunnerDQCVerified"] for r in values.values())==1
+              for host in hosts:
+                  r=values[host]
+                  assert r["height"]==height
+                  assert r["sourceSHA"]==os.environ["GITHUB_SHA"]
+                  assert r["runID"]==os.environ["GITHUB_RUN_ID"]
+                  assert r["runAttempt"]==os.environ["GITHUB_RUN_ATTEMPT"]
+                  assert r["quorumAtLeast"]==3 and r["oneLocalSignerQCVerified"]
+                  assert r["independentOperatorCustody"] is False
+                  assert r["libp2pAcrossFourDistinctRunnerVMs"] is True
+              sources=list(root.glob(f"*/proof-{height}.json"))
+              assert len(sources)==1, "exactly one real proposer snapshot per height"
+              proof=json.loads(sources[0].read_text())
+              assert proof["Header"]["Height"]==height
+              assert len(proof["Certificate"]["Votes"])>=3
+              shutil.copyfile(sources[0],root/f"snapshot-{height}.json")
+          first=list(root.glob("*/height-1-*.json"))[0]
+          expected=bytes.fromhex(receipts[1]["a"]["headerHash"])
+          second=json.loads((root/"snapshot-2.json").read_text())
+          assert bytes(second["Header"]["ParentHash"])==expected
+          shutil.copyfile(root/"a"/"public-genesis.json",root/"genesis.json")
+          shutil.copyfile(root/"a"/"public-pins.json",root/"pins.json")
+          summary={
+              "kind":"zephyr-v2-four-separate-github-vms-signed-two-height-qc-lab",
+              "source_sha":os.environ["GITHUB_SHA"],
+              "run_id":os.environ["GITHUB_RUN_ID"],
+              "four_distinct_vm_boots":True,
+              "validator_processes":4,
+              "same_provider_github":True,
+              "independent_operator_custody":False,
+              "finalized_heights":[1,2],
+              "height_hashes":{str(h):receipts[h]["a"]["headerHash"] for h in (1,2)},
+          }
+          (root/"summary.json").write_text(json.dumps(summary,indent=2,sort_keys=True)+"\n")
+          print("PASS: four distinct GitHub VM kernels, four signer public keys, 2 matching real signed V2 heights")
+          PY
+      - name: Independently cryptographically verify both signed V2 QCs and reject forged votes
+        shell: bash
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/v2-lab-qc-verify" ./cmd/v2-lab-qc-verify
+          NETWORK="$(jq -er '.networkId' independent-proof/pins.json)"
+          ROOT="$(jq -er '.validatorRoot' independent-proof/pins.json)"
+          for height in 1 2; do
+            H="$(jq -er --arg h "$height" '.height_hashes[$h]' independent-proof/summary.json)"
+            "$RUNNER_TEMP/v2-lab-qc-verify" \
+              -genesis independent-proof/genesis.json \
+              -snapshot "independent-proof/snapshot-$height.json" \
+              -network-id "$NETWORK" -validator-root "$ROOT" \
+              -header-hash "$H" -expected-height "$height"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("independent-proof/snapshot-2.json")
+          s=json.loads(p.read_text())
+          s["Certificate"]["Votes"]=s["Certificate"]["Votes"][:2]
+          Path("independent-proof/forged-minority.json").write_text(json.dumps(s))
+          s=json.loads(p.read_text())
+          original=s["Certificate"]["Votes"][0]["Signature"]
+          s["Certificate"]["Votes"][0]["Signature"]=("B" if original[0]!="B" else "C")+original[1:]
+          Path("independent-proof/forged-signature.json").write_text(json.dumps(s))
+          PY
+          H="$(jq -er '.height_hashes["2"]' independent-proof/summary.json)"
+          for bad in forged-minority forged-signature; do
+            if "$RUNNER_TEMP/v2-lab-qc-verify" \
+              -genesis independent-proof/genesis.json \
+              -snapshot "independent-proof/$bad.json" \
+              -network-id "$NETWORK" -validator-root "$ROOT" \
+              -header-hash "$H" -expected-height 2; then
+              echo "::error::Forged cross-VM V2 QC accepted: $bad"
+              exit 1
+            fi
+          done
+          echo 'ZEPHYR_FOUR_SEPARATE_GITHUB_VMS_REAL_TWO_HEIGHT_QC_VERIFIED=PASS'
+          echo 'Four distinct VM kernels, ONE GitHub provider/operator; no mainnet GO.'
+      - name: Preserve independent PUBLIC four-VM signed QC verification
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-four-gh-independent-qc-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            independent-proof/summary.json
+            independent-proof/genesis.json
+            independent-proof/pins.json
+            independent-proof/snapshot-1.json
+            independent-proof/snapshot-2.json
+          if-no-files-found: warn
+          retention-days: 30
