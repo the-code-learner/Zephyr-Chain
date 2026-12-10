@@ -1,0 +1,79 @@
+name: V2 GH-Fly mixed four-signer fail-closed public genesis contract
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/v2-mixed-provider-bootstrap.py'
+      - 'scripts/test_v2_mixed_provider_bootstrap.py'
+      - 'scripts/v2-multirunner-network.py'
+      - '.github/workflows/v2-mixed-provider-public-genesis.yml'
+      - 'cmd/v2-lab-fixture/**'
+      - 'cmd/v2-lab-anchors/**'
+  push:
+    branches:
+      - main
+    paths:
+      - 'scripts/v2-mixed-provider-bootstrap.py'
+      - 'scripts/test_v2_mixed_provider_bootstrap.py'
+      - 'scripts/v2-multirunner-network.py'
+      - '.github/workflows/v2-mixed-provider-public-genesis.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-v2-mixed-public-genesis-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-pinned-four-signer-public-roster-preflight:
+    name: 3 GitHub + 1 Fly VM roster contract - Go canonical pins and adversarial negatives
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Require only reviewed experimental Python source; no Fly/CORTEX secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile \
+            scripts/v2-mixed-provider-bootstrap.py \
+            scripts/test_v2_mixed_provider_bootstrap.py
+          test -s docs/evidence/zephyr-github-fly-v2-finality-48416791470.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          historic=json.loads(Path("docs/evidence/zephyr-github-fly-v2-finality-48416791470.json").read_text())
+          assert historic["actual_finalized_blocks"]==2
+          assert len(historic["height_one"]["Certificate"]["Votes"])==2
+          assert len(historic["height_two"]["Certificate"]["Votes"])==2
+          assert historic["independent_operator_custody"] is False
+          print("PASS: genuine previous two-provider 2/2 proof cannot be conflated into 3/4")
+          PY
+      - name: Build exact-source protected V2 fixture and Go canonical genesis/validator-root
+        shell: bash
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/zephyr-mixed-v2-fixture" \
+            ./cmd/v2-lab-fixture
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/zephyr-mixed-v2-anchors" \
+            ./cmd/v2-lab-anchors
+          test -x "$RUNNER_TEMP/zephyr-mixed-v2-fixture"
+          test -x "$RUNNER_TEMP/zephyr-mixed-v2-anchors"
+      - name: Require 24 fail-closed signer/VM/Worker/nonce/source and real Go anchor tests
+        shell: bash
+        env:
+          ZEPHYR_V2_LAB_FIXTURE: ${{ runner.temp }}/zephyr-mixed-v2-fixture
+          ZEPHYR_V2_LAB_ANCHORS: ${{ runner.temp }}/zephyr-mixed-v2-anchors
+        run: |
+          set -euo pipefail
+          python3 scripts/test_v2_mixed_provider_bootstrap.py -v
+          echo 'ZEPHYR_MIXED_3GH_1FLY_PUBLIC_ROSTER_CONTRACT=PASS'
+          echo 'SCOPE=PUBLIC_GENESIS_ONLY; FLY_MACHINE_NOT_LAUNCHED; SIGNED_CROSS_PROVIDER_QC_NOT_YET_PROVEN'
