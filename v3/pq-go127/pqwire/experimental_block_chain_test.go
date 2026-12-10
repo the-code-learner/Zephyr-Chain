@@ -175,6 +175,45 @@ func TestPQAnchoredThreeBlockTwoEpochTransitions(t *testing.T) {
 	}
 }
 
+func TestPQAnchoredNoTransitionRetainsExactOriginalRoster(t *testing.T) {
+	f := testExperimentalChainFixture(t)
+	first, post10 := testCertifiedExperimentalHeader(
+		t, f.parent, f.rosterA, f.keysA, 2, [32]byte{0xc1}, nil,
+	)
+	second, post11 := testCertifiedExperimentalHeader(
+		t, post10, f.rosterA, f.keysA, 5, [32]byte{0xc2}, nil,
+	)
+	if post11.ActiveEpoch != f.parent.ActiveEpoch ||
+		post11.ActiveRosterRoot != f.parent.ActiveRosterRoot {
+		t.Fatal("ordinary blocks unexpectedly rotated the validator roster")
+	}
+	if err := VerifyPinnedExperimentalBlockChain(
+		f.parent, f.rosterA, []ExperimentalBlockEvidence{first, second}, post11,
+	); err != nil {
+		t.Fatalf("same-epoch real ML-DSA voting chain failed: %v", err)
+	}
+}
+
+func TestPQAnchoredRejectsWitnessSignatureMasqueradingAsVote(t *testing.T) {
+	f := testExperimentalChainFixture(t)
+	proofs := cloneExperimentalBlocks(f.blocks)
+	// Witness shares the same wire primitive but NOT the same domain:
+	// a real witness signature cannot substitute for a validator vote.
+	witness, err := SignExperimental(
+		f.keysA[0], PurposeWitness, f.network, 7,
+		proofs[0].Header.Height, 0, proofs[0].VoteQC.Target,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proofs[0].VoteQC.Signers[0].Signature = witness.Signature
+	if err := VerifyPinnedExperimentalBlockChain(
+		f.parent, f.rosterA, proofs, f.tip,
+	); !errors.Is(err, ErrExperimentalBlockChain) {
+		t.Fatalf("witness domain accepted as vote: %v", err)
+	}
+}
+
 func TestPQAnchoredBlockRejectsHeaderQuorumAndTransitionForgery(t *testing.T) {
 	f := testExperimentalChainFixture(t)
 	reject := func(name string, edit func(*[]ExperimentalBlockEvidence)) {
@@ -248,6 +287,9 @@ func TestPQAnchoredBlockRejectsHeaderQuorumAndTransitionForgery(t *testing.T) {
 	})
 	reject("substitute destination roster", func(p *[]ExperimentalBlockEvidence) {
 		(*p)[0].Transition.NextRoster[0].Power++
+	})
+	reject("two of four old-roster transition approvals not quorum", func(p *[]ExperimentalBlockEvidence) {
+		(*p)[0].Transition.Approvals = (*p)[0].Transition.Approvals[:2]
 	})
 	reject("tamper old-quorum transition approval", func(p *[]ExperimentalBlockEvidence) {
 		(*p)[0].Transition.Approvals[0].Signature[0] ^= 1
