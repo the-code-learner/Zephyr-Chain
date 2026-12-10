@@ -5,13 +5,21 @@ Strictly devnet-only, four GitHub-hosted CI VMs (ONE operator/provider).
 No signer keys, private files, PID values or journals enter public artifacts.
 """
 import argparse
+import importlib.util
 import os
 from pathlib import Path
 import signal
 import sys
 import time
 
-import v2_fourrunner_network as net
+# The reviewed four-VM network driver is a hyphenated executable module.
+# Import it by the exact sibling filename, not by a Python package name.
+_spec = importlib.util.spec_from_file_location(
+    "zephyr_v2_four_vm_network", Path(__file__).resolve().parent / "v2-fourrunner-network.py")
+if _spec is None or _spec.loader is None:
+    raise RuntimeError("approved four-VM V2 network driver unavailable")
+net = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(net)
 
 
 HEIGHT_BEFORE = 2
