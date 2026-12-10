@@ -59,6 +59,10 @@ def start(args):
     required(root.is_absolute() and root.is_dir() and
              root.stat().st_mode & 0o077==0,"not own private GH A directory")
     challenge=secrets.token_hex(16)
+    callback_secret=secrets.token_hex(32)
+    secret_path=root/"callback-secret.txt"
+    secret_path.write_text(callback_secret+"\n")
+    secret_path.chmod(0o600)
     net.base.dump(root/"challenge.json",{
         **net.base.context("a"),"nonce":challenge,
         "purpose":"ephemeral-3GH-1Fly-mainnet-NO-GO"})
@@ -67,7 +71,8 @@ def start(args):
         "--private-root",str(root/"gateway"),"--source-sha",os.environ["GITHUB_SHA"],
         "--run-id",os.environ["GITHUB_RUN_ID"],
         "--run-attempt",os.environ["GITHUB_RUN_ATTEMPT"],
-        "--nonce",challenge,"--port","19876",
+        "--nonce",challenge,"--callback-secret",callback_secret,
+        "--port","19876",
     ])
     log=root/"gh-fly-gateway.log"
     deadline=time.monotonic()+15
