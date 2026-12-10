@@ -33,6 +33,8 @@ const (
 	PurposeWitness          Purpose = 3
 	PurposeRosterTransition Purpose = 4
 	PurposeHTTPSResponse    Purpose = 5
+	PurposePrevote          Purpose = 6
+	PurposePrecommit        Purpose = 7
 )
 
 func contextFor(p Purpose) (string, error) {
@@ -47,6 +49,10 @@ func contextFor(p Purpose) (string, error) {
 		return "zephyr/v3/validator-roster/transition", nil
 	case PurposeHTTPSResponse:
 		return "zephyr/v3/https-response/identity", nil
+	case PurposePrevote:
+		return "zephyr/v3/consensus/prevote/1", nil
+	case PurposePrecommit:
+		return "zephyr/v3/consensus/precommit/1", nil
 	default:
 		return "", ErrWrongPurpose
 	}
