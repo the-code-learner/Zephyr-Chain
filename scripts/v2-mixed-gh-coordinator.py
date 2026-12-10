@@ -24,6 +24,12 @@ net=importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(net)
 BOOTSTRAP=_HERE/"v2-mixed-provider-bootstrap.py"
 FINGERPRINT="SHA256:5uQ6VobmUpY4wyMmm5jnAwFtt3aX06WYDDM4ER+2WUw"
+_fault_spec=importlib.util.spec_from_file_location(
+    "zephyr_mixed_fault_coordination",_HERE/"v2-mixed-cross-provider-fault.py")
+if _fault_spec is None or _fault_spec.loader is None:
+    raise RuntimeError("approved GH/Fly two-provider fault policy unavailable")
+fault=importlib.util.module_from_spec(_fault_spec)
+_fault_spec.loader.exec_module(fault)
 
 
 def required(x,msg):
@@ -230,8 +236,14 @@ def check_height(args,height):
         net.base.dump(gateway/"gh-height-1-validated.json",
                       {"height":1,"headerHash":records["a"]["headerHash"]})
     else:
-        net.base.dump(gateway/"gh-phase.json",
-                      {"height":2,"done":True,"abort":False})
+        if os.environ.get("ZEPHYR_V2_LIVE_CROSS_PROVIDER_FAULT")=="1":
+            # Never complete the Fly VM before the real two-provider fault.
+            net.base.dump(gateway/"gh-phase.json",
+                          {"height":2,"done":False,"abort":False,
+                           "faultMode":True,"faultStage":"prepared"})
+        else:
+            net.base.dump(gateway/"gh-phase.json",
+                          {"height":2,"done":True,"abort":False})
     print(f"PASS: REAL 3GH +1Fly V2 h{height}: four independently observed >=3/4 signed QCs",
           flush=True)
 
@@ -251,15 +263,69 @@ def advance_two(args):
     print("PASS: h2 unblocked only after Fly and ALL 3 GH VM h1 QC barriers",flush=True)
 
 
+def fault_stage(args):
+    """GH-a only: bind all four original VM receipts before opening NEXT phase.
+
+    Local unit tests exercise public provenance policy only; this procedure does
+    not itself prove a live Fly SIGKILL, signed h3, or independent operators.
+    """
+    required(os.environ.get("ZEPHYR_V2_LIVE_CROSS_PROVIDER_FAULT")=="1",
+             "fault orchestration must be explicit, never baseline h1/h2")
+    stage=args.fault_stage
+    required(stage in fault.PHASES, "unsupported Fly two-provider phase")
+    gateway=Path(args.work)/"gateway"
+    published=net.base.load(gateway/"gh-all-peers.json")
+    required(isinstance(published,dict) and set(published)==set("abcd"),
+             "original four GH/Fly VM signed genesis roster missing")
+    old=net.base.load(Path(args.public)/"height-2-a.json")
+    exact(old,"a","height")
+    required(old.get("height")==2 and old.get("oneLocalSignerQCVerified") is True
+             and re.fullmatch(r"[a-f0-9]{64}",old.get("headerHash","")),
+             "original genuine signed h2 unavailable")
+    records={}
+    for host in "abc":
+        item=fault.read(Path(args.fault_dir)/f"fault-{stage}-{host}.json")
+        records[host]=item
+    fly=barrier(gateway/f"fly-fault-{stage}.json")
+    records["d"]=fly
+    for host,receipt in records.items():
+        required(receipt.get("bootFingerprint")==published[host].get("bootFingerprint"),
+                 "original VM replaced between authentic h2 QC and fault phase")
+        required(receipt.get("previousHeaderHash")==old["headerHash"],
+                 "original certified h2 tip changed during cross-provider fault")
+    prev=None
+    if stage!="prepared":
+        earlier=fault.PHASES[fault.PHASES.index(stage)-1]
+        prev=fault.read(gateway/f"gh-fault-plan-{earlier}.json")
+        required(prev.get("phase")==earlier,
+                 "missing immutable previous GH signed-h2 fault barrier")
+    plan=fault.validate_stage(records,stage,prev)
+    target=gateway/f"gh-fault-plan-{stage}.json"
+    required(not target.exists(), "fault stage cannot equivocate after publication")
+    net.base.dump(target,plan)
+    net.base.dump(Path(args.public)/f"fault-plan-{stage}.json",plan)
+    next_index=fault.PHASES.index(stage)+1
+    next_stage=(fault.PHASES[next_index]
+                if next_index<len(fault.PHASES) else "h3")
+    net.base.dump(gateway/"gh-phase.json",
+                  {"height":2 if next_stage!="h3" else 3,
+                   "done":False,"abort":False,
+                   "faultMode":True,"faultStage":next_stage})
+    print(f"PASS: four original GH/Fly boot fingerprints, signed h2, and "
+          f"public-only {stage} barrier; next={next_stage}",flush=True)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase",choices=("start","genesis","peers","connected","height1","advance2","height2"))
+    parser.add_argument("phase",choices=("start","genesis","peers","connected","height1","advance2","height2","fault-stage"))
     parser.add_argument("--work",required=True)
     parser.add_argument("--public",required=True)
     parser.add_argument("--ssh-known-hosts")
     parser.add_argument("--peer-dir")
     parser.add_argument("--connected-dir")
     parser.add_argument("--height-dir")
+    parser.add_argument("--fault-stage",choices=fault.PHASES)
+    parser.add_argument("--fault-dir")
     args=parser.parse_args()
     assert os.environ.get("GITHUB_REPOSITORY")=="the-code-learner/Zephyr-Chain"
     assert re.fullmatch(r"[a-f0-9]{40}",os.environ["GITHUB_SHA"])
@@ -272,6 +338,7 @@ def main():
         (root/"gateway").mkdir(mode=0o700,exist_ok=False)
         start(args)
     elif args.phase=="genesis":put_genesis(args)
+    elif args.phase=="fault-stage":fault_stage(args)
     elif args.phase=="peers":all_peers(args)
     elif args.phase=="connected":all_connected(args)
     elif args.phase=="height1":check_height(args,1)

@@ -52,6 +52,7 @@ jobs:
             scripts/v2-mixed-relay.py \
             scripts/v2-mixed-cross-provider-fault.py \
             scripts/test_v2_mixed_cross_provider_fault.py \
+            scripts/test_v2_mixed_gh_fault_coordination.py \
             scripts/test_v2_mixed_relay.py \
             scripts/test_v2_mixed_qc_host_observer.py \
             scripts/test_v2_mixed_provider_bootstrap.py \
@@ -106,6 +107,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/test_v2_mixed_cross_provider_fault.py -v
+          python3 scripts/test_v2_mixed_gh_fault_coordination.py -v
           echo 'ZEPHYR_2_PROVIDER_SIGKILL_QUORUM_REFUSAL_POLICY=PASS'
           echo 'Policy tested only; actual physical GH+Fly SIGKILL workflow not yet proven.'
       - name: Both new Zephyr-only D1 lease schemas reject concurrent Fly Machines and never touch CORTEX

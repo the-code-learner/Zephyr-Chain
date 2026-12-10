@@ -73,6 +73,103 @@ class LocalRelayNegativeTests(unittest.TestCase):
             "workerVersion":"0fc4c8dd-5e83-4054-ae95-a5291c2b592d",
         }
 
+    def fly_fault(self, phase):
+        record = {
+            "host": "d", "sourceSHA": SHA, "runID": ARGS["run_id"],
+            "runAttempt": ARGS["run_attempt"], "mode": MODE,
+            "phase": phase, "provider": "fly.io", "bootFingerprint": BOOT,
+            "previousHeight": 2, "previousHeaderHash": "a"*64,
+            "independentOperatorCustody": False,
+            "realCrossProviderFaultProven": False,
+        }
+        stages = {
+            "prepared": {"scheduledProposer":False,"certifiedTipBeforeFault":True},
+            "stopped": {"stoppedSigner":True,"eligibleProposerPreserved":True},
+            "refused": {"stoppedSigner":True,"attemptedPropose":False,
+                        "noQuorum503":False,"liveVotingPower":2,
+                        "quorumRequired":3,"heightStayedTwo":True},
+            "restarted": {"stoppedSigner":True,"originalJournalReopened":True,
+                          "originalTransportPeerIDPreserved":True,
+                          "recoveredHistoryNotMisrepresentedAsLiveQC":True,
+                          "heightStayedTwo":True},
+            "rejoined": {"stoppedSigner":True,
+                         "fiveOriginalPeerIDsReauthenticated":True,
+                         "heightStayedTwo":True},
+        }
+        return {**record,**stages[phase]}
+
+    def test_all_five_real_fly_fault_public_receipts_accept_exact_and_idempotent(self):
+        for phase in ("prepared","stopped","refused","restarted","rejoined"):
+            with self.subTest(phase=phase):
+                entry=self.fly_fault(phase)
+                for _ in range(2):
+                    self.assertEqual(self.request("/v1/fault/"+phase,entry)[0],200)
+                self.assertEqual(relay.strict_json(
+                    (self.root/f"fly-fault-{phase}.json").read_text()),entry)
+
+    def test_fault_public_receipts_denied_if_private_details_leak(self):
+        for phase in ("prepared","stopped","refused","restarted","rejoined"):
+            with self.subTest(phase=phase):
+                entry=self.fly_fault(phase)
+                for secret in ("pid","privateKey","journalPath","callbackSecret"):
+                    altered={**entry,secret:"DO_NOT_EXPORT"}
+                    self.assertEqual(self.request("/v1/fault/"+phase,altered)[0],409)
+                self.assertFalse((self.root/f"fly-fault-{phase}.json").exists())
+
+    def test_fly_fault_receipt_rejects_replayed_run_and_host(self):
+        entry=self.fly_fault("stopped")
+        for changed in (
+            {"runID":"other"}, {"runAttempt":"2"}, {"sourceSHA":"0"*40},
+            {"host":"c"}, {"provider":"github-actions"},
+            {"previousHeaderHash":"bad"},
+            {"previousHeight":1}, {"realCrossProviderFaultProven":True},
+            {"independentOperatorCustody":True}, {"phase":"refused"},
+            {"stoppedSigner":False}, {"eligibleProposerPreserved":False},
+        ):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.request("/v1/fault/stopped",
+                                             {**entry,**changed})[0],409)
+        self.assertFalse((self.root/"fly-fault-stopped.json").exists())
+
+    def test_fly_fault_live_2of4_has_no_faked_proposer_503(self):
+        entry=self.fly_fault("refused")
+        for changed in (
+            {"noQuorum503":True}, {"attemptedPropose":True},
+            {"liveVotingPower":3}, {"quorumRequired":2},
+            {"liveVotingPower":True}, {"heightStayedTwo":False},
+        ):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.request("/v1/fault/refused",
+                                             {**entry,**changed})[0],409)
+        self.assertFalse((self.root/"fly-fault-refused.json").exists())
+
+    def test_fly_stale_journal_cannot_be_accepted_as_live_v2_cert(self):
+        entry=self.fly_fault("restarted")
+        for field in ("originalJournalReopened","originalTransportPeerIDPreserved",
+                      "recoveredHistoryNotMisrepresentedAsLiveQC"):
+            with self.subTest(field=field):
+                self.assertEqual(self.request("/v1/fault/restarted",
+                                             {**entry,field:False})[0],409)
+        self.assertFalse((self.root/"fly-fault-restarted.json").exists())
+
+    def test_fly_fault_first_write_cannot_equivocate(self):
+        entry=self.fly_fault("prepared")
+        self.assertEqual(self.request("/v1/fault/prepared",entry)[0],200)
+        changed={**entry,"scheduledProposer":True}
+        self.assertEqual(self.request("/v1/fault/prepared",changed)[0],409)
+
+    def test_gh_fault_stage_plan_is_nonce_and_secret_protected_get_only(self):
+        path="/v1/fault/plan/refused"
+        self.assertEqual(self.request(path)[0],409)
+        self.assertEqual(self.request(path,callback_secret="0"*64)[0],403)
+        proof={"phase":"refused","proposer":"b",
+               "victims":["d","a"],"realCrossProviderFaultProven":False}
+        (self.root/"gh-fault-plan-refused.json").write_text(json.dumps(proof))
+        code,value=self.request(path)
+        self.assertEqual((code,value),(200,proof))
+        self.assertEqual(self.request(path,callback_secret="0"*64)[0],403)
+        self.assertEqual(self.request(path,body={"any":"write"})[0],404)
+
     def test_valid_fly_public_share_and_exact_retry(self):
         data=self.share()
         for _ in range(2):
