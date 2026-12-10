@@ -17,9 +17,9 @@ func chainFixture(t *testing.T, curve elliptic.Curve, isCA bool) *x509.Certifica
 		t.Fatal(err)
 	}
 	return &x509.Certificate{
-		Subject:    x509.Certificate{}.Subject,
-		PublicKey:  &key.PublicKey,
-		IsCA:       isCA,
+		Subject:   x509.Certificate{}.Subject,
+		PublicKey: &key.PublicKey,
+		IsCA:      isCA,
 	}
 }
 
