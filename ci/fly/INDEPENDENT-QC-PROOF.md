@@ -35,12 +35,15 @@ It contains only public P-256 voting keys, real V2 certificate signatures,
 header commitments, validator roster, and lab-scoped provenance; no
 private keys or Fly credentials.
 
-After a fresh runner independently verifies the two real signed QC heights
-and all four hostile mutation refusals, a separately permission-scoped
-archive job stores **that byte-identical JSON** under
+The independent [GitHub Actions verification and archive run #48437296562](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48437296562)
+completed **SUCCESS**: it reverified the two real signed QC heights,
+rejected all four hostile mutations, and its separately permission-scoped
+archive job stored **that byte-identical JSON** under
 `docs/evidence/zephyr-github-fly-v2-finality-48416791470.json`
-on this review branch, so it remains inspectable after the original GitHub
-Actions artifact expires. The archive job explicitly refuses to mutate
+on this review branch, preserving the original signed evidence even after
+the GitHub Actions artifact expires. Repository file content was fetched and
+confirmed to retain both real V2 certificate vote arrays and the exact
+original run/SHA/nonce challenge. The archive job explicitly refuses to mutate
 `main` or to overwrite an existing proof file; its `contents:write`
 permission is job-scoped and the first verification job remains read-only.
 An artifact archive is public scientific evidence, NOT operational
