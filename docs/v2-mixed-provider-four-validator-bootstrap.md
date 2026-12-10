@@ -73,6 +73,23 @@ execution performs those GETs against an actual Fly Machine. A JSON receipt
 passed into the Python offline verifier is not itself a cryptographically
 signed Cloudflare provider attestation.
 
+## Isolated D1 lease schema — source only
+
+`ci/cloudflare/zephyr-fly-mixed-d1.sql` defines a NEW
+`compute_zephyr_fly_mixed_v1` table with a unique Zephyr-only Fly app,
+one trial at most, one GitHub run/attempt binding, required exact source and
+nonce lengths, bounded Worker version and explicit state transitions.
+`scripts/test_v2_mixed_provider_d1.py` executes **12 tests in an entirely
+in-memory SQLite database**, including rejected CORTEX app names, duplicated
+run attempts, app collisions and invalid expiry/trial counts. It creates
+**no rows** and changes **no existing tables**.
+
+GitHub Actions only validates the SQL source. The schema must be separately
+applied using the authenticated `@cloudflare API` connector, after
+checking the current D1 database and Worker bindings, before the live
+Zephyr-only Worker module can consume it. Schema installation alone is not
+a Fly deployment and not a validator proof.
+
 ## Next live acceptance gate
 
 The Cloudflare Worker `postmaster-v10-kaggle-autolaunch` has the already
