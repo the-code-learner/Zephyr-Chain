@@ -91,14 +91,16 @@ export function validateZephyrFlyLaunchBody(value,context) {
   if(!context||context.ref!==BRANCH||context.workflow!==WORKFLOW||
      typeof value!=='object'||!value||Array.isArray(value)||
      Object.keys(value).sort().join(',')!==
-       'nonce,relayHost,runAttempt,runID,sourceSHA')return null;
+       'callbackSecret,nonce,relayHost,runAttempt,runID,sourceSHA')return null;
   if(value.sourceSHA!==context.sourceSHA||
      value.runID!==context.runID||
      value.runAttempt!==context.runAttempt||
      !HEX40.test(value.sourceSHA)||
      !HEX32.test(value.nonce||'')||
+     !/^[a-f0-9]{64}$/.test(value.callbackSecret||'')||
      !HOST.test(value.relayHost||''))return null;
   return {sourceSHA:value.sourceSHA,runID:Number(value.runID),
     runAttempt:Number(value.runAttempt),nonce:value.nonce,
-    relayHost:value.relayHost,workflow:WORKFLOW};
+    relayHost:value.relayHost,callbackSecret:value.callbackSecret,
+    workflow:WORKFLOW};
 }
