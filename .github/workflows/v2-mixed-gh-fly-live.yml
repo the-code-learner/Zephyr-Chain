@@ -1,0 +1,63 @@
+name: Zephyr LIVE 3 independent GitHub VM signers + 1 Fly Machine signed V2 QC LAB
+
+on:
+  push:
+    branches:
+      - feature/p0-gh-fly-live-validator-coordination-20261210
+    paths:
+      - 'ci/fly/v2_mixed_live.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+concurrency:
+  group: zephyr-gh-fly-3gh-1fly-real-v2-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  three-github-plus-one-fly:
+    name: Real protected GitHub VM V2 signer ${{ matrix.host }} with one external Fly signer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [a, b, c]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ZEPHYR_HOST: ${{ matrix.host }}
+      ZEPHYR_SUFFIX: ${{ github.sha }}-${{ github.run_attempt }}
+      ZEPHYR_PUBLIC_ROOT: public-mixed-gh-${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Pin exact source, build protected real Go V2 binaries and verify relay host key
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "the-code-learner/Zephyr-Chain"
+          test "$GITHUB_REF" = "refs/heads/feature/p0-gh-fly-live-validator-coordination-20261210"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -m py_compile scripts/v2-mixed-provider-bootstrap.py \
+            scripts/v2-mixed-provider-network.py scripts/v2-mixed-fly-guest.py \
+            scripts/v2-mixed-gh-coordinator.py scripts/v2-mixed-relay.py
+          bash -n scripts/v2-mixed-gh-worker-oidc.sh scripts/v2-mixed-artifact.sh
+          for bin in v2-lab-fixture v2-lab-validator v2-observer v2-lab-anchors; do
+            CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/$bin" "./cmd/$bin"
+          done
+          ROOT="$(mktemp -d "$RUNNER_TEMP/zephyr-gh-fly-$ZEPHYR_HOST-XXXXXXXX")"
+          chmod 700 "$ROOT"
+          echo "ZEPHYR_PRIVATE_ROOT=$ROOT" >> "$GITHUB_ENV"
+          mkdir -p "$ZEPHYR_PUBLIC_ROOT"
+          ssh-keyscan -T 15 -t ed25519 proxy.tunnl.gg > "$RUNNER_TEMP/zephyr-relay-known-hosts" 2>/dev/null
+          FINGERPRINT="$(ssh-keygen -lf "$RUNNER_TEMP/zephyr-relay-known-hosts" -E sha256 | awk '{print $2}')"
+          test "$FINGERPRINT" = "SHA256:5uQ6VobmUpY4wyMmm5jnAwFtt3aX06WYDDM4ER+2WUw"
+          echo "PASS: GH VM $ZEPHYR_HOST has owner-only private P-256 signer directory and SSH host-key pin."
