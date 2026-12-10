@@ -1,0 +1,21 @@
+-- Zephyr-only additive rendezvous for an opt-in GitHub Actions OIDC -> Fly VM lab.
+-- Does NOT modify CORTEX tables, secret bindings, Worker modules or existing
+-- compute_zephyr_fly_mixed_v1 leases. Requires authenticated CF D1 install.
+CREATE TABLE IF NOT EXISTS compute_zephyr_fly_mixed_rendezvous_v1 (
+  id TEXT PRIMARY KEY NOT NULL
+    CHECK(length(id)=32 AND id LIKE 'zephyr-v2-mixed-%'),
+  relay_host TEXT NOT NULL
+    CHECK(length(relay_host) BETWEEN 15 AND 90 AND relay_host LIKE '%.tunnl.gg'),
+  source_sha TEXT NOT NULL CHECK(length(source_sha)=40),
+  nonce TEXT NOT NULL CHECK(length(nonce)=32),
+  run_id INTEGER NOT NULL CHECK(run_id>0),
+  run_attempt INTEGER NOT NULL CHECK(run_attempt>0 AND run_attempt<100000),
+  requested_ms INTEGER NOT NULL CHECK(requested_ms>0),
+  expires_ms INTEGER NOT NULL CHECK(expires_ms>0),
+  completed_ms INTEGER,
+  state TEXT NOT NULL DEFAULT 'PREPARED'
+    CHECK(state IN ('PREPARED','RUNNING','CLEANUP_PENDING','CLEANED','FAILED_CLEANED')),
+  FOREIGN KEY(id) REFERENCES compute_zephyr_fly_mixed_v1(id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_zephyr_fly_mixed_rendezvous_run
+ ON compute_zephyr_fly_mixed_rendezvous_v1(run_id,run_attempt);
