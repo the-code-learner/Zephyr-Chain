@@ -63,7 +63,7 @@ export async function verifyZephyrFlyOIDC(
       return fail();
     let response;
     try{
-      response=await fetcher(JWKS,{method:'GET',redirect:'error',
+      response=await fetcher(JWKS,{method:'GET',redirect:'manual',
         signal:AbortSignal.timeout(6000),
         headers:{Accept:'application/json'}});
     }catch{return fail();}
