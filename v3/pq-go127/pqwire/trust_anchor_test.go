@@ -207,6 +207,58 @@ func TestV3TrustedAnchorRefusesPeerPinAndAuthoritySubstitution(t *testing.T) {
 	})
 }
 
+func TestV3CheckpointAuthorityCannotReuseValidatorOrWalletKey(t *testing.T) {
+	f, signed := testTwoPhaseExecutedFixture(t)
+	blocks := testPhaseOnlyBlocks(signed)
+	for _, testCase := range []struct {
+		name string
+		key  *mldsa.PrivateKey
+	}{
+		{name: "OLD committee validator private key", key: f.validatorA[0]},
+		{name: "NEW committee validator private key", key: f.validatorB[0]},
+		{name: "wallet account private key", key: f.users[0]},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			start, err := SignExperimentalCheckpointAnchor(
+				testCase.key, ExperimentalAnchorParent, f.parent, f.parentRoot,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tip, err := SignExperimentalCheckpointAnchor(
+				testCase.key, ExperimentalAnchorTip, f.tip, f.tipRoot,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			startDigest, err := start.Commitment()
+			if err != nil {
+				t.Fatal(err)
+			}
+			tipDigest, err := tip.Commitment()
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := testCase.key.PublicKey().Bytes()
+			parentPin := ExperimentalAnchorPin{
+				Role: ExperimentalAnchorParent, Network: f.network, Height: f.parent.Height,
+				Commitment: startDigest, AuthorityPublicKey: append([]byte(nil), key...),
+			}
+			tipPin := ExperimentalAnchorPin{
+				Role: ExperimentalAnchorTip, Network: f.network, Height: f.tip.Height,
+				Commitment: tipDigest, AuthorityPublicKey: append([]byte(nil), key...),
+			}
+			// Even a fully valid and independently pinned authority
+			// signature must not reuse a validator or account key.
+			if err := VerifyAnchoredExperimentalPhaseOnlyExecutedChain(
+				start, parentPin, f.accounts, f.rosterA, blocks, tip, tipPin,
+			); !errors.Is(err, ErrExperimentalTrustAnchor) {
+				t.Fatalf("reused validator/account key accepted as distinct authority: %v", err)
+			}
+		})
+	}
+}
+
 func TestV3TrustAnchorStrictBinaryRefusals(t *testing.T) {
 	f, _ := testTwoPhaseExecutedFixture(t)
 	start, pin, _, _, _ := testTrustedAnchorPins(t, f)
