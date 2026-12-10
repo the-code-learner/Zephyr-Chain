@@ -45,6 +45,7 @@ def gateway(args, method, endpoint, payload=None, maximum=100000):
         url, data=raw, method=method,
         headers={
             "X-Zephyr-Nonce": args.nonce,
+            "X-Zephyr-Callback-Secret": args.callback_secret,
             "Content-Type": "application/json",
             "Accept": "application/json",
             "User-Agent": "Zephyr-Fly-P256-Devnet-Guest/1",
@@ -218,6 +219,7 @@ def main():
     parser.add_argument("--run-id",required=True)
     parser.add_argument("--run-attempt",required=True)
     parser.add_argument("--nonce",required=True)
+    parser.add_argument("--callback-secret",required=True)
     parser.add_argument("--relay-host",required=True)
     parser.add_argument("--fly-app",required=True)
     parser.add_argument("--worker-version",required=True)
@@ -225,6 +227,8 @@ def main():
     require(re.fullmatch(r"[a-f0-9]{40}",args.source_sha) is not None,
             "exact GitHub SHA required")
     require(re.fullmatch(r"[a-f0-9]{32}",args.nonce) is not None,"nonce")
+    require(re.fullmatch(r"[a-f0-9]{64}",args.callback_secret) is not None,
+            "private callback authentication required")
     require(re.fullmatch(r"[a-f0-9-]{36}",args.worker_version) is not None,"worker UUID")
     require(re.fullmatch(r"zephyr-v2-mixed-[0-9]+-[a-f0-9]{8}",args.fly_app) is not None,
             "Zephyr-only Fly app")
