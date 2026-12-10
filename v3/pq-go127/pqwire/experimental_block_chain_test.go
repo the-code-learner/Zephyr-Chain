@@ -154,7 +154,7 @@ func TestPQAnchoredTransitionNeedsNextEpochSignedHandoverQC(t *testing.T) {
 	// At least one real QC signed by the new authorized committee is required.
 	unconfirmed := ExperimentalCheckpoint{
 		Network: f.network, Height: 10,
-		BlockHash: f.blocks[0].VoteQC.Target,
+		BlockHash:   f.blocks[0].VoteQC.Target,
 		ActiveEpoch: 8, ActiveRosterRoot: f.blocks[0].Transition.ToRoot,
 	}
 	if err := VerifyPinnedExperimentalBlockChain(
