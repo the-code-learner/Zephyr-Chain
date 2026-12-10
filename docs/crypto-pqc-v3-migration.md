@@ -79,6 +79,41 @@ proxy and compression protections. **Its signed witness data still uses
 classical Ed25519:** neither an opt-in TLS client nor the X25519MLKEM768
 handshake can be accepted as PQ witness identity authentication.
 
+## 2026-12-10 independent HTTPS server-payload proof — source only
+
+New `v3/pq-go127/pqwire` ML-DSA-65 `PurposeHTTPSResponse` signs a
+strictly bounded (1 MiB) 200/GET response with an exact DNS hostname,
+canonical no-query path, fresh cryptographic client nonce, network,
+epoch and height. Verification requires an independently provisioned
+**exact** ML-DSA-65 server public-key pin, and checks every signed
+body byte; arbitrary self-reported signer public keys cannot authorize
+themselves. The distinct signing purpose forbids replay of ordinary
+validator votes, witness statements or roster-transition approvals as
+HTTP server proofs. Real signatures and hostile input tests run in V3
+Go 1.27.4 CI. This is **source-only**: it does not deploy an HTTPS
+signing endpoint, replace Cloudflare certificates, encrypt data or
+prove ledger finality. The existing strict live HTTPS blocker remains.
+
+Read-only Cloudflare API inventory on 2026-12-10 confirmed the
+`zephyr-v2-mixed-oidc-gateway` Worker but **no zones or custom Worker
+domains** in the connected account; therefore no self-managed edge
+certificate rotation path was available. Cloudflare documents PQ
+**key agreement** on visitor→edge but PQ **signatures still planned**
+on that leg. The edge→origin leg separately supports PQ ML-DSA
+with Authenticated Origin Pulls and Custom Origin Trust Store, with
+**classical CA acceptance explicitly prohibited** for a PQ-only
+verification policy. A P-384/RSA CA substitution would fix the
+P-256-specific browser distrust, but **not** make the WebPKI
+post-quantum. See
+[V3 PQ HTTPS authentication boundary](v3-pq-https-response-auth-boundary.md)
+and [Cloudflare PQ status](https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-cloudflare-products/).
+
+NSA CNSA 2.0 is a **separate stricter NSS-oriented profile**, not
+something Zephyr's current ML-DSA-65 / X25519MLKEM768 primitive choice
+can claim compliance with. The CNSA 2.0 TLS draft specifies
+ML-DSA-87 + ML-KEM-1024, plus cipher/hash rules; applicability
+and independent validation require separate review.
+
 ## Implementable P0 sequence and acceptance
 
 **P0-A — block accidental classical mainnet activation (started).**
