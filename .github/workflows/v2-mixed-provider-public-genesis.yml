@@ -71,7 +71,7 @@ jobs:
             ./cmd/v2-lab-anchors
           test -x "$RUNNER_TEMP/zephyr-mixed-v2-fixture"
           test -x "$RUNNER_TEMP/zephyr-mixed-v2-anchors"
-      - name: Require 16 READ-ONLY live Fly API/D1 Machine attestation boundary tests
+      - name: Require 19 READ-ONLY live Fly API/D1 Machine attestation boundary tests
         shell: bash
         run: |
           set -euo pipefail
