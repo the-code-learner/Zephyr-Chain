@@ -49,6 +49,20 @@ activation at that height*, independent operator custody, global monotonic
 signing, BFT rounds or a real chain. An external finalized checkpoint and
 its verified state transition remain mandatory.
 
+## Experimental QC-bound old-to-new block ancestry
+
+`ExperimentalBlockHeader` and `VerifyPinnedExperimentalBlockChain` now
+bind canonical headers, real `ZQC3` old-epoch ML-DSA-65 vote certificates,
+old-quorum-specific roster approvals, exact parent header hashes and next
+height/epoch roster activation. Transitions must commit to a height-H header
+signed by the OLD roster and take effect at H+1. The H+1 header must be
+signed by the NEW roster, never the reverse. The verifier requires an
+**independently authenticated parent checkpoint AND final tip**, rejects
+truncated proofs or altered roots, and limits verification to 64 headers
+and 4,096 total signatures. These are source-only cryptographic checks,
+**not a runtime BFT commit rule**. See the [security boundary and negative
+test cases](../../docs/v3-pq-signed-chain-boundary.md).
+
 **NON-GO / missing:** this module is **not wired into real V2 or V3 consensus,
 wallet, transfer signing, libp2p Noise, mTLS/witness HSM or production genesis**.
 An independently trusted historical validator-set root is still required;
