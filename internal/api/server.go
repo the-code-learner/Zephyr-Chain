@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/zephyr-chain/zephyr-chain/internal/dpos"
 	"github.com/zephyr-chain/zephyr-chain/internal/ledger"
 	"github.com/zephyr-chain/zephyr-chain/internal/protocol"
+	"github.com/zephyr-chain/zephyr-chain/internal/security/launchgate"
 	"github.com/zephyr-chain/zephyr-chain/internal/tx"
 )
 
@@ -252,6 +254,16 @@ func NewServer() *Server {
 
 func NewServerWithConfig(config Config) (*Server, error) {
 	config = normalizeConfig(config)
+
+	// A production-looking V2 chain must never begin networking, importing
+	// state or signing with classical P-256 keys. Lab/testnet remain usable.
+	if err := launchgate.Check(
+		os.Getenv("ZEPHYR_NETWORK_MODE"),
+		config.ChainID,
+		os.Getenv("ZEPHYR_ENABLE_MAINNET"),
+	); err != nil {
+		return nil, err
+	}
 
 	identitySigner, config, err := newTransportIdentitySigner(config)
 	if err != nil {
