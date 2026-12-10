@@ -159,3 +159,71 @@ jobs:
           path: ${{ runner.temp }}/zephyr-fly-verify.log
           if-no-files-found: warn
           retention-days: 30
+
+  archive-public-signed-qc:
+    name: Store byte-identical public signed QC proof in review branch
+    needs: independently-reverify-two-provider-finality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PROOF_RUN_ID: '48416791470'
+      PROOF_ARTIFACT_ID: '16340003246'
+      PROOF_ARTIFACT_NAME: zephyr-v2-cross-provider-real-blocks-48416791470-server
+      PROOF_ARTIFACT_SHA256: 0340ce80b32b7690c1625a00856663746d5858cc6cd2a7dd926aba5aa11d6448
+      PROOF_JSON_SHA256: ef25269eba01d03a483cd8d1b109e4e1c69cf1e62ddb85fa5bfb55f1246d86df
+      PROOF_JSON_PATH: docs/evidence/zephyr-github-fly-v2-finality-48416791470.json
+    steps:
+      - name: Require only the experimental audit branch; no mainnet or CORTEX writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "test/fly-cross-provider-independent-proof-20261210"
+          test "$GITHUB_EVENT_NAME" = "push"
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PROOF_RUN_ID")"
+          echo "$run" | jq -e \
+            '.status == "completed" and .conclusion == "success" and
+             .head_sha == "67dbe861eb21e21f5773a6caafd7034132dfe93b"' >/dev/null
+          metadata="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$PROOF_ARTIFACT_ID")"
+          echo "$metadata" | jq -e \
+            --arg name "$PROOF_ARTIFACT_NAME" \
+            --arg digest "sha256:$PROOF_ARTIFACT_SHA256" \
+            --argjson run "$PROOF_RUN_ID" \
+            '.name == $name and .digest == $digest and .expired == false and
+             .workflow_run.id == $run' >/dev/null
+
+      - name: Archive unchanged verified artifact content; GitHub content write ONLY
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/zephyr-fly-archive"
+          gh run download "$PROOF_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "$PROOF_ARTIFACT_NAME" --dir "$RUNNER_TEMP/zephyr-fly-archive"
+          evidence="$RUNNER_TEMP/zephyr-fly-archive/server.json"
+          test -f "$evidence"
+          test ! -L "$evidence"
+          test "$(stat -c '%s' "$evidence")" -eq 8109
+          echo "$PROOF_JSON_SHA256  $evidence" | sha256sum --check
+          test "$(find "$RUNNER_TEMP/zephyr-fly-archive" -type f | wc -l)" -eq 1
+          jq -e \
+            '.challenge.run_sha == "67dbe861eb21e21f5773a6caafd7034132dfe93b" and
+             .challenge.run_id == 48416791470 and
+             .challenge.nonce == "85a757eb92551945788b5d6c4502a8e9" and
+             .status == "PASS" and
+             .actual_finalized_blocks == 2 and
+             .no_quorum_verified == true and
+             .independent_operator_custody == false' "$evidence" >/dev/null
+          # Missing sha intentionally prevents overwrite of any existing
+          # file. The source archive is public signed proof only, no keys.
+          payload="$(base64 -w0 "$evidence")"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$PROOF_JSON_PATH" \
+            -f message="test(fly): preserve exact publicly signed GitHub-Fly V2 QC proof" \
+            -f branch="$GITHUB_REF_NAME" \
+            -f content="$payload" > "$RUNNER_TEMP/zephyr-fly-archive/write.json"
+          jq -e '.content.path == "docs/evidence/zephyr-github-fly-v2-finality-48416791470.json" and
+                 .commit.sha != null' "$RUNNER_TEMP/zephyr-fly-archive/write.json" >/dev/null
+          # The evidence SHA-256 is fixed independently of git object SHA.
+          echo 'ZEPHYR_GITHUB_FLY_PUBLIC_SIGNED_QC_ARCHIVED=PASS'
