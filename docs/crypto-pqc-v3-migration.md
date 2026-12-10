@@ -102,8 +102,18 @@ vote and witness evidence and offline weighted roster-quorum checks. The
 [detailed race/fuzz CI proof #48580098774](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48580098774)
 passed, but this is **preproduction source-only**, not a runtime BFT state
 machine, independently trusted genesis, nonrollbackable global signer or
-production wallet. Legacy experimental draft #251 must reconcile duplicate
-PQ wire primitives before its future integration.
+production wallet. An additional isolated `ZQC3` certificate layer supplies bounded,
+canonical **index+ML-DSA-65 signature** encodings and rechecks every vote
+against the externally pinned roster/epoch/target before accepting >2/3
+voting power; the signed bytes omit public-key duplication but do not
+aggregate signatures. Example 5/7 QC: **16,681 bytes** (without transport
+metadata) versus 5 fully key-bearing signed-evidence envelopes. Dedicated
+negative tests cover arbitrary signer index, reordered/duplicate signers,
+wrong epoch/height/round/roster root, signature substitution, 4/7 no quorum,
+trailing bytes, oversized buffers and canonicality fuzz. This is only an
+offline QC-**shaped proof**: **no multi-round locking, finalized ledger,
+QC ancestry or remote monotonic custody**. Legacy experimental draft #251
+must reconcile duplicate PQ wire primitives before future integration.
 
 **P0-C — wallet, witness, P2P and randomness (incomplete).**
 Implement and adversarially test ML-DSA transaction signing (including
