@@ -196,10 +196,64 @@ func ParseExperimentalSigningJournal(raw []byte) (ExperimentalSigningJournalEntr
 	return e, nil
 }
 
+// experimentalMonotonicLockTransition additionally rejects any local
+// journal rollback or silent lock clearing even if somebody presents a
+// syntactically valid newly hash-chained record. This guard checks the
+// transition shape; real authorization of a PRECOMMIT's prevote quorum
+// remains the protected signer's responsibility and requires external
+// authenticated committee trust.
+func experimentalMonotonicLockTransition(
+	current, next ExperimentalConservativeLock,
+) error {
+	if current.validateShape() != nil || next.validateShape() != nil ||
+		current.Network != next.Network || current.Epoch != next.Epoch ||
+		current.Height != next.Height {
+		return ErrExperimentalFencing
+	}
+	if current.HasPrevote &&
+		(!next.HasPrevote || next.LastPrevoteRound < current.LastPrevoteRound ||
+			(next.LastPrevoteRound == current.LastPrevoteRound &&
+				next.LastPrevoteTarget != current.LastPrevoteTarget)) {
+		return ErrExperimentalFencing
+	}
+	if current.HasPrecommit &&
+		(!next.HasPrecommit || next.LastPrecommitRound < current.LastPrecommitRound ||
+			next.LastPrecommitTarget != current.LastPrecommitTarget) {
+		return ErrExperimentalFencing
+	}
+	if current.Locked &&
+		(!next.Locked || next.LockedRound != current.LockedRound ||
+			next.LockedTarget != current.LockedTarget ||
+			(next.HasPrevote && next.LastPrevoteTarget != current.LockedTarget)) {
+		return ErrExperimentalFencing
+	}
+	// The first precommit must have an existing same-round, same-target
+	// local prevote; the lock's target and acquisition round are frozen.
+	if !current.HasPrecommit && next.HasPrecommit {
+		if !current.HasPrevote || !next.Locked ||
+			next.LockedRound != next.LastPrecommitRound ||
+			next.LastPrecommitRound != current.LastPrevoteRound ||
+			next.LastPrecommitTarget != current.LastPrevoteTarget ||
+			next.LockedTarget != current.LastPrevoteTarget {
+			return ErrExperimentalFencing
+		}
+	}
+	// A later-round precommit must still match the latest local
+	// prevote at exactly that round, not an earlier vote or proposal.
+	if next.HasPrecommit &&
+		(next.LastPrecommitRound > next.LastPrevoteRound ||
+			(next.LastPrecommitRound == next.LastPrevoteRound &&
+				next.LastPrecommitTarget != next.LastPrevoteTarget)) {
+		return ErrExperimentalFencing
+	}
+	return nil
+}
+
 func experimentalNextJournal(
 	current ExperimentalSigningJournalEntry, nextState ExperimentalConservativeLock,
 ) (ExperimentalSigningJournalEntry, error) {
-	if current.Validate() != nil || nextState.validateShape() != nil ||
+	if current.Validate() != nil ||
+		experimentalMonotonicLockTransition(current.State, nextState) != nil ||
 		current.Revision == math.MaxUint64 ||
 		nextState.Network != current.State.Network ||
 		nextState.Epoch != current.State.Epoch ||
