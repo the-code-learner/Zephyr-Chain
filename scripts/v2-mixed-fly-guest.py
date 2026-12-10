@@ -228,6 +228,11 @@ def main():
     require(re.fullmatch(r"[a-f0-9-]{36}",args.worker_version) is not None,"worker UUID")
     require(re.fullmatch(r"zephyr-v2-mixed-[0-9]+-[a-f0-9]{8}",args.fly_app) is not None,
             "Zephyr-only Fly app")
+    # The reviewed V2 network driver pins EVERY public receipt to GitHub's
+    # actual workflow identity, including on the external Fly machine.
+    os.environ["GITHUB_SHA"] = args.source_sha
+    os.environ["GITHUB_RUN_ID"] = args.run_id
+    os.environ["GITHUB_RUN_ATTEMPT"] = args.run_attempt
     root=Path(tempfile.mkdtemp(prefix="zephyr-fly-v2-one-"))
     root.chmod(0o700)
     try:
