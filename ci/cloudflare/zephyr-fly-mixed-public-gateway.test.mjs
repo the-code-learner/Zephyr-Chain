@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import gateway from './zephyr-fly-mixed-public-gateway.mjs';
 const ROOT='https://zephyr-v2-mixed-oidc-gateway.partnerships-536.workers.dev';
-const BEARER='Bearer '+'x'.repeat(280);
+const BEARER='Bearer '+('a'.repeat(105)+'.'+'b'.repeat(105)+'.'+'c'.repeat(105));
 function context(){
   const forwarded=[];
   const env={ZEPHYR_FLY_INTERNAL:{async fetch(request){
