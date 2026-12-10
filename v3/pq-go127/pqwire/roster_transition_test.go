@@ -38,7 +38,7 @@ func testSignedTransition(t *testing.T, network [32]byte, fromEpoch, activation 
 		t.Fatal(err)
 	}
 	tr := RosterTransition{
-		Network: network, FromEpoch: fromEpoch, ToEpoch: fromEpoch+1,
+		Network: network, FromEpoch: fromEpoch, ToEpoch: fromEpoch + 1,
 		ActivationHeight: activation, FromRoot: fromRoot, ToRoot: nextRoot,
 		NextRoster: nextRoster,
 	}
@@ -199,7 +199,7 @@ func TestPQRosterTransitionDigestSeparatesIdentityAndRejectsOverflow(t *testing.
 		t.Fatal(err)
 	}
 	for i, args := range []struct {
-		network [32]byte
+		network          [32]byte
 		from, to, height uint64
 		oldRoot, newRoot [32]byte
 	}{
@@ -215,7 +215,7 @@ func TestPQRosterTransitionDigestSeparatesIdentityAndRejectsOverflow(t *testing.
 		}
 	}
 	for _, tc := range []struct {
-		network [32]byte
+		network          [32]byte
 		from, to, height uint64
 		oldRoot, newRoot [32]byte
 	}{
