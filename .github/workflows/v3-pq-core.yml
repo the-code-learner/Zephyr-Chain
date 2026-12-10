@@ -57,6 +57,8 @@ jobs:
         run: go test ./pqwire -run '^$' -fuzz '^FuzzV3PhaseCertificateCanonicalWire$' -fuzztime=15s -parallel=2 -timeout=90s
       - name: Bounded canonical V3 signing journal hash chain fuzz corpus
         run: go test ./pqwire -run '^$' -fuzz '^FuzzV3FencedJournalCanonicalWire$' -fuzztime=15s -parallel=2 -timeout=90s
+      - name: Bounded canonical ZTA3 ML-DSA checkpoint trust-anchor fuzz corpus
+        run: go test ./pqwire -run '^$' -fuzz '^FuzzV3CheckpointTrustAnchorCanonicalWire$' -fuzztime=15s -parallel=2 -timeout=90s
       - name: Scope remains source-level preproduction
         run: |
           echo 'ML-DSA-65 source regression is NOT V3 production QC finality, key custody, or mainnet GO.'
