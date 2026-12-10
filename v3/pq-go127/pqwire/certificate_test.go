@@ -140,11 +140,11 @@ func TestPQIndexedCertificateRejectsMalformedWireAndHugePayloads(t *testing.T) {
 		return c
 	}
 	cases := map[string][]byte{
-		"nil": nil,
-		"one byte short": raw[:len(raw)-1],
-		"extra trailing byte": append(append([]byte(nil), raw...), 0),
-		"wrong wire magic": alter(func(b []byte) { b[0] = 'X' }),
-		"zero count": alter(func(b []byte) { binary.BigEndian.PutUint16(b[124:126], 0) }),
+		"nil":                      nil,
+		"one byte short":           raw[:len(raw)-1],
+		"extra trailing byte":      append(append([]byte(nil), raw...), 0),
+		"wrong wire magic":         alter(func(b []byte) { b[0] = 'X' }),
+		"zero count":               alter(func(b []byte) { binary.BigEndian.PutUint16(b[124:126], 0) }),
 		"max count exceeds length": alter(func(b []byte) { binary.BigEndian.PutUint16(b[124:126], uint16(MaxQuorumValidators)) }),
 		"duplicate index": alter(func(b []byte) {
 			copy(b[certificateHeaderSize+certificateEntrySize:certificateHeaderSize+certificateEntrySize+2], b[certificateHeaderSize:certificateHeaderSize+2])
@@ -157,8 +157,8 @@ func TestPQIndexedCertificateRejectsMalformedWireAndHugePayloads(t *testing.T) {
 			binary.BigEndian.PutUint16(b[certificateHeaderSize:certificateHeaderSize+2], uint16(MaxQuorumValidators))
 		}),
 		"zero height": alter(func(b []byte) { binary.BigEndian.PutUint64(b[44:52], 0) }),
-		"zero root": alter(func(b []byte) { clear(b[92:124]) }),
-		"oversized": make([]byte, MaxCertificateBytes+1),
+		"zero root":   alter(func(b []byte) { clear(b[92:124]) }),
+		"oversized":   make([]byte, MaxCertificateBytes+1),
 	}
 	for name, bad := range cases {
 		t.Run(name, func(t *testing.T) {
