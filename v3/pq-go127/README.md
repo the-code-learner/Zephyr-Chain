@@ -29,6 +29,26 @@ an envelope is never sufficient authorization. 5-of-7 example costs
 `126 + 5 * (2 + 3309) = 16681` bytes before networking overhead; this
 is not an aggregate signature and does not prove block finality.
 
+## Experimental old-quorum validator roster lineage
+
+`pqwire.RosterTransitionDigest` binds source/destination epoch, strict one-epoch
+advance, activation height, network, previous authenticated roster root and
+entire destination roster commitment. Transition approvals use their own
+`PurposeRosterTransition` ML-DSA-65 signing context, **not ordinary V3
+votes**, and require round zero. `VerifyPinnedExperimentalRosterTransition`
+accepts a next committee only after checking **real >2/3 OLD validator
+power**, exact pinned old roster root, signature-domain correctness, fresh
+activation height and canonical next roster/powers. Duplicate approvals,
+foreign keys, malformed roots and skipped epochs fail closed.
+`VerifyPinnedExperimentalRosterLineage` composes contiguous old-quorum
+signatures from an externally trusted starting root to a separately pinned
+**expected final epoch and root**, rejecting omitted/silently downgraded
+transitions. In-memory test fixtures are not a public genesis or live QC.
+**Crucial limit:** approval of a roster *does not prove QC-finalized on-chain
+activation at that height*, independent operator custody, global monotonic
+signing, BFT rounds or a real chain. An external finalized checkpoint and
+its verified state transition remain mandatory.
+
 **NON-GO / missing:** this module is **not wired into real V2 or V3 consensus,
 wallet, transfer signing, libp2p Noise, mTLS/witness HSM or production genesis**.
 An independently trusted historical validator-set root is still required;
