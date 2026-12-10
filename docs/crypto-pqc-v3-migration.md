@@ -144,6 +144,35 @@ service is activated and a safely separable Zephyr-only zone is
 verified. Do not modify CORTEX or shared infrastructure.
 See [the explicit V3 execution security boundary](v3-pq-execution-boundary.md).
 
+## 2026-12-10 source-only phase-separated PREVOTE/PRECOMMIT
+
+V3 Go 1.27 now includes purpose-specific, distinct FIPS 204
+ML-DSA-65 PREVOTE and PRECOMMIT signatures and canonical indexed
+`ZPC3` certificates. Each validates >2/3 weighted authenticated
+roster power for one network/epoch/height/round/candidate hash.
+`ExperimentalTwoPhaseCommit` refuses single-phase certificates,
+legacy ordinary `PurposeVote` signatures, mismatched rounds,
+foreign keys and classical downgrades.
+`VerifyPinnedExperimentalTwoPhaseExecutedChain` checks both phases
+per exact already-executed, signed-header block including old→new
+H+1 committee changes and parent/tip state pins. The offline
+verifier temporarily also requires the previous ordinary ZQC3 vote
+certificate for the already proven signed-chain ancestry; not a
+production three-vote protocol.
+
+A conservative local signing-intent lock authorizes a PRECOMMIT
+only after a genuine >2/3 PREVOTE certificate for the exact local
+voted block/round and then refuses **all different block targets**
+at the same height, even at future rounds. It deliberately omits
+Tendermint-style safe unlocking and nil-vote/timeouts, so it has
+**no production liveness guarantee**. The state is purely in-memory:
+a remote, monotonic, crash-consistent, globally fenced signer
+must persist the intent BEFORE any ML-DSA vote actually signs.
+No live BFT execution, lock safety proof or custodian is deployed.
+The new [V3 two-phase safety boundary](v3-pq-two-phase-lock-boundary.md)
+states all missing mainnet criteria explicitly. HTTPS #292 remains
+provider/DNS blocked independently; no Cloudflare or CORTEX changes.
+
 ## Implementable P0 sequence and acceptance
 
 **P0-A — block accidental classical mainnet activation (started).**

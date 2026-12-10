@@ -40,6 +40,20 @@ production genesis, audited real wallet, hardware key custody, network
 runtime or fee/gas execution: **still NOT a production release gate**.
 See [V3 execution threat boundary](v3-pq-execution-boundary.md).
 
+The standalone V3 module now also has strict independent
+`PurposePrevote` and `PurposePrecommit` ML-DSA-65 contexts,
+canonical `ZPC3` indexed >2/3 weighted phase certificates
+and a source-only `VerifyPinnedExperimentalTwoPhaseExecutedChain`
+that checks BOTH phases over the SAME round and executed
+candidate block. The conservative in-memory lock refuses
+conflicting same-height signing intents, but cannot prove
+real BFT locking/unlocking, crash recovery or remote
+nonrollbackable signer custody. The previous ordinary vote QC
+is temporarily still required for ancestry and **is not a
+new production third consensus phase**. Stronger source
+evidence does **not** close the BFT mainnet P0 #290.
+See [V3 two-phase safety boundary](v3-pq-two-phase-lock-boundary.md).
+
 The V3 standalone module also now has a **source-only**
 nonce-bound, exact-host/exact-route/complete-body ML-DSA-65
 HTTPS response proof with a separately pinned serving public key.
