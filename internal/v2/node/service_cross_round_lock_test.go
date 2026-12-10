@@ -44,6 +44,21 @@ func TestV2InMemoryServiceRefusesCrossRoundHeightEquivocation(t *testing.T) {
 		ValidatorRoot: root, DataRoot: types.Hash{0x51},
 	}
 	original := v2consensus.Proposal{Header: header, Round: 0}
+	// Model the prior proposal-signature reservation: even when no
+	// same-height vote exists yet, a second target must be refused.
+	originalTarget := v2consensus.HeaderConsensusHash(header)
+	if err := s.reserveInMemorySigningTargetLocked(header.Height, originalTarget); err != nil {
+		t.Fatalf("cannot reserve verified proposal target before sign: %v", err)
+	}
+	forgedAfterProposal := original
+	forgedAfterProposal.Round = 1
+	forgedAfterProposal.Header.DataRoot = types.Hash{0xee}
+	if _, err := s.signVoteLocked(forgedAfterProposal); !errors.Is(err, ErrDoubleVote) {
+		t.Fatalf("proposal-only signed target may equivocate before first vote: %v", err)
+	}
+	if len(s.votes) != 0 || s.lastSignedHeight != 1 || s.lastSignedHash != originalTarget {
+		t.Fatal("refusal changed reserved target or signed an unauthorized vote")
+	}
 	first, err := s.signVoteLocked(original)
 	if err != nil {
 		t.Fatalf("initial valid vote failed: %v", err)
