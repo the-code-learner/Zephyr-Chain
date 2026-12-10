@@ -73,12 +73,17 @@ It does not issue HTTP or use provider credentials. This measures only the
 edge ↔ origin, tunnel, internal peer and witness/custodian connections.
 Strict V3 TLS client policy in `internal/security/pqtls` is a reusable
 **foundation**, not installed automatically on the legacy V2 network.
+The opt-in `node.NewHybridOnlyHTTPWitnessFloorSource` configures this
+policy on a real HTTP witness-floor client while preserving redirect,
+proxy and compression protections. **Its signed witness data still uses
+classical Ed25519:** neither an opt-in TLS client nor the X25519MLKEM768
+handshake can be accepted as PQ witness identity authentication.
 
 ## Implementable P0 sequence and acceptance
 
 **P0-A — block accidental classical mainnet activation (started).**
 `internal/security/launchgate` rejects explicit `mainnet`/`production`
-network modes, mainnet-shaped chain IDs and enabled mainnet launch flags
+network modes, mainnet-shaped chain IDs, **V3-shaped chain IDs** (no V2 signature downgrade) and enabled mainnet launch flags
 before V2 API server state or network initialization. Default mode stays
 local lab for current tests. This is a safeguard, **not** a mainnet security
 authority: dishonest launch flags cannot make an old chain secure. Legacy V2
