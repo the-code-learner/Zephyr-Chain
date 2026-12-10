@@ -115,6 +115,18 @@ offline QC-**shaped proof**: **no multi-round locking, finalized ledger,
 QC ancestry or remote monotonic custody**. Legacy experimental draft #251
 must reconcile duplicate PQ wire primitives before future integration.
 
+An additional isolated ML-DSA-65 `PurposeRosterTransition` domain and
+old-roster weighted signature verifier now model sequential epoch changes:
+a signed digest commits **from/to epochs, previous/next validator roots,
+network and activation height**, requires strict height increase and 1-epoch
+advancement, refuses signatures from newly nominated keys, and checks an
+externally expected final root/epoch to prevent truncated ancestry. This
+is offline source-only: signing a proposed transition is not evidence that
+an on-chain state machine or QC **finalized its activation height**, nor
+that a separately pinned root came from independently authenticated genesis.
+No protected remote signer, historical QC lock/unlock or equivocation safety
+is demonstrated by these tests.
+
 **P0-C — wallet, witness, P2P and randomness (incomplete).**
 Implement and adversarially test ML-DSA transaction signing (including
 audited browser/mobile verification), ML-DSA/quantum-resistant witness

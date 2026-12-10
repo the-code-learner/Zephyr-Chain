@@ -28,9 +28,10 @@ var (
 type Purpose uint8
 
 const (
-	PurposeProposal Purpose = 1
-	PurposeVote     Purpose = 2
-	PurposeWitness  Purpose = 3
+	PurposeProposal         Purpose = 1
+	PurposeVote             Purpose = 2
+	PurposeWitness          Purpose = 3
+	PurposeRosterTransition Purpose = 4
 )
 
 func contextFor(p Purpose) (string, error) {
@@ -41,6 +42,8 @@ func contextFor(p Purpose) (string, error) {
 		return "zephyr/v3/consensus/vote", nil
 	case PurposeWitness:
 		return "zephyr/v3/witness/finality", nil
+	case PurposeRosterTransition:
+		return "zephyr/v3/validator-roster/transition", nil
 	default:
 		return "", ErrWrongPurpose
 	}
@@ -69,7 +72,7 @@ func (e Evidence) payload() ([]byte, error) {
 		return nil, ErrMalformed
 	}
 	// A finality witness signs a finalized height+target without a voting round.
-	if e.Purpose == PurposeWitness && e.Round != 0 {
+	if (e.Purpose == PurposeWitness || e.Purpose == PurposeRosterTransition) && e.Round != 0 {
 		return nil, ErrMalformed
 	}
 	var b bytes.Buffer
