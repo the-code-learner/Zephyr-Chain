@@ -133,7 +133,9 @@ candidate header hashes, independently pinned genesis/parent and expected
 final checkpoint, OLD epoch ML-DSA-65 indexed vote quorum over a canonical
 header, a separately signed OLD-roster transition digest *committed in that
 header*, and NEXT-height activation followed by a NEW-epoch signed QC.
-The verifier is limited to 64 headers / 4,096 signature checks. This is
+A proof ending on the transition block is rejected until a real
+next-height NEW-roster signed QC confirms the handover. The verifier is
+limited to 64 headers / 4,096 signature checks. This is
 only a **signed block-chain consistency precondition**: it cannot prove that
 the state root was executed or finalized, nor BFT lock/unlock, distributed
 non-equivocation or nonrollbackable operator custody. See
