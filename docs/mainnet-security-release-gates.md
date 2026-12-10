@@ -57,6 +57,8 @@ An opt-in V3 research-only [phase-only executed ancestry verifier](v3-pq-phase-o
 
 A subsequent opt-in V3 research-only `ZTA3` ML-DSA-65 signed checkpoint authority proof protects the OFFLINE phase-only verifier against self-advertised peer checkpoint and accounts-state roots, **only when exact parent+tip digest/network/height/authority pins were provisioned independently**. The source-only helper also rejects authority-key reuse by wallet/accounts or old/new validator rosters; key separation alone is not independently operated custody. It is not a trusted public genesis ceremony, HSM, nonrollbackable witness, signed BFT finality or TLS identity. [ZTA3 trust boundary](v3-pq-trusted-checkpoint-anchor-boundary.md). Protected exact-head CI and security review remain mandatory; **mainnet NO-GO**.
 
+A later `ZGM3/ZGC3` experimental V3 genesis candidate provides strict ML-DSA-65 only, source-only 4..16-member distinct authority council, `>2/3` separately indexed signatures, recomputed zero-height initial account/validator commitments and externally provisioned immutable network/chain/release/policy/council pins. This neither distributes genuinely trusted authority keys nor proves real independent operators, a reproducible binary, key revocation, antirollback floor, actual BFT finality or production readiness. See [threshold genesis boundary](v3-pq-threshold-genesis-boundary.md), [#298](https://github.com/the-code-learner/Zephyr-Chain/issues/298). **NO-GO**.
+
 The V3 standalone module additionally contains a source-only
 `ZSJ3` canonical hash-chained PREVOTE/PRECOMMIT signing journal,
 an `ExperimentalMonotonicJournal` **interface** for atomic remote
