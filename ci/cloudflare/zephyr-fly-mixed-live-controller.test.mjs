@@ -188,7 +188,7 @@ test('GET verified exact Fly Machine returns live source-bound receipt to GH, no
   const ctx=environment();
   await ctx.action('start');
   const r=await ctx.action('status');
-  assert.equal(r.code,200);
+  assert.equal(r.code,200,JSON.stringify(r.body));
   assert.equal(r.body.state,'FLY_MACHINE_REAL_API_VERIFIED');
   assert.equal(r.body.receipt.machineID,MACHINE_ID);
   assert.equal(r.body.receipt.workerVersion,WORKER);
