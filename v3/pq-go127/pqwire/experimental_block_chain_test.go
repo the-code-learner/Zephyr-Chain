@@ -147,6 +147,28 @@ func TestPQAnchoredTwoBlockOldQuorumActivationAndNewEpochQC(t *testing.T) {
 	}
 }
 
+func TestPQAnchoredTransitionNeedsNextEpochSignedHandoverQC(t *testing.T) {
+	f := testExperimentalChainFixture(t)
+	// Even a self-consistent expected next-block root cannot turn an
+	// OLD-committee approval alone into a completed cross-epoch chain.
+	// At least one real QC signed by the new authorized committee is required.
+	unconfirmed := ExperimentalCheckpoint{
+		Network: f.network, Height: 10,
+		BlockHash: f.blocks[0].VoteQC.Target,
+		ActiveEpoch: 8, ActiveRosterRoot: f.blocks[0].Transition.ToRoot,
+	}
+	if err := VerifyPinnedExperimentalBlockChain(
+		f.parent, f.rosterA, f.blocks[:1], unconfirmed,
+	); !errors.Is(err, ErrExperimentalBlockChain) {
+		t.Fatalf("unconfirmed terminal handover accepted: %v", err)
+	}
+	if err := VerifyPinnedExperimentalBlockChain(
+		f.parent, f.rosterA, f.blocks, f.tip,
+	); err != nil {
+		t.Fatalf("new-roster QC at next height should confirm handover: %v", err)
+	}
+}
+
 func TestPQAnchoredThreeBlockTwoEpochTransitions(t *testing.T) {
 	f := testExperimentalChainFixture(t)
 	rosterC, keysC := testTransitionRoster(t)
