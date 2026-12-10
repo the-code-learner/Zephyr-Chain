@@ -11,6 +11,7 @@ import {ZEPHYR_FLY_OIDC_CONTEXT as C} from
 const NOW=1796900000000;
 const SHA='d7f032198913a2a67da0735065f56b4b217dfd34';
 const NONCE='abcdef0123456789abcdef0123456789';
+const CALLBACK_SECRET='f'.repeat(64);
 const RELAY='ephemeral-gh-a.tunnl.gg';
 const WORKER='0fc4c8dd-5e83-4054-ae95-a5291c2b592d';
 const ID='zephyr-v2-mixed-abcdef0123456789';
@@ -45,7 +46,7 @@ async function oidc(patch={}){
 }
 const payload=()=>({
   sourceSHA:SHA,runID:'48531092968',runAttempt:'1',
-  nonce:NONCE,relayHost:RELAY,
+  nonce:NONCE,relayHost:RELAY,callbackSecret:CALLBACK_SECRET,
 });
 function environment({gate=true,token=TOKEN,appHTTP=201,machineHTTP=201,
                       machineState='started',machineID=MACHINE_ID}={}){
@@ -138,6 +139,7 @@ function environment({gate=true,token=TOKEN,appHTTP=201,machineHTTP=201,
       assert.equal(body.config.auto_destroy,true);
       assert.ok(body.config.init.exec[4].includes(SHA));
       assert.ok(body.config.init.exec[4].includes(' --worker-version '+WORKER));
+      assert.ok(body.config.init.exec[4].includes(' --callback-secret '+CALLBACK_SECRET));
       assert.ok(!JSON.stringify(body).includes(TOKEN));
       return new Response(JSON.stringify({id:MACHINE_ID}),{status:machineHTTP});
     }
@@ -184,6 +186,7 @@ test('real RSA GH OIDC GitHub run creates ONLY one Zephyr Fly app and guest Mach
   assert.equal(ctx.row().worker_version,WORKER);
   assert.equal(ctx.row().state,'RUNNING');
   assert.equal(ctx.transport().relay_host,RELAY);
+  assert.ok(!JSON.stringify(ctx.transport()).includes(CALLBACK_SECRET));
   assert.equal(ctx.apiCount(),2);
 });
 test('second identical signed OIDC request is idempotent and creates no second VM',async()=>{
