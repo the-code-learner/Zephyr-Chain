@@ -6,6 +6,8 @@ on:
       - 'scripts/v2-mixed-provider-bootstrap.py'
       - 'scripts/test_v2_mixed_provider_bootstrap.py'
       - 'scripts/v2-multirunner-network.py'
+      - 'ci/cloudflare/zephyr-fly-mixed-machine-receipt.mjs'
+      - 'ci/cloudflare/zephyr-fly-mixed-machine-receipt.test.mjs'
       - '.github/workflows/v2-mixed-provider-public-genesis.yml'
       - 'cmd/v2-lab-fixture/**'
       - 'cmd/v2-lab-anchors/**'
@@ -16,6 +18,8 @@ on:
       - 'scripts/v2-mixed-provider-bootstrap.py'
       - 'scripts/test_v2_mixed_provider_bootstrap.py'
       - 'scripts/v2-multirunner-network.py'
+      - 'ci/cloudflare/zephyr-fly-mixed-machine-receipt.mjs'
+      - 'ci/cloudflare/zephyr-fly-mixed-machine-receipt.test.mjs'
       - '.github/workflows/v2-mixed-provider-public-genesis.yml'
   workflow_dispatch:
 
@@ -67,7 +71,15 @@ jobs:
             ./cmd/v2-lab-anchors
           test -x "$RUNNER_TEMP/zephyr-mixed-v2-fixture"
           test -x "$RUNNER_TEMP/zephyr-mixed-v2-anchors"
-      - name: Require 24 fail-closed signer/VM/Worker/nonce/source and real Go anchor tests
+      - name: Require 16 READ-ONLY live Fly API/D1 Machine attestation boundary tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          node --test ci/cloudflare/zephyr-fly-mixed-machine-receipt.test.mjs
+          echo 'ZEPHYR_FLY_CLOUDFLARE_WORKER_ISOLATED_API_RECEIPT_CONTRACT=PASS'
+          echo 'Test mocks only; no Fly machine/Worker deployed and no CORTEX resources changed.'
+      - name: Require 28 fail-closed signer/VM/Worker/nonce/source and real Go anchor tests
         shell: bash
         env:
           ZEPHYR_V2_LAB_FIXTURE: ${{ runner.temp }}/zephyr-mixed-v2-fixture
