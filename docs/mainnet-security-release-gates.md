@@ -27,9 +27,18 @@ The isolated V3 source-only experimental signed-header chain verifier now
 binds old-committee ML-DSA-65 votes and a roster-change commitment to
 contiguous headers, requires an externally authenticated parent and
 expected tip, and applies a newly authorized roster only at the next height.
-See [V3 signed chain boundary](v3-pq-signed-chain-boundary.md). It does not
-establish deterministic state execution, BFT finality or globally fenced
-remote signing and is **NOT** a production release criterion by itself.
+See [V3 signed chain boundary](v3-pq-signed-chain-boundary.md).
+The original **signed-only** verifier still does not prove execution,
+BFT finality or globally fenced remote signing. An additional
+`VerifyPinnedExperimentalExecutedBlockChain` now separately verifies a
+toy, bounded, FIPS 204 ML-DSA-65-signed transaction body and deterministic
+account balances/nonces **against independently pinned parent/tip state
+roots**, in conjunction with the signed old-to-new QC/epoch chain.
+A real 3/4 QC over a fabricated state root is rejected by this
+execution-aware path. It has NO true multi-phase BFT commit, trusted
+production genesis, audited real wallet, hardware key custody, network
+runtime or fee/gas execution: **still NOT a production release gate**.
+See [V3 execution threat boundary](v3-pq-execution-boundary.md).
 
 The V3 standalone module also now has a **source-only**
 nonce-bound, exact-host/exact-route/complete-body ML-DSA-65
