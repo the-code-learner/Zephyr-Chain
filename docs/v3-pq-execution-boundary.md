@@ -50,9 +50,12 @@ Isolated Go 1.27 standard-library `crypto/mldsa` implementation in
    network/epoch/height/count. Empty bodies have a unique nonzero
    digest. Historic header-only zero body roots may be syntactically
    accepted by the standalone header verifier but are **never
-   accepted by execution-aware verification**. This changes
-   *experimental* header hashes; the standalone source was never
-   deployed as an authorized V3 chain. No old V2 wire paths change.
+   accepted by execution-aware verification**. The header commitment domain is explicitly bumped from
+   `zephyr/v3/experimental/block-header/1` to
+   `zephyr/v3/experimental/block-header/2` so mixed-version
+   hashes never silently match. This changes *experimental* header
+   hashes; the standalone source was never deployed as an authorized
+   V3 chain. No old V2 wire paths change.
 4. **Deterministic bounded execution:** At most 128 ordered transfers
    per block, 1024 total per proof, max 64 signed headers. All
    transfers replay in order against a defensive in-memory copy of
