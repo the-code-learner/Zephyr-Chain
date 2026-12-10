@@ -8,6 +8,8 @@ on:
       - 'scripts/v2-multirunner-network.py'
       - 'ci/cloudflare/zephyr-fly-mixed-machine-receipt.mjs'
       - 'ci/cloudflare/zephyr-fly-mixed-machine-receipt.test.mjs'
+      - 'ci/cloudflare/zephyr-fly-mixed-d1.sql'
+      - 'scripts/test_v2_mixed_provider_d1.py'
       - '.github/workflows/v2-mixed-provider-public-genesis.yml'
       - 'cmd/v2-lab-fixture/**'
       - 'cmd/v2-lab-anchors/**'
@@ -20,6 +22,8 @@ on:
       - 'scripts/v2-multirunner-network.py'
       - 'ci/cloudflare/zephyr-fly-mixed-machine-receipt.mjs'
       - 'ci/cloudflare/zephyr-fly-mixed-machine-receipt.test.mjs'
+      - 'ci/cloudflare/zephyr-fly-mixed-d1.sql'
+      - 'scripts/test_v2_mixed_provider_d1.py'
       - '.github/workflows/v2-mixed-provider-public-genesis.yml'
   workflow_dispatch:
 
@@ -79,6 +83,13 @@ jobs:
           node --test ci/cloudflare/zephyr-fly-mixed-machine-receipt.test.mjs
           echo 'ZEPHYR_FLY_CLOUDFLARE_WORKER_ISOLATED_API_RECEIPT_CONTRACT=PASS'
           echo 'Test mocks only; no Fly machine/Worker deployed and no CORTEX resources changed.'
+      - name: Check 12 isolated Zephyr-only Cloudflare D1 schema regressions without live writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/test_v2_mixed_provider_d1.py -v
+          echo 'ZEPHYR_FLY_MIXED_ISOLATED_D1_SCHEMA_CONTRACT=PASS'
+          echo 'SQLite memory simulation only; Cloudflare D1 schema NOT applied by GitHub Actions.'
       - name: Require 28 fail-closed signer/VM/Worker/nonce/source and real Go anchor tests
         shell: bash
         env:
