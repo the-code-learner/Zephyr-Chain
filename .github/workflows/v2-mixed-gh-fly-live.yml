@@ -609,3 +609,196 @@ jobs:
           path: public-mixed-gh-${{ matrix.host }}/
           if-no-files-found: warn
           retention-days: 30
+
+  independent-real-four-vm-qc-verifier:
+    name: Fifth independent GitHub VM verifies real 3GH plus Fly V2 h1/h2 signed QCs
+    needs: three-github-plus-one-fly
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ZEPHYR_SUFFIX: ${{ github.sha }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Fetch ONLY public certificates from three independently booted GitHub VM hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p independent-proof
+          for host in a b c; do
+            bash scripts/v2-mixed-artifact.sh "v2-mixed-proof-$host-$ZEPHYR_SUFFIX" \
+              "independent-proof/$host"
+          done
+      - name: Strictly bind real Cloudflare Fly API Machine identity and four distinct protected signer QCs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,os,shutil,re
+          from pathlib import Path
+          root=Path("independent-proof")
+          hosts=tuple("abcd")
+          genesis={}
+          pins={}
+          receipts={1:{},2:{}}
+          for host in "abc":
+              directory=root/host
+              assert not any(("private" in p.name.lower() or "journal" in p.name.lower()
+                         or "keyfile" in p.name.lower() or p.suffix==".der")
+                        for p in directory.rglob("*")), "private P-256 state uploaded"
+              genesis[host]=json.loads((directory/"public-mixed-genesis.json").read_text())
+              pins[host]=json.loads((directory/"public-mixed-pins.json").read_text())
+              for height in (1,2):
+                  receipts[height][host]=json.loads(
+                    (directory/f"height-{height}-{host}.json").read_text())
+          assert genesis["a"]==genesis["b"]==genesis["c"]
+          assert pins["a"]==pins["b"]==pins["c"]
+          keys=genesis["a"]["validators"]
+          assert len(keys)==4
+          assert len({k["consensusPublicKey"] for k in keys})==4
+          assert all(k["votingPower"]=="100" for k in keys)
+          challenge=json.loads((root/"a/challenge.json").read_text())
+          fly=json.loads((root/"a/fly-share.json").read_text())
+          control=json.loads((root/"a/fly-control-plane.json").read_text())
+          cleanup=json.loads((root/"a/fly-cleanup.json").read_text())
+          assert fly["provider"]=="fly.io"
+          assert len(fly["validators"])==1
+          assert keys[3]==fly["validators"][0]
+          assert challenge["nonce"]==fly["nonce"]==control["nonce"]
+          assert control["kind"]=="zephyr-cloudflare-fly-machine-control-plane-receipt-v1"
+          assert control["machineState"]=="started"
+          assert fly["appName"]==control["appName"]
+          assert fly["machineID"]==control["machineID"]
+          assert fly["region"]==control["region"]
+          assert fly["workerVersion"]==control["workerVersion"]
+          for x in (fly,control,challenge):
+              assert x["sourceSHA"]==os.environ["GITHUB_SHA"]
+              assert x["runID"]==os.environ["GITHUB_RUN_ID"]
+              assert x["runAttempt"]==os.environ["GITHUB_RUN_ATTEMPT"]
+          assert cleanup["state"]=="CLEANED"
+          assert cleanup["flyAppAbsent404Verified"] is True
+          assert control["appCreatedHTTP"]==201
+          assert control["machineCreatedHTTP"] in (200,201)
+          peers={h:json.loads((root/h/f"rendezvous-{h}.json").read_text())
+                 for h in "abc"}
+          peers["d"]=json.loads((root/"a/fly-ready.json").read_text())
+          assert {h:peers[h]["provider"] for h in hosts}=={
+              "a":"github-actions","b":"github-actions",
+              "c":"github-actions","d":"fly.io"}
+          assert len({peers[h]["bootFingerprint"] for h in hosts})==4
+          assert len({peers[h]["networkId"] for h in hosts})==1
+          assert len({peers[h]["validatorRoot"] for h in hosts})==1
+          assert all(peers[h]["networkId"]==pins["a"]["networkId"] and
+                     peers[h]["validatorRoot"]==pins["a"]["validatorRoot"]
+                     for h in hosts)
+          assert len({p["peerId"] for h in hosts for p in peers[h]["peers"]})==5
+          assert sum(p["role"]=="observer" for h in hosts for p in peers[h]["peers"])==1
+          assert len(peers["c"]["peers"])==2 and len(peers["d"]["peers"])==1
+          proof_hashes={}
+          for height in (1,2):
+              receipts[height]["d"]=json.loads(
+                (root/"a"/f"height-{height}-d.json").read_text())
+              values=receipts[height]
+              assert len({x["headerHash"] for x in values.values()})==1
+              assert len({x["bootFingerprint"] for x in values.values()})==4
+              assert sum(x["locallyScheduledProposer"] for x in values.values())==1
+              assert sum(x["observerOnRunnerCQCVerified"] for x in values.values())==1
+              for host,x in values.items():
+                  assert x["provider"]==("fly.io" if host=="d" else "github-actions")
+                  assert x["height"]==height and x["quorumAtLeast"]==3
+                  assert x["oneLocalSignerQCVerified"] is True
+                  assert x["independentOperatorCustody"] is False
+                  assert x["libp2pAcrossThreeGitHubVMsAndOneFlyVM"] is True
+                  assert x["sourceSHA"]==os.environ["GITHUB_SHA"]
+                  assert x["runID"]==os.environ["GITHUB_RUN_ID"]
+                  assert x["runAttempt"]==os.environ["GITHUB_RUN_ATTEMPT"]
+              source=list(root.glob(f"*/proof-{height}.json"))
+              assert len(source)==1, "exactly one original h%d proposer proof" % height
+              snapshot=json.loads(source[0].read_text())
+              assert snapshot["Header"]["Height"]==height
+              # This is stronger than 3/4: all FOUR signatures are required,
+              # so a 3-GitHub-only quorum cannot pass without Fly's actual vote.
+              assert len(snapshot["Certificate"]["Votes"])==4
+              shutil.copyfile(source[0],root/f"snapshot-{height}.json")
+              proof_hashes[height]=values["a"]["headerHash"]
+          h2=json.loads((root/"snapshot-2.json").read_text())
+          assert bytes(h2["Header"]["ParentHash"])==bytes.fromhex(proof_hashes[1])
+          shutil.copyfile(root/"a"/"public-mixed-genesis.json",root/"genesis.json")
+          shutil.copyfile(root/"a"/"public-mixed-pins.json",root/"pins.json")
+          summary={
+              "kind":"zephyr-v2-three-github-vms-one-real-fly-machine-four-signed-votes-per-qc",
+              "source_sha":os.environ["GITHUB_SHA"],
+              "run_id":os.environ["GITHUB_RUN_ID"],
+              "four_distinct_kernel_boots":True,
+              "provider_topology":{"github-actions":["a","b","c"],"fly.io":["d"]},
+              "real_cloudflare_fly_machine_verified":True,
+              "fly_app_cleanup_http_404":True,
+              "observer_on_github_c":True,
+              "four_signed_votes_each_qc":True,
+              "finalized_heights":[1,2],
+              "height_hashes":{str(k):v for k,v in proof_hashes.items()},
+              "independent_operator_custody":False,
+              "externally_rollback_resistant_witness":False,
+              "mainnetGO":False,
+          }
+          (root/"summary.json").write_text(json.dumps(summary,indent=2,sort_keys=True)+"\n")
+          print("PASS: EXACT four separate GH+Fly kernel/keys, Machine GET and 4 actual signed V2 votes per QC")
+          PY
+      - name: Fifth VM independently verifies V2 h1/h2 QC cryptography, ancestry and rejects forgeries
+        shell: bash
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/zephyr-v2-mixed-qc-verify" ./cmd/v2-lab-qc-verify
+          NETWORK="$(jq -er '.networkId' independent-proof/pins.json)"
+          ROOT="$(jq -er '.validatorRoot' independent-proof/pins.json)"
+          for height in 1 2; do
+            H="$(jq -er --arg h "$height" '.height_hashes[$h]' independent-proof/summary.json)"
+            "$RUNNER_TEMP/zephyr-v2-mixed-qc-verify" \
+              -genesis independent-proof/genesis.json \
+              -snapshot "independent-proof/snapshot-$height.json" \
+              -network-id "$NETWORK" -validator-root "$ROOT" \
+              -header-hash "$H" -expected-height "$height"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("independent-proof/snapshot-2.json")
+          s=json.loads(p.read_text())
+          s["Certificate"]["Votes"]=s["Certificate"]["Votes"][:2]
+          Path("independent-proof/forged-minority.json").write_text(json.dumps(s))
+          s=json.loads(p.read_text())
+          signature=s["Certificate"]["Votes"][0]["Signature"]
+          s["Certificate"]["Votes"][0]["Signature"]=("B" if signature[0]!="B" else "C")+signature[1:]
+          Path("independent-proof/forged-signature.json").write_text(json.dumps(s))
+          PY
+          H="$(jq -er '.height_hashes["2"]' independent-proof/summary.json)"
+          for forged in forged-minority forged-signature;do
+            if "$RUNNER_TEMP/zephyr-v2-mixed-qc-verify" \
+              -genesis independent-proof/genesis.json \
+              -snapshot "independent-proof/$forged.json" \
+              -network-id "$NETWORK" -validator-root "$ROOT" \
+              -header-hash "$H" -expected-height 2;then
+              echo "::error::Forged cross-provider V2 QC accepted $forged"
+              exit 1
+            fi
+          done
+          echo 'ZEPHYR_V2_FOUR_VM_GH_FLY_REAL_TWO_HEIGHT_FOUR_P256_QC_VERIFIED=PASS'
+      - name: Preserve ONLY fifth-runner independent PUBLIC GH/Fly real signed QC evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-independent-qc-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            independent-proof/summary.json
+            independent-proof/genesis.json
+            independent-proof/pins.json
+            independent-proof/snapshot-1.json
+            independent-proof/snapshot-2.json
+          if-no-files-found: warn
+          retention-days: 30
