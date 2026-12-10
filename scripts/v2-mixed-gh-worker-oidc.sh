@@ -3,11 +3,14 @@
 # NO Fly token, Cloudflare token, service-account key or permanent secret.
 # The token itself is NEVER written to any public artifact or stdout.
 set -euo pipefail
-if [[ $# -ne 4 ]]; then
-  echo 'Usage: worker-github-oidc.sh start|status|cleanup 32-hex-nonce relay.tunnl.gg output.json' >&2
+if [[ $# -ne 5 ]]; then
+  echo 'Usage: worker-github-oidc.sh start|status|cleanup 32-hex-nonce relay.tunnl.gg output.json owner-private-callback-secret-file' >&2
   exit 2
 fi
-action="$1" nonce="$2" relay="$3" outfile="$4"
+action="$1" nonce="$2" relay="$3" outfile="$4" callback_file="$5"
+[[ -f "$callback_file" && ! -L "$callback_file" ]] || exit 2
+callback_secret="$(tr -d '\n' < "$callback_file")"
+[[ "$callback_secret" =~ ^[a-f0-9]{64}$ ]] || exit 2
 case "$action" in start|status|cleanup);; *) exit 2;; esac
 [[ "$nonce" =~ ^[a-f0-9]{32}$ ]] || exit 2
 [[ "$relay" =~ ^[a-z0-9-]{4,80}\.tunnl\.gg$ ]] || exit 2
@@ -39,7 +42,8 @@ test "${#jwt}" -le 14000
 payload="$(jq -nc --arg sha "$GITHUB_SHA" \
   --arg id "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
   --arg nonce "$nonce" --arg relay "$relay" \
-  '{sourceSHA:$sha,runID:$id,runAttempt:$attempt,nonce:$nonce,relayHost:$relay}')"
+  --arg callbackSecret "$callback_secret" \
+  '{sourceSHA:$sha,runID:$id,runAttempt:$attempt,nonce:$nonce,relayHost:$relay,callbackSecret:$callbackSecret}')"
 # Do not log Authorization or response body even if invalid.
 http="$(curl -sS --max-time 100 -o "$outfile" -w '%{http_code}' \
   -X POST -H "Authorization: Bearer $jwt" \
@@ -49,7 +53,7 @@ http="$(curl -sS --max-time 100 -o "$outfile" -w '%{http_code}' \
     echo 'Zephyr-only Worker OIDC transport unavailable; no operator secret displayed' >&2
     exit 1
   }
-unset jwt payload
+unset jwt payload callback_secret
 jq -e --arg action "$action" '
   .state and .crossProviderSignedQCVerified == false and .mainnetGO == false
   and .operatorIndependenceProven == false
