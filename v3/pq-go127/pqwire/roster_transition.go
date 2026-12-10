@@ -20,11 +20,11 @@ type RosterTransition struct {
 	Network          [32]byte
 	FromEpoch        uint64
 	ToEpoch          uint64
-	ActivationHeight  uint64
-	FromRoot          [32]byte
-	ToRoot            [32]byte
-	NextRoster        []Validator
-	Approvals         []Evidence
+	ActivationHeight uint64
+	FromRoot         [32]byte
+	ToRoot           [32]byte
+	NextRoster       []Validator
+	Approvals        []Evidence
 }
 
 // RosterTransitionDigest is a domain-separated digest of the *entire*
