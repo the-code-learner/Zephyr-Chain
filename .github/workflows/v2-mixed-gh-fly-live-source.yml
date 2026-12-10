@@ -65,6 +65,28 @@ jobs:
             ci/cloudflare/zephyr-fly-mixed-github-oidc.test.mjs \
             ci/cloudflare/zephyr-fly-mixed-live-controller.test.mjs \
             ci/cloudflare/zephyr-fly-mixed-machine-receipt.test.mjs
+      - name: Live Zephyr-only HTTPS gateway 401/404 smoke, NO Fly jobs and CORTEX workers.dev remains disabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          gateway='https://zephyr-v2-mixed-oidc-gateway.partnerships-536.workers.dev'
+          mkdir -p "$RUNNER_TEMP/zephyr-gateway-probe"
+          status="$(curl -sS --max-time 18 -o "$RUNNER_TEMP/zephyr-gateway-probe/post.json" \
+            -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+            --data '{}' "$gateway/_zephyr/mixed/v1/start")"
+          [[ "$status" == "401" ]] || {
+            echo "::error::Zephyr-only gateway failed closed: HTTP $status"; exit 1;
+          }
+          jq -e '.state=="ZEPHYR_INGRESS_OIDC_REQUIRED" and .mainnetGO==false' \
+            "$RUNNER_TEMP/zephyr-gateway-probe/post.json" >/dev/null
+          status="$(curl -sS --max-time 18 -o "$RUNNER_TEMP/zephyr-gateway-probe/get.json" \
+            -w '%{http_code}' "$gateway/")"
+          [[ "$status" == "404" ]] || {
+            echo "::error::Zephyr gateway leaked unrelated CORTEX endpoint"; exit 1;
+          }
+          jq -e '.state=="ZEPHYR_INGRESS_ROUTE_NOT_FOUND"' \
+            "$RUNNER_TEMP/zephyr-gateway-probe/get.json" >/dev/null
+          echo 'ZEPHYR_ONLY_SEPARATE_OIDC_INGRESS_PUBLIC_401_PRIVATE_CORTEX_STILL_OFF=PASS'
       - name: Local owner-only GH→Fly nonce gateway adversarial tests
         shell: bash
         run: |
