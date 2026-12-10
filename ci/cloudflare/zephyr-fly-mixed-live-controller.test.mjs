@@ -158,7 +158,7 @@ function environment({gate=true,token=TOKEN,appHTTP=201,machineHTTP=201,
   }
   async function jwks(url,opts){
     assert.equal(url,C.issuer+'/.well-known/jwks');
-    assert.equal(opts.redirect,'error');
+    assert.equal(opts.redirect,'manual');
     return new Response(JSON.stringify({keys:[jwk]}),{status:200});
   }
   const action=async (name,{body=payload(),jwt,method='POST'}={})=>{
