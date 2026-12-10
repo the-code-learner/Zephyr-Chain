@@ -23,3 +23,25 @@ operations; this GitHub workflow has **no Fly credential**, creates no Fly
 Machine, and does not change CORTEX. Once the source artifact expires, an
 independent re-run is blocked unless the original public signed evidence
 is preserved elsewhere with verifiable provenance. Mainnet remains NO-GO.
+
+## Permanent evidence record
+
+The original archive was downloaded through the authenticated GitHub
+artifact API and its **binary** SHA-256 independently matched:
+`0340ce80b32b7690c1625a00856663746d5858cc6cd2a7dd926aba5aa11d6448`.
+The original uncompressed, 8109-byte `server.json` has SHA-256:
+`ef25269eba01d03a483cd8d1b109e4e1c69cf1e62ddb85fa5bfb55f1246d86df`.
+It contains only public P-256 voting keys, real V2 certificate signatures,
+header commitments, validator roster, and lab-scoped provenance; no
+private keys or Fly credentials.
+
+After a fresh runner independently verifies the two real signed QC heights
+and all four hostile mutation refusals, a separately permission-scoped
+archive job stores **that byte-identical JSON** under
+`docs/evidence/zephyr-github-fly-v2-finality-48416791470.json`
+on this review branch, so it remains inspectable after the original GitHub
+Actions artifact expires. The archive job explicitly refuses to mutate
+`main` or to overwrite an existing proof file; its `contents:write`
+permission is job-scoped and the first verification job remains read-only.
+An artifact archive is public scientific evidence, NOT operational
+mainnet state or validator private signing material.
