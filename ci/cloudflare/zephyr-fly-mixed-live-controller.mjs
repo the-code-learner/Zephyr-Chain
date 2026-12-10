@@ -164,7 +164,14 @@ async function cleanup(env,row,{now=Date.now(),fetcher=fetch}={}){
   if(!row||!ID.test(row.id)||row.create_app_http!==201||
      !/^zephyr-v2-mixed-[0-9]+-[a-f0-9]{8}$/.test(row.app_name||''))
     return fixed('NO_PROVEN_ZEPHYR_FLY_APP_OWNERSHIP');
-  if(row.state==='CLEANED')return fixed('CLEANED');
+  if(row.state==='CLEANED'){
+    // Reverify the provider's 404 rather than trusting a historical D1 row.
+    const stillAbsent=await onlyGet(env.FLY_READONLY_TOKEN,
+      '/'+row.app_name,fetcher);
+    return stillAbsent.status===404
+      ?{...fixed('CLEANED'),flyAppAbsent404Verified:true}
+      :fixed('CLEANUP_HISTORY_NO_LONGER_PROVES_ABSENCE');
+  }
   await patch(env,row.id,{state:'CLEANUP_PENDING',last_checked_ms:now});
   const token=env.FLY_READONLY_TOKEN,app='/'+row.app_name;
   const del=await onlyGet(token,app+'?force=true',fetcher,'DELETE');
