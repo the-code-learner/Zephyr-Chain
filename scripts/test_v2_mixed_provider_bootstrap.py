@@ -238,5 +238,56 @@ class PublicRosterContract(unittest.TestCase):
             bootstrap.assemble(args)
 
 
+    def test_real_ephemeral_gh_signer_share_export_never_publishes_private_material(self):
+        protected = self.root / "protected-actual-export"
+        protected.mkdir(mode=0o700)
+        outfile = self.root / "public-share-from-real-go-keys.json"
+        args = argparse.Namespace(
+            source_sha=SHA, run_id=RUN, run_attempt=ATTEMPT, nonce=NONCE,
+            host="a", fixture=self.fixture, private_root=str(protected),
+            public_share=str(outfile), fly_app=None, fly_machine=None,
+            fly_region=None, worker_version=None,
+        )
+        bootstrap.export_share(args)
+        public = bootstrap.strict_json(outfile)
+        self.assertEqual(public["host"], "a")
+        self.assertEqual(public["provider"], "github-actions")
+        self.assertEqual(len(public["validators"]), 1)
+        self.assertNotIn("keyFile", outfile.read_text())
+        self.assertNotIn("journalDir", outfile.read_text())
+        self.assertNotIn("private-key", outfile.read_text())
+        self.assertTrue((protected / "private-manifest.json").is_file())
+        self.assertEqual(protected.stat().st_mode & 0o077, 0)
+        self.assertNotEqual(public["validators"][0]["consensusPublicKey"], "")
+
+    def test_private_export_symlink_alias_refused_before_any_key_creation(self):
+        protected = self.root / "real-private"
+        protected.mkdir(mode=0o700)
+        fake = self.root / "private-alias"
+        fake.symlink_to(protected, target_is_directory=True)
+        args = argparse.Namespace(
+            source_sha=SHA, run_id=RUN, run_attempt=ATTEMPT, nonce=NONCE,
+            host="d", fixture=self.fixture, private_root=str(fake),
+            public_share=str(self.root / "fake-fly.json"),
+            fly_app=APP, fly_machine=MACHINE, fly_region="iad",
+            worker_version=VERSION,
+        )
+        with self.assertRaises(ValueError):
+            bootstrap.export_share(args)
+        self.assertFalse((protected / "fixture").exists())
+
+    def test_public_share_symlink_input_refused(self):
+        target = self.paths["a"]
+        alias = self.root / "alias-of-share-a.json"
+        alias.symlink_to(target)
+        with self.assertRaises(ValueError):
+            bootstrap.strict_json(alias)
+
+    def test_oversized_public_fly_control_plane_receipt_refused(self):
+        self.attest_path.write_text("{}" + " " * 65536)
+        with self.assertRaises(ValueError):
+            bootstrap.assemble(self.args())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
