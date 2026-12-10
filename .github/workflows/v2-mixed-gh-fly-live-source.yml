@@ -1,0 +1,150 @@
+name: Zephyr GH-Fly real four-host V2 signer source security
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v2-mixed-gh-fly-live-source.yml'
+      - '.github/workflows/v2-mixed-gh-fly-live.yml'
+      - 'ci/cloudflare/zephyr-fly-mixed-*'
+      - 'scripts/v2-mixed-*'
+      - 'scripts/test_v2_mixed_*'
+      - 'cmd/v2-lab-*/**'
+  push:
+    branches:
+      - feature/p0-gh-fly-live-validator-coordination-20261210
+    paths:
+      - '.github/workflows/v2-mixed-gh-fly-live-source.yml'
+      - '.github/workflows/v2-mixed-gh-fly-live.yml'
+      - 'ci/cloudflare/zephyr-fly-mixed-*'
+      - 'scripts/v2-mixed-*'
+      - 'scripts/test_v2_mixed_*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-gh-fly-real-v2-source-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-and-protocol-v2-security:
+    name: Gated Cloudflare GH OIDC RS256, Fly Machine cleanup and live GH-Fly lab source tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Python source and bash must parse without any account secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile \
+            scripts/v2-mixed-provider-bootstrap.py \
+            scripts/v2-mixed-provider-network.py \
+            scripts/v2-mixed-fly-guest.py \
+            scripts/v2-mixed-gh-coordinator.py \
+            scripts/v2-mixed-relay.py \
+            scripts/test_v2_mixed_relay.py \
+            scripts/test_v2_mixed_qc_host_observer.py \
+            scripts/test_v2_mixed_provider_bootstrap.py \
+            scripts/test_v2_mixed_provider_d1.py
+          bash -n scripts/v2-mixed-gh-worker-oidc.sh
+          test -s ci/cloudflare/zephyr-fly-mixed-rendezvous-d1.sql
+          echo 'PASS: all future Fly guest and OIDC source compiles without private credentials.'
+      - name: Real ephemeral locally signed GH OIDC RSA JWT and Worker Fly API fail-closed tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test \
+            ci/cloudflare/zephyr-fly-mixed-public-gateway.test.mjs \
+            ci/cloudflare/zephyr-fly-mixed-github-oidc.test.mjs \
+            ci/cloudflare/zephyr-fly-mixed-live-controller.test.mjs \
+            ci/cloudflare/zephyr-fly-mixed-machine-receipt.test.mjs
+      - name: Live Zephyr-only HTTPS gateway 401/404 smoke, NO Fly jobs and CORTEX workers.dev remains disabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          gateway='https://zephyr-v2-mixed-oidc-gateway.partnerships-536.workers.dev'
+          mkdir -p "$RUNNER_TEMP/zephyr-gateway-probe"
+          status="$(curl -sS --max-time 18 -o "$RUNNER_TEMP/zephyr-gateway-probe/post.json" \
+            -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+            --data '{}' "$gateway/_zephyr/mixed/v1/start")"
+          [[ "$status" == "401" ]] || {
+            echo "::error::Zephyr-only gateway failed closed: HTTP $status"; exit 1;
+          }
+          jq -e '.state=="ZEPHYR_INGRESS_OIDC_REQUIRED" and .mainnetGO==false' \
+            "$RUNNER_TEMP/zephyr-gateway-probe/post.json" >/dev/null
+          status="$(curl -sS --max-time 18 -o "$RUNNER_TEMP/zephyr-gateway-probe/get.json" \
+            -w '%{http_code}' "$gateway/")"
+          [[ "$status" == "404" ]] || {
+            echo "::error::Zephyr gateway leaked unrelated CORTEX endpoint"; exit 1;
+          }
+          jq -e '.state=="ZEPHYR_INGRESS_ROUTE_NOT_FOUND"' \
+            "$RUNNER_TEMP/zephyr-gateway-probe/get.json" >/dev/null
+          echo 'ZEPHYR_ONLY_SEPARATE_OIDC_INGRESS_PUBLIC_401_PRIVATE_CORTEX_STILL_OFF=PASS'
+      - name: Local owner-only GH→Fly nonce gateway adversarial tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/test_v2_mixed_relay.py -v
+      - name: Historical Fly h1 missed-observer regression, GH c observer and 3-of-4 fail-closed tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/test_v2_mixed_qc_host_observer.py -v
+          echo 'ZEPHYR_3GH_1FLY_REAL_VM_HOST_BOUND_OBSERVER_QC_GATE=PASS'
+      - name: Both new Zephyr-only D1 lease schemas reject concurrent Fly Machines and never touch CORTEX
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/test_v2_mixed_provider_d1.py -v
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          con=sqlite3.connect(':memory:')
+          for p in ('ci/cloudflare/zephyr-fly-mixed-d1.sql',
+                    'ci/cloudflare/zephyr-fly-mixed-rendezvous-d1.sql'):
+              con.executescript(Path(p).read_text())
+          got={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+          assert got=={
+              'compute_zephyr_fly_mixed_v1',
+              'compute_zephyr_fly_mixed_rendezvous_v1',
+              'compute_zephyr_fly_mixed_controller_gate_v1'},got
+          assert all(con.execute(f'SELECT COUNT(*) FROM {x}').fetchone()[0]==0 for x in got)
+          def row(identifier,run):
+              con.execute("""INSERT INTO compute_zephyr_fly_mixed_v1
+                (id,source_sha,run_id,run_attempt,nonce,app_name,region,worker_version,
+                 created_ms,expires_ms) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                 (identifier,'d7f032198913a2a67da0735065f56b4b217dfd34',run,1,
+                  'a'*32,'zephyr-v2-mixed-'+str(run)+'-aaaaaaaa','iad',
+                  '0fc4c8dd-5e83-4054-ae95-a5291c2b592d',1796900000000,1796900800000))
+          row('zephyr-v2-mixed-aaaaaaaaaaaaaaaa',48531092968)
+          try:
+              row('zephyr-v2-mixed-bbbbbbbbbbbbbbbb',48531092969)
+          except sqlite3.IntegrityError:
+              pass
+          else:
+              raise AssertionError('two simultaneously active Fly machines permitted')
+          con.execute("UPDATE compute_zephyr_fly_mixed_v1 SET state='CLEANED' WHERE run_id=48531092968")
+          row('zephyr-v2-mixed-bbbbbbbbbbbbbbbb',48531092969)
+          assert con.execute("SELECT COUNT(*) FROM compute_zephyr_fly_mixed_v1").fetchone()[0]==2
+          print('PASS: EXACTLY ONE concurrent Zephyr-only Fly Machine per account, no CORTEX tables')
+          PY
+      - name: Real Go V2 fixture and anchor build for source-bound GH-Fly 3/4 genesis
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pair in v2-lab-fixture v2-lab-validator v2-lab-anchors v2-observer v2-lab-qc-verify; do
+            CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/$pair" "./cmd/$pair"
+          done
+          ZEPHYR_V2_LAB_FIXTURE="$RUNNER_TEMP/v2-lab-fixture" \
+          ZEPHYR_V2_LAB_ANCHORS="$RUNNER_TEMP/v2-lab-anchors" \
+            python3 scripts/test_v2_mixed_provider_bootstrap.py -v
+          echo 'ZEPHYR_GH3_FLY1_REAL_P256_SIGNER_SOURCE_GATES=PASS'
+          echo 'Source test only; a real multi-provider V2 signed QC must run separately.'
