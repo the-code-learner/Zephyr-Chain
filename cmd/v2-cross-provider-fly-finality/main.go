@@ -247,6 +247,27 @@ func decodeCanonical(raw []byte, target *publicCommand) error {
 	return nil
 }
 
+// decodeEvidenceCanonical forbids duplicate JSON keys, unknown fields, swapped
+// members, noncanonical escaping and trailing bytes in a PUBLIC V2 certificate.
+// json.Unmarshal by itself silently accepts some of these ambiguities, which
+// can make two external auditors parse different proof identities. The exact
+// immutable signed-QC archive is canonical because writePublicEvidence uses
+// the same struct serializer. This is format hardening, not signer custody.
+func decodeEvidenceCanonical(raw []byte, target *evidence) error {
+	if target == nil || len(raw) == 0 || len(raw) > 1<<20 {
+		return errLab
+	}
+	var candidate evidence
+	if err := json.Unmarshal(raw, &candidate); err != nil {
+		return errLab
+	}
+	if !bytes.Equal(raw, encodeJSON(candidate)) {
+		return errLab
+	}
+	*target = candidate
+	return nil
+}
+
 func configureService(g genesis.Config, set v2consensus.ValidatorSet, anchor genesis.TrustAnchor, key *ecdsa.PrivateKey, transport *p2p.Node, dir string) (*v2node.Service, *v2consensus.DurableSigningGuard, error) {
 	if transport == nil || key == nil || dir == "" {
 		return nil, nil, errLab
@@ -829,10 +850,8 @@ func execute(args []string) error {
 			return errLab
 		}
 		var e evidence
-		if err := json.Unmarshal(raw, &e); err != nil {
-			return err
-		}
-		if e.Challenge != c || verifyEvidence(e) != nil {
+		if decodeEvidenceCanonical(raw, &e) != nil ||
+			e.Challenge != c || verifyEvidence(e) != nil {
 			return errLab
 		}
 		fmt.Println("ZEPHYR_INDEPENDENT_TWO_REAL_V2_BLOCKS_VERIFIED=PASS")
