@@ -207,3 +207,92 @@ jobs:
             public-mixed-gh-${{ matrix.host }}/mixed-roster-summary.json
           if-no-files-found: error
           retention-days: 10
+      - name: Start ONE independently journaled protected V2 process per GH VM, plus nonvoting observer on c
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "peer-share-$ZEPHYR_HOST"
+          python3 scripts/v2-mixed-provider-network.py launch \
+            --host "$ZEPHYR_HOST" --work "$ZEPHYR_PRIVATE_ROOT" \
+            --validator "$RUNNER_TEMP/v2-lab-validator" --observer "$RUNNER_TEMP/v2-observer" \
+            --ssh-known-hosts "$RUNNER_TEMP/zephyr-relay-known-hosts" \
+            --rendezvous "peer-share-$ZEPHYR_HOST/peers.json" \
+            --evidence "$ZEPHYR_PUBLIC_ROOT"
+      - name: Publish actual GH VM authenticated Noise WSS PeerIDs and source/run-pinned rendezvous
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-ready-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: peer-share-${{ matrix.host }}/peers.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Require 3 GH VM Noise WSS ready peers and one ACTUAL live Fly VM signer WSS ready
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ZEPHYR_PRIVATE_ROOT/peers"
+          cp "peer-share-$ZEPHYR_HOST/peers.json" \
+             "$ZEPHYR_PRIVATE_ROOT/peers/peer-$ZEPHYR_HOST.json"
+          pids=()
+          for other in a b c; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            bash scripts/v2-mixed-artifact.sh "v2-mixed-ready-$other-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/peer-down-$other" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          for other in a b c; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            cp "$ZEPHYR_PRIVATE_ROOT/peer-down-$other/peers.json" \
+              "$ZEPHYR_PRIVATE_ROOT/peers/peer-$other.json"
+          done
+          if [[ "$ZEPHYR_HOST" == "a" ]]; then
+            python3 - <<'PY'
+          import os,sys,time
+          from pathlib import Path
+          p=Path(os.environ["ZEPHYR_PRIVATE_ROOT"])/"gateway"/"fly-ready.json"
+          for _ in range(460):
+              if p.is_file() and p.stat().st_size>100:sys.exit(0)
+              time.sleep(1)
+          raise SystemExit("real Fly signer never posted its WSS Noise peer")
+          PY
+            python3 scripts/v2-mixed-gh-coordinator.py peers \
+              --work "$ZEPHYR_PRIVATE_ROOT" --public "$ZEPHYR_PUBLIC_ROOT" \
+              --peer-dir "$ZEPHYR_PRIVATE_ROOT/peers"
+            cp "$ZEPHYR_PRIVATE_ROOT/gateway/fly-ready.json" \
+              "$ZEPHYR_PRIVATE_ROOT/peers/peer-d.json"
+          else
+            bash scripts/v2-mixed-artifact.sh "v2-mixed-fly-ready-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/fly-ready-down"
+            cp "$ZEPHYR_PRIVATE_ROOT/fly-ready-down/fly-ready.json" \
+              "$ZEPHYR_PRIVATE_ROOT/peers/peer-d.json"
+          fi
+          echo 'PASS: three GH VM Noise identities and actual Fly peer ID are source/run bound.'
+      - name: Publish independently Fly API-matched live signer WSS peer identity from GH a relay
+        if: matrix.host == 'a'
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-fly-ready-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-mixed-gh-a/fly-ready.json
+          if-no-files-found: error
+          retention-days: 10
+      - name: Authenticate cross-provider libp2p Noise WSS peers and nonvoting observer on GH c
+        shell: bash
+        run: |
+          set -euo pipefail
+          remotes=()
+          for host in a b c d;do
+            [[ "$host" == "$ZEPHYR_HOST" ]] && continue
+            remotes+=(--remote-rendezvous "$ZEPHYR_PRIVATE_ROOT/peers/peer-$host.json")
+          done
+          mkdir -p "connected-share-$ZEPHYR_HOST"
+          python3 scripts/v2-mixed-provider-network.py connect \
+            --host "$ZEPHYR_HOST" --work "$ZEPHYR_PRIVATE_ROOT" \
+            --local-rendezvous "peer-share-$ZEPHYR_HOST/peers.json" \
+            "${remotes[@]}" --connected "connected-share-$ZEPHYR_HOST/connected.json"
+      - name: Publish independently authenticated GH VM all-five-peer Noise WSS connections
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-connected-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: connected-share-${{ matrix.host }}/connected.json
+          if-no-files-found: error
+          retention-days: 10
