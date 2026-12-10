@@ -32,7 +32,9 @@ At current active epoch E and height H:
   checking the **next** block, height H+1, in epoch E+1.
 - The following header must commit to the prior header hash, carry the new
   epoch and new trusted roster root, and present >2/3 **new-roster** ML-DSA
-  votes. It cannot retroactively vote for block H.
+  votes. It cannot retroactively vote for block H. A proof ending on
+  the old-roster transition block is rejected until at least one signed
+  new-epoch H+1 header is independently verified.
 - Every height is contiguous; the parent hash, epoch and currently active
   root are checked against the previous verified checkpoint. The final
   *hash, height, next-block epoch and root* must all equal an **independently
