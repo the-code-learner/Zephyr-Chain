@@ -389,7 +389,19 @@ func TestV3FencedSignerCASFailureUncertainAckAndStaleReadback(t *testing.T) {
 	ctx := context.Background()
 	target, _ := f.blocks[0].Signed.Header.Commitment()
 	s, j := testFencedSigner(t, f.validatorA[0], f.network, 7, 10)
+	// A temporary remote journal read outage MUST fail closed; unlike
+	// a fresh local in-memory lock, it must never bootstrap new state.
 	j.mu.Lock()
+	j.loadFailures = true
+	j.mu.Unlock()
+	if _, err := s.SignPrevote(ctx, 2, target); !errors.Is(err, ErrExperimentalFencing) {
+		t.Fatalf("remote journal read outage bypassed fence: %v", err)
+	}
+	j.mu.Lock()
+	j.loadFailures = false
+	if j.entries[string(s.publicKey)].Revision != 1 {
+		t.Fatal("remote read outage modified the high-water journal")
+	}
 	j.disableCAS = true
 	j.mu.Unlock()
 	if _, err := s.SignPrevote(ctx, 2, target); !errors.Is(err, ErrExperimentalFencing) {
