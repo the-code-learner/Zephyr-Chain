@@ -67,6 +67,7 @@ function prepareCommand(job,app){
      !/^[1-9][0-9]{0,17}$/.test(String(job.runID))||
      !/^[1-9][0-9]{0,6}$/.test(String(job.runAttempt))||
      !/^[a-z0-9-]{4,80}\.tunnl\.gg$/.test(job.relayHost)||
+     !VERSION.test(job.workerVersion||'')||
      !/^zephyr-v2-mixed-[0-9]+-[a-f0-9]{8}$/.test(app))
     return null;
   return 'set -eu; export PATH=/usr/local/go/bin:$PATH; export GOTOOLCHAIN=local; '+
@@ -80,7 +81,7 @@ function prepareCommand(job,app){
     '--source-sha '+job.sourceSHA+
     ' --run-id '+job.runID+' --run-attempt '+job.runAttempt+
     ' --nonce '+job.nonce+' --relay-host '+job.relayHost+
-    ' --fly-app '+app;
+    ' --fly-app '+app+' --worker-version '+job.workerVersion;
 }
 function machinePayload(job,app){
   const cmd=prepareCommand(job,app);
@@ -194,7 +195,8 @@ async function issueMachine(env,row,rv,{now=Date.now(),fetcher=fetch}={}){
     "WHERE state IN ('CREATING_APP','APP_CREATED','RUNNING','CLEANUP_PENDING')")).first();
   if(Number(other?.n)>0)return fixed('WAIT_PRIOR_ZEPHYR_FLY_FINALITY_CLEANUP');
   const job={sourceSHA:row.source_sha,runID:row.run_id,
-    runAttempt:row.run_attempt,nonce:row.nonce,relayHost:rv.relay_host};
+    runAttempt:row.run_attempt,nonce:row.nonce,
+    workerVersion:row.worker_version,relayHost:rv.relay_host};
   const vm=machinePayload(job,row.app_name);
   if(!vm)return fixed('INVALID_FLY_GUEST_LAUNCH_ARGUMENTS');
   const claimStmt=await database(env,
