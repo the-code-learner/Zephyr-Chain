@@ -44,7 +44,7 @@ class RepositoryBoundaryAuditTests(unittest.TestCase):
         self.assertFalse(first["mainnet_authorized"])
         item = next(i for i in first["files"] if i["path"] == "SECURITY.md")
         self.assertEqual(item["sha256"], hashlib.sha256(self.files["SECURITY.md"].encode()).hexdigest())
-        self.assertGreater(first["source_risk_indicators"]["ed25519_mentions"]["count"], -1) if "ed25519_mentions" in first["source_risk_indicators"] else None
+        self.assertEqual(first["category_counts"]["go_source"], 2)
 
     def test_classical_key_import_is_allowed_in_v2_and_adversarial_test_only(self) -> None:
         self.assertEqual(self.scan()["policy_violations"], [])
