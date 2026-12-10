@@ -53,6 +53,7 @@ is temporarily still required for ancestry and **is not a
 new production third consensus phase**. Stronger source
 evidence does **not** close the BFT mainnet P0 #290.
 See [V3 two-phase safety boundary](v3-pq-two-phase-lock-boundary.md).
+An opt-in V3 research-only [phase-only executed ancestry verifier](v3-pq-phase-only-executed-boundary.md) now checks BOTH real ML-DSA phase QCs directly, ordered executed state and H+1 old-to-new committee lineage without an additional ordinary ZQC3. This removes a redundant certificate dependency but **does not** provide live BFT consensus, signed-finality WAL recovery, globally fenced keys, independent genesis or mainnet authority. Exact-head tests are required. **NO-GO**.
 
 The V3 standalone module additionally contains a source-only
 `ZSJ3` canonical hash-chained PREVOTE/PRECOMMIT signing journal,

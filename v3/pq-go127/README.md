@@ -64,6 +64,18 @@ and 4,096 total signatures. These are source-only cryptographic checks,
 **not a runtime BFT commit rule**. See the [security boundary and negative
 test cases](../../docs/v3-pq-signed-chain-boundary.md).
 
+## Experimental phase-only executed ancestry (NO live BFT)
+
+The opt-in `VerifyPinnedExperimentalPhaseOnlyExecutedChain` accepts exact
+externally trusted parent/tip block and accounts-state roots, real
+ML-DSA-65 PREVOTE+PRECOMMIT QCs and OLD-roster H / NEW-roster H+1
+signed handovers, then replays every ordered signed transfer. Unlike
+the earlier three-certificate research proof, the new proof type has
+**no generic-vote ZQC3 field**. It is an offline necessary cryptographic
+condition and NOT a live BFT commit rule, validator lock/unlock protocol,
+durable remote signing backend, trusted production genesis or mainnet GO.
+See [phase-only threat boundary](../../docs/v3-pq-phase-only-executed-boundary.md).
+
 ## Experimental remote-CAS-before-sign journal (NO production backend)
 
 The `ZSJ3` `ExperimentalSigningJournalEntry` is a canonical, fixed-width,
