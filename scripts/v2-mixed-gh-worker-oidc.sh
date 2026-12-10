@@ -24,8 +24,8 @@ case "$action" in start|status|cleanup);; *) exit 2;; esac
   echo 'GitHub OIDC environment untrusted/unavailable; no Fly launch' >&2
   exit 2
 }
-worker='https://postmaster-v10-kaggle-autolaunch.partnerships-536.workers.dev'
-case "$worker" in https://postmaster-v10-kaggle-autolaunch.partnerships-536.workers.dev);; *) exit 2;; esac
+worker='https://zephyr-v2-mixed-oidc-gateway.partnerships-536.workers.dev'
+case "$worker" in https://zephyr-v2-mixed-oidc-gateway.partnerships-536.workers.dev);; *) exit 2;; esac
 umask 077
 dir="$(dirname "$outfile")"
 mkdir -p "$dir"
