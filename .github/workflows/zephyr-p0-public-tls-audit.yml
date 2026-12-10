@@ -1,9 +1,9 @@
-name: Zephyr P0 weekly external HTTPS PQ-hybrid and CA chain audit
+name: Zephyr P0 daily external HTTPS PQ-hybrid and CA chain audit
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: '21 05 * * 1'
+    - cron: '21 05 * * *'
 
 permissions:
   contents: read
@@ -36,5 +36,7 @@ jobs:
         run: |
           echo 'Any P-256 leaf or CA, system CA verification failure, or non-hybrid negotiation fails by design.'
           echo 'This checks only GitHub runner -> Cloudflare edge, not PQ authentication, origin, libp2p, signer custody or mainnet readiness.'
-          echo 'A managed workers.dev certificate can only be rotated by Cloudflare or moved to an approved separately verified custom domain.'
+          echo 'A managed workers.dev certificate can only be rotated by Cloudflare or moved to an approved separately verified Zephyr-specific custom domain.'
+          echo 'P0 #292 keeps mainnet BLOCKED even if P-256 rotation eventually succeeds: visitor-edge PQ server authentication is not yet demonstrated.'
+          echo 'NSA CNSA 2.0 ML-DSA-87/ML-KEM-1024 is not established by this ML-DSA-65 / X25519MLKEM768 NIST experiment.'
           echo 'No Cloudflare settings, CORTEX records, tokens, Fly machines, D1, or production endpoints were changed.'
