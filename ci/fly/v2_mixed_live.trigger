@@ -1,0 +1,8 @@
+Zephyr Chain V2 P0 ONE-SHOT physical multi-provider laboratory
+Target: three separate GitHub Actions VM P-256 signing processes, plus one actual Fly Machine P-256 signer started by the source/run-pinned Cloudflare Worker OIDC path.
+Fly is restricted to Zephyr-owned prefix, one active app, max 660 seconds, auto_destroy; repo has no Fly/Cloudflare secrets.
+GitHub workflow: .github/workflows/v2-mixed-gh-fly-live.yml
+Operator: experimental devnet only, CORTEX not modified, mainnet NO-GO.
+Gate: Cloudflare Worker version 9cf5ecbf-4a44-4681-9de7-a832e1b13bdc, D1 id=1 approved exact.
+Acceptance: 4 separate VMs and four real P-256 votes on two parent-linked V2 QCs independently verified by fifth GH runner; cleanup Fly API GET404.
+Previous source commit: 2a1e74202332a32f4ec7cda73407fa94c1cfc26b.
