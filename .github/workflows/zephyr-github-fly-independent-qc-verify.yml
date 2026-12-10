@@ -1,0 +1,229 @@
+name: Zephyr GitHub-Fly independent signed QC artifact verification
+
+on:
+  push:
+    branches:
+      - test/fly-cross-provider-independent-proof-20261210
+    paths:
+      - 'ci/fly/launch_independent_finality_verify.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: zephyr-gh-fly-independent-qc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  independently-reverify-two-provider-finality:
+    name: Fresh runner verifies signed V2 QCs and hostile mutations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      PROOF_SOURCE_SHA: 67dbe861eb21e21f5773a6caafd7034132dfe93b
+      PROOF_RUN_ID: '48416791470'
+      PROOF_ARTIFACT_ID: '16340003246'
+      PROOF_ARTIFACT_NAME: zephyr-v2-cross-provider-real-blocks-48416791470-server
+      PROOF_ARTIFACT_DIGEST: sha256:0340ce80b32b7690c1625a00856663746d5858cc6cd2a7dd926aba5aa11d6448
+      PROOF_NONCE: 85a757eb92551945788b5d6c4502a8e9
+      PROOF_PEER_ID: 12D3KooWD91R67LKvWzYuGufA8yK2NK5mCu9Y4oku8ibeTTXPYrM
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout the EXACT historical signed V2 verifier source commit
+        uses: actions/checkout@v6
+        with:
+          ref: 67dbe861eb21e21f5773a6caafd7034132dfe93b
+          persist-credentials: false
+      - name: Check immutable source and Go toolchain
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Require independent GitHub provider and artifact provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PROOF_SOURCE_SHA"
+          test "$PROOF_RUN_ID" = "48416791470"
+          test "$PROOF_ARTIFACT_ID" = "16340003246"
+          metadata="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$PROOF_ARTIFACT_ID")"
+          echo "$metadata" | jq -e \
+            --arg name "$PROOF_ARTIFACT_NAME" \
+            --arg digest "$PROOF_ARTIFACT_DIGEST" \
+            --argjson run "$PROOF_RUN_ID" \
+            '.name == $name and .digest == $digest and .expired == false and
+             (.workflow_run.id == $run) and (.size_in_bytes > 1000) and
+             (.size_in_bytes < 200000)' >/dev/null
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PROOF_RUN_ID")"
+          echo "$run" | jq -e --arg sha "$PROOF_SOURCE_SHA" \
+            '.head_sha == $sha and .status == "completed" and
+             .conclusion == "success" and
+             .name == "Zephyr GitHub-Fly V2 REAL empty-block WSS SERVER (lab only)"' >/dev/null
+          mkdir -p "$RUNNER_TEMP/zephyr-fly-cert"
+          gh run download "$PROOF_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "$PROOF_ARTIFACT_NAME" \
+            --dir "$RUNNER_TEMP/zephyr-fly-cert"
+          evidence="$RUNNER_TEMP/zephyr-fly-cert/server.json"
+          test -f "$evidence"
+          test ! -L "$evidence"
+          test "$(find "$RUNNER_TEMP/zephyr-fly-cert" -type f | wc -l)" -eq 1
+          test "$(stat -c '%s' "$evidence")" -lt 1048576
+          jq -e \
+            --arg sha "$PROOF_SOURCE_SHA" \
+            --arg nonce "$PROOF_NONCE" \
+            --arg server "$PROOF_PEER_ID" \
+            --argjson run "$PROOF_RUN_ID" \
+            '.kind == "ZEPHYR_V2_CROSS_PROVIDER_REAL_EMPTY_BLOCK_FINALITY_LAB_V1" and
+             .challenge.run_sha == $sha and
+             .challenge.run_id == $run and
+             .challenge.nonce == $nonce and
+             .server_peer_id == $server and
+             .client_peer_id != .server_peer_id and
+             .actual_finalized_blocks == 2 and
+             .height_one.Header.Height == 1 and
+             .height_two.Header.Height == 2 and
+             (.height_one.Certificate.Votes | length) == 2 and
+             (.height_two.Certificate.Votes | length) == 2 and
+             .no_quorum_verified == true and
+             .independent_operator_custody == false and
+             .durable_block_recovery_proven == false' "$evidence" >/dev/null
+          echo "GitHub run, artifact, immutable source and two-provider receipt identities pinned."
+
+      - name: Fresh build of exact-source independent Go cryptographic verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./cmd/v2-cross-provider-fly-finality \
+            -run '^TestIndependentRealV2ProofRefusesSyntheticAndTamperedAttributes$' -count=1 -timeout=90s
+          CGO_ENABLED=0 go build -trimpath \
+            -o "$RUNNER_TEMP/zephyr-fly-independent-v2-verify" \
+            ./cmd/v2-cross-provider-fly-finality
+          test -s "$RUNNER_TEMP/zephyr-fly-independent-v2-verify"
+
+      - name: Independently reverify TWO real signed V2 heights and reject forged certificates
+        shell: bash
+        run: |
+          set -euo pipefail
+          verifier="$RUNNER_TEMP/zephyr-fly-independent-v2-verify"
+          original="$RUNNER_TEMP/zephyr-fly-cert/server.json"
+          "$verifier" -acknowledge-lab-only -role verify \
+            -run-sha "$PROOF_SOURCE_SHA" -run-id "$PROOF_RUN_ID" \
+            -nonce "$PROOF_NONCE" -evidence "$original" \
+            | tee "$RUNNER_TEMP/zephyr-fly-verify.log"
+          grep -Fx 'ZEPHYR_INDEPENDENT_TWO_REAL_V2_BLOCKS_VERIFIED=PASS' \
+            "$RUNNER_TEMP/zephyr-fly-verify.log"
+          export ORIGINAL_EVIDENCE="$original"
+          python3 - <<'PY'
+          import copy
+          import json
+          import os
+          from pathlib import Path
+          proof = json.loads(Path(os.environ["ORIGINAL_EVIDENCE"]).read_text())
+          mutations = {}
+          bad_vote = copy.deepcopy(proof)
+          bad_vote["height_two"]["Certificate"]["Votes"] = bad_vote["height_two"]["Certificate"]["Votes"][:1]
+          mutations["forged-minority-certificate"] = bad_vote
+          bad_parent = copy.deepcopy(proof)
+          bad_parent["height_two"]["Header"]["ParentHash"] = [0] * 32
+          mutations["forged-parent-hash"] = bad_parent
+          wrong_source = copy.deepcopy(proof)
+          wrong_source["challenge"]["run_sha"] = "0" * 40
+          mutations["forged-github-source"] = wrong_source
+          changed_sig = copy.deepcopy(proof)
+          changed_sig["height_one"]["Certificate"]["Votes"][0]["Signature"] = "AA=="
+          mutations["tampered-p256-signature"] = changed_sig
+          for name, value in mutations.items():
+              Path(os.environ["RUNNER_TEMP"], name + ".json").write_text(
+                  json.dumps(value, separators=(",", ":"), sort_keys=True))
+          PY
+          for mutation in forged-minority-certificate forged-parent-hash \
+                          forged-github-source tampered-p256-signature; do
+            if "$verifier" -acknowledge-lab-only -role verify \
+              -run-sha "$PROOF_SOURCE_SHA" -run-id "$PROOF_RUN_ID" \
+              -nonce "$PROOF_NONCE" \
+              -evidence "$RUNNER_TEMP/$mutation.json"; then
+              echo "::error::V2 cryptographic verifier accepted $mutation"
+              exit 1
+            fi
+          done
+          echo 'ZEPHYR_GITHUB_FLY_FRESH_RUNNER_SIGNED_QC_VERIFIED=PASS'
+          echo 'Proves two-provider ephemeral lab only; NOT independent operator custody or mainnet GO.'
+      - name: Preserve only public verifier summary (no keys or secrets)
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: zephyr-github-fly-independent-qc-reverification
+          path: ${{ runner.temp }}/zephyr-fly-verify.log
+          if-no-files-found: warn
+          retention-days: 30
+
+  archive-public-signed-qc:
+    name: Store byte-identical public signed QC proof in review branch
+    needs: independently-reverify-two-provider-finality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PROOF_RUN_ID: '48416791470'
+      PROOF_ARTIFACT_ID: '16340003246'
+      PROOF_ARTIFACT_NAME: zephyr-v2-cross-provider-real-blocks-48416791470-server
+      PROOF_ARTIFACT_SHA256: 0340ce80b32b7690c1625a00856663746d5858cc6cd2a7dd926aba5aa11d6448
+      PROOF_JSON_SHA256: ef25269eba01d03a483cd8d1b109e4e1c69cf1e62ddb85fa5bfb55f1246d86df
+      PROOF_JSON_PATH: docs/evidence/zephyr-github-fly-v2-finality-48416791470.json
+    steps:
+      - name: Require only the experimental audit branch; no mainnet or CORTEX writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "test/fly-cross-provider-independent-proof-20261210"
+          test "$GITHUB_EVENT_NAME" = "push"
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PROOF_RUN_ID")"
+          echo "$run" | jq -e \
+            '.status == "completed" and .conclusion == "success" and
+             .head_sha == "67dbe861eb21e21f5773a6caafd7034132dfe93b"' >/dev/null
+          metadata="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$PROOF_ARTIFACT_ID")"
+          echo "$metadata" | jq -e \
+            --arg name "$PROOF_ARTIFACT_NAME" \
+            --arg digest "sha256:$PROOF_ARTIFACT_SHA256" \
+            --argjson run "$PROOF_RUN_ID" \
+            '.name == $name and .digest == $digest and .expired == false and
+             .workflow_run.id == $run' >/dev/null
+
+      - name: Archive unchanged verified artifact content; GitHub content write ONLY
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/zephyr-fly-archive"
+          gh run download "$PROOF_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "$PROOF_ARTIFACT_NAME" --dir "$RUNNER_TEMP/zephyr-fly-archive"
+          evidence="$RUNNER_TEMP/zephyr-fly-archive/server.json"
+          test -f "$evidence"
+          test ! -L "$evidence"
+          test "$(stat -c '%s' "$evidence")" -eq 8109
+          echo "$PROOF_JSON_SHA256  $evidence" | sha256sum --check
+          test "$(find "$RUNNER_TEMP/zephyr-fly-archive" -type f | wc -l)" -eq 1
+          jq -e \
+            '.challenge.run_sha == "67dbe861eb21e21f5773a6caafd7034132dfe93b" and
+             .challenge.run_id == 48416791470 and
+             .challenge.nonce == "85a757eb92551945788b5d6c4502a8e9" and
+             .status == "PASS" and
+             .actual_finalized_blocks == 2 and
+             .no_quorum_verified == true and
+             .independent_operator_custody == false' "$evidence" >/dev/null
+          # Missing sha intentionally prevents overwrite of any existing
+          # file. The source archive is public signed proof only, no keys.
+          payload="$(base64 -w0 "$evidence")"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$PROOF_JSON_PATH" \
+            -f message="test(fly): preserve exact publicly signed GitHub-Fly V2 QC proof" \
+            -f branch="$GITHUB_REF_NAME" \
+            -f content="$payload" > "$RUNNER_TEMP/zephyr-fly-archive/write.json"
+          jq -e '.content.path == "docs/evidence/zephyr-github-fly-v2-finality-48416791470.json" and
+                 .commit.sha != null' "$RUNNER_TEMP/zephyr-fly-archive/write.json" >/dev/null
+          # The evidence SHA-256 is fixed independently of git object SHA.
+          echo 'ZEPHYR_GITHUB_FLY_PUBLIC_SIGNED_QC_ARCHIVED=PASS'

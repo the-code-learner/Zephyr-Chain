@@ -1,0 +1,109 @@
+name: Zephyr V2 archived GitHub-Fly signed QC offline regression
+
+on:
+  pull_request:
+    paths:
+      - 'docs/evidence/zephyr-github-fly-v2-finality-48416791470.json'
+      - '.github/workflows/zephyr-github-fly-archived-qc-offline.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'docs/evidence/zephyr-github-fly-v2-finality-48416791470.json'
+      - '.github/workflows/zephyr-github-fly-archived-qc-offline.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-permanently-archived-v2-qc:
+    name: Independently reverify permanent two-provider V2 signed QC proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      PINNED_SHA: 67dbe861eb21e21f5773a6caafd7034132dfe93b
+      PINNED_RUN: '48416791470'
+      PINNED_NONCE: 85a757eb92551945788b5d6c4502a8e9
+      PROOF_REL: docs/evidence/zephyr-github-fly-v2-finality-48416791470.json
+      PROOF_RAW_SHA256: ef25269eba01d03a483cd8d1b109e4e1c69cf1e62ddb85fa5bfb55f1246d86df
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require immutable source-agnostic archived evidence bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f "$PROOF_REL"
+          test ! -L "$PROOF_REL"
+          test "$(stat -c '%s' "$PROOF_REL")" -eq 8109
+          echo "$PROOF_RAW_SHA256  $PROOF_REL" | sha256sum --check
+          jq -e --arg sha "$PINNED_SHA" --arg nonce "$PINNED_NONCE" \
+            --argjson run "$PINNED_RUN" \
+            '.status == "PASS" and
+             .challenge.run_sha == $sha and .challenge.run_id == $run and
+             .challenge.nonce == $nonce and
+             .actual_finalized_blocks == 2 and
+             .no_quorum_verified == true and
+             .height_one.Header.Height == 1 and
+             .height_two.Header.Height == 2 and
+             (.height_one.Certificate.Votes | length) == 2 and
+             (.height_two.Certificate.Votes | length) == 2 and
+             .server_peer_id != .client_peer_id and
+             .independent_operator_custody == false and
+             .durable_block_recovery_proven == false' "$PROOF_REL" >/dev/null
+      - name: Fetch ONLY the original immutably reviewed Go V2 verifier source
+        uses: actions/checkout@v6
+        with:
+          repository: the-code-learner/Zephyr-Chain
+          ref: 67dbe861eb21e21f5773a6caafd7034132dfe93b
+          path: original-source
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: original-source/go.mod
+          cache: false
+      - name: Cryptographically verify both original signed certificates and refuse corruption
+        shell: bash
+        working-directory: original-source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PINNED_SHA"
+          CGO_ENABLED=0 go build -trimpath \
+            -o "$RUNNER_TEMP/zephyr-archived-qc-verify" ./cmd/v2-cross-provider-fly-finality
+          verifier="$RUNNER_TEMP/zephyr-archived-qc-verify"
+          archive="$GITHUB_WORKSPACE/$PROOF_REL"
+          "$verifier" -acknowledge-lab-only -role verify \
+            -run-sha "$PINNED_SHA" -run-id "$PINNED_RUN" -nonce "$PINNED_NONCE" \
+            -evidence "$archive"
+          export SOURCE_ARCHIVED_QC="$archive"
+          python3 - <<'PY'
+          import copy, json, os
+          from pathlib import Path
+          blob=json.loads(Path(os.environ["SOURCE_ARCHIVED_QC"]).read_text())
+          bad={}
+          single_vote=copy.deepcopy(blob)
+          single_vote["height_one"]["Certificate"]["Votes"] = single_vote["height_one"]["Certificate"]["Votes"][:1]
+          bad["minority"]=single_vote
+          parent=copy.deepcopy(blob)
+          parent["height_two"]["Header"]["ParentHash"]=[0]*32
+          bad["parent"]=parent
+          signature=copy.deepcopy(blob)
+          signature["height_two"]["Certificate"]["Votes"][0]["Signature"]="AA=="
+          bad["signature"]=signature
+          for name, value in bad.items():
+              Path(os.environ["RUNNER_TEMP"], "forged-"+name+".json").write_text(
+                  json.dumps(value, separators=(",", ":"), sort_keys=True))
+          PY
+          for name in minority parent signature; do
+            if "$verifier" -acknowledge-lab-only -role verify \
+              -run-sha "$PINNED_SHA" -run-id "$PINNED_RUN" \
+              -nonce "$PINNED_NONCE" \
+              -evidence "$RUNNER_TEMP/forged-$name.json"; then
+              echo "::error::Archived cryptographic proof accepted tampering: $name"
+              exit 1
+            fi
+          done
+          echo 'ZEPHYR_V2_GITHUB_FLY_ARCHIVED_QC_OFFLINE_CRYPTO_VERIFIED=PASS'
+          echo 'Public signed two-height cross-provider lab only; mainnet NO-GO.'
