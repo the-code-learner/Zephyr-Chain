@@ -43,6 +43,16 @@ jobs:
         run: go test -race -count=2 ./... -timeout=8m
       - name: Bounded canonical V3 wire fuzz corpus
         run: go test ./pqwire -run '^$' -fuzz '^FuzzV3WireCanonicalRoundTrip$' -fuzztime=15s -parallel=2 -timeout=90s
+      - name: Bounded canonical indexed PQ certificate fuzz corpus
+        run: go test ./pqwire -run '^
+        run: |
+          echo 'ML-DSA-65 source regression is NOT V3 production QC finality, key custody, or mainnet GO.'
+          echo 'Classical V2 app remains separate; no CORTEX, Cloudflare or external compute mutated.'
+ -fuzz '^FuzzV3IndexedCertificateWireCanonical
+        run: |
+          echo 'ML-DSA-65 source regression is NOT V3 production QC finality, key custody, or mainnet GO.'
+          echo 'Classical V2 app remains separate; no CORTEX, Cloudflare or external compute mutated.'
+ -fuzztime=15s -parallel=2 -timeout=90s
       - name: Scope remains source-level preproduction
         run: |
           echo 'ML-DSA-65 source regression is NOT V3 production QC finality, key custody, or mainnet GO.'
