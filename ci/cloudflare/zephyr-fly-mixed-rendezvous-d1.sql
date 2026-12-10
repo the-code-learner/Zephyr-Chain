@@ -29,3 +29,10 @@ CREATE TABLE IF NOT EXISTS compute_zephyr_fly_mixed_controller_gate_v1 (
   enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
   approved_ms INTEGER NOT NULL CHECK(approved_ms>0)
 );
+
+-- Enforce ONE Fly Machine launch lease account-wide for this Zephyr-only
+-- experiment, even across concurrently admitted distinct GitHub runs.
+-- Ephemeral VM cleanup (CLEANED) automatically releases this unique slot.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_zephyr_fly_mixed_one_active_vm
+ ON compute_zephyr_fly_mixed_v1 ((1))
+ WHERE state IN ('QUEUED','CREATING_APP','APP_CREATED','RUNNING','CLEANUP_PENDING');
