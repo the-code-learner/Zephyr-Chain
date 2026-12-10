@@ -146,7 +146,7 @@ func TestStrictRealV2PublicControlCanonicality(t *testing.T) {
 	}
 }
 
- 
+
 // The historic two-provider real signed-QC JSON is a permanent public test
 // vector; a verifier must never silently discard duplicate or unknown keys
 // or accept alternate encodings that a second auditor interprets differently.
@@ -185,12 +185,12 @@ func TestArchivedGitHubFlyRealTwoHeightEvidenceRequiresCanonicalJSON(t *testing.
 	duplicate := inject(`"status":"PASS"`,
 		`"kind":"ZEPHYR_V2_CROSS_PROVIDER_REAL_EMPTY_BLOCK_FINALITY_LAB_V1","status":"PASS"`)
 	escaped := inject(`"kind":"ZEPHYR_V2_CROSS_PROVIDER_REAL_EMPTY_BLOCK_FINALITY_LAB_V1"`,
-		`"kind":"\\u005aEPHYR_V2_CROSS_PROVIDER_REAL_EMPTY_BLOCK_FINALITY_LAB_V1"`)
+		`"kind":"\u005aEPHYR_V2_CROSS_PROVIDER_REAL_EMPTY_BLOCK_FINALITY_LAB_V1"`)
 	for name, damaged := range map[string][]byte{
 		"unknown-field":       unknown,
 		"duplicate-root-kind": duplicate,
 		"alternate-escaping":  escaped,
-		"trailing-newline":    append(append([]byte(nil), raw...), '\\n'),
+		"trailing-newline":    append(append([]byte(nil), raw...), '\n'),
 		"leading-whitespace":  append([]byte(" "), raw...),
 		"trailing-json":       append(append([]byte(nil), raw...), []byte("{}")...),
 		"noncanonical-fields": inject(`"status":"PASS","scope":`,
