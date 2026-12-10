@@ -28,7 +28,8 @@ export default {
          url.search||url.hash)
         return reject(404,'ZEPHYR_INGRESS_ROUTE_NOT_FOUND');
       const auth=request.headers.get('authorization')||'';
-      if(!/^Bearer [A-Za-z0-9._-]{200,14000}$/.test(auth))
+      if(auth.length<200||auth.length>14000||
+         !/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(auth))
         return reject(401,'ZEPHYR_INGRESS_OIDC_REQUIRED');
       const contentType=request.headers.get('content-type')||'';
       if(contentType.toLowerCase().split(';')[0].trim()!=='application/json')
@@ -38,11 +39,30 @@ export default {
         return reject(413,'ZEPHYR_INGRESS_SIZE_LIMIT');
       if(!env?.ZEPHYR_FLY_INTERNAL?.fetch)
         return reject(503,'ZEPHYR_PRIVATE_SERVICE_BINDING_UNAVAILABLE');
-      // Internal service bindings work even when the target's workers.dev
-      // hostname is DISABLED. The original CORTEX Worker default 404 stays
-      // publicly unexposed; source/run/nonce/actual Fly API guards remain there.
-      const internal=new Request(
-        'https://zephyr-v2-internal.invalid'+url.pathname,request);
+      // Read at most 2048 bytes, even if Transfer-Encoding was chunked and
+      // Content-Length is absent/untrusted. No large body can enter CORTEX.
+      const reader=request.body?.getReader();
+      if(!reader)return reject(400,'ZEPHYR_INGRESS_MISSING_BODY');
+      const chunks=[];
+      let total=0;
+      for(;;){
+        const {done,value}=await reader.read();
+        if(done)break;
+        total+=value.byteLength;
+        if(total>2048){await reader.cancel();return reject(413,'ZEPHYR_INGRESS_SIZE_LIMIT');}
+        chunks.push(value);
+      }
+      const bytes=new Uint8Array(total);
+      let offset=0;
+      for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+      const headers=new Headers(request.headers);
+      headers.delete('host');
+      headers.delete('content-length');
+      // Private service binding still works when target Worker workers.dev
+      // is DISABLED: CORTEX is not exposed as a public endpoint.
+      const internal=new Request('https://zephyr-v2-internal.invalid'+url.pathname,{
+        method:'POST',headers,body:bytes,
+      });
       return await env.ZEPHYR_FLY_INTERNAL.fetch(internal);
     } catch {
       return reject(503,'ZEPHYR_PRIVATE_SERVICE_CALL_DENIED');
