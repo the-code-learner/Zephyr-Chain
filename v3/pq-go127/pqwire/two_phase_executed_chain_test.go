@@ -1,6 +1,7 @@
 package pqwire
 
 import (
+	"bytes"
 	"crypto/mldsa"
 	"errors"
 	"testing"
