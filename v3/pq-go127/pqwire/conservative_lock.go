@@ -14,18 +14,18 @@ var ErrExperimentalLock = errors.New("unsafe or replayed experimental BFT signin
 // state and THEN sign, all under a single exclusive operator identity.
 // Never let an untrusted peer provide or reset this state.
 type ExperimentalConservativeLock struct {
-	Network              [32]byte
-	Epoch                uint64
-	Height               uint64
-	HasPrevote            bool
-	LastPrevoteRound      uint64
-	LastPrevoteTarget     [32]byte
-	HasPrecommit          bool
-	LastPrecommitRound    uint64
-	LastPrecommitTarget   [32]byte
-	Locked                bool
-	LockedRound           uint64
-	LockedTarget          [32]byte
+	Network             [32]byte
+	Epoch               uint64
+	Height              uint64
+	HasPrevote          bool
+	LastPrevoteRound    uint64
+	LastPrevoteTarget   [32]byte
+	HasPrecommit        bool
+	LastPrecommitRound  uint64
+	LastPrecommitTarget [32]byte
+	Locked              bool
+	LockedRound         uint64
+	LockedTarget        [32]byte
 }
 
 // NewExperimentalConservativeLock creates a new in-memory height context.
