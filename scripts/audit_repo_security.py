@@ -143,7 +143,7 @@ def main() -> int:
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
         args.json_out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"ZEHPYR source inventory: {report['tracked_files']} tracked paths; "
+    print(f"ZEPHYR source inventory: {report['tracked_files']} tracked paths; "
           f"{report['category_counts']}; policy violations={len(report['policy_violations'])}; "
           "MAINNET=NO-GO")
     for item in report["policy_violations"]:
