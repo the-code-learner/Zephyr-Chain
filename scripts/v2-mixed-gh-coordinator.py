@@ -220,8 +220,10 @@ def check_height(args,height):
     else:
         required(not flyproof.exists(),"Fly cannot forge non-proposer snapshot")
     if height==1:
-        net.base.dump(gateway/"gh-phase.json",
-                      {"height":2,"done":False,"abort":False})
+        # Keep Fly at h1 until B and C have independently checked the
+        # exact four signed QC receipts and published h1-checked barriers.
+        net.base.dump(gateway/"gh-height-1-validated.json",
+                      {"height":1,"headerHash":records["a"]["headerHash"]})
     else:
         net.base.dump(gateway/"gh-phase.json",
                       {"height":2,"done":True,"abort":False})
@@ -229,9 +231,24 @@ def check_height(args,height):
           flush=True)
 
 
+
+def advance_two(args):
+    gateway=Path(args.work)/"gateway"
+    h1=net.base.load(gateway/"gh-height-1-validated.json")
+    assert h1["height"]==1 and re.fullmatch(r"[a-f0-9]{64}",h1["headerHash"])
+    for host in "bc":
+        receipt=net.base.load(Path(args.height_dir)/f"h1checked-{host}.json")
+        exact(receipt,host,"height-check")
+        assert receipt["height"]==1 and receipt["headerHash"]==h1["headerHash"]
+        assert receipt["fourProviderReceiptQuorumVerified"] is True
+    net.base.dump(gateway/"gh-phase.json",
+                  {"height":2,"done":False,"abort":False})
+    print("PASS: h2 unblocked only after Fly and ALL 3 GH VM h1 QC barriers",flush=True)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase",choices=("start","genesis","peers","connected","height1","height2"))
+    parser.add_argument("phase",choices=("start","genesis","peers","connected","height1","advance2","height2"))
     parser.add_argument("--work",required=True)
     parser.add_argument("--public",required=True)
     parser.add_argument("--ssh-known-hosts")
@@ -253,6 +270,7 @@ def main():
     elif args.phase=="peers":all_peers(args)
     elif args.phase=="connected":all_connected(args)
     elif args.phase=="height1":check_height(args,1)
+    elif args.phase=="advance2":advance_two(args)
     else:check_height(args,2)
 
 
