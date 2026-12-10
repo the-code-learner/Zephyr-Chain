@@ -96,9 +96,13 @@ func TestPQHTTPSResponseRefusesEveryClassicalRelaySubstitution(t *testing.T) {
 	reject("modified body", func(_ *HTTPSResponseChallenge, b *[]byte, _ *Evidence, _ *[]byte) { (*b)[0] ^= 1 })
 	reject("truncated body", func(_ *HTTPSResponseChallenge, b *[]byte, _ *Evidence, _ *[]byte) { *b = (*b)[:len(*b)-1] })
 	reject("empty body", func(_ *HTTPSResponseChallenge, b *[]byte, _ *Evidence, _ *[]byte) { *b = nil })
-	reject("body over size limit", func(_ *HTTPSResponseChallenge, b *[]byte, _ *Evidence, _ *[]byte) { *b = bytes.Repeat([]byte{1}, MaxHTTPSResponseBytes+1) })
+	reject("body over size limit", func(_ *HTTPSResponseChallenge, b *[]byte, _ *Evidence, _ *[]byte) {
+		*b = bytes.Repeat([]byte{1}, MaxHTTPSResponseBytes+1)
+	})
 	reject("changed hostname", func(c *HTTPSResponseChallenge, _ *[]byte, _ *Evidence, _ *[]byte) { c.Hostname = "evil.example.org" })
-	reject("uppercase hostname", func(c *HTTPSResponseChallenge, _ *[]byte, _ *Evidence, _ *[]byte) { c.Hostname = "Zephyr-v3.example.org" })
+	reject("uppercase hostname", func(c *HTTPSResponseChallenge, _ *[]byte, _ *Evidence, _ *[]byte) {
+		c.Hostname = "Zephyr-v3.example.org"
+	})
 	reject("changed route", func(c *HTTPSResponseChallenge, _ *[]byte, _ *Evidence, _ *[]byte) { c.Route = "/v3/witness" })
 	reject("path traversal", func(c *HTTPSResponseChallenge, _ *[]byte, _ *Evidence, _ *[]byte) { c.Route = "/v3/../checkpoint" })
 	reject("escaped ambiguous route", func(c *HTTPSResponseChallenge, _ *[]byte, _ *Evidence, _ *[]byte) { c.Route = "/v3/%63heckpoint" })
@@ -113,7 +117,9 @@ func TestPQHTTPSResponseRefusesEveryClassicalRelaySubstitution(t *testing.T) {
 	reject("corrupted signature", func(_ *HTTPSResponseChallenge, _ *[]byte, e *Evidence, _ *[]byte) { e.Signature[0] ^= 1 })
 	reject("ordinary vote purpose", func(_ *HTTPSResponseChallenge, _ *[]byte, e *Evidence, _ *[]byte) { e.Purpose = PurposeVote })
 	reject("witness purpose", func(_ *HTTPSResponseChallenge, _ *[]byte, e *Evidence, _ *[]byte) { e.Purpose = PurposeWitness })
-	reject("roster transition purpose", func(_ *HTTPSResponseChallenge, _ *[]byte, e *Evidence, _ *[]byte) { e.Purpose = PurposeRosterTransition })
+	reject("roster transition purpose", func(_ *HTTPSResponseChallenge, _ *[]byte, e *Evidence, _ *[]byte) {
+		e.Purpose = PurposeRosterTransition
+	})
 	reject("wrong round", func(_ *HTTPSResponseChallenge, _ *[]byte, e *Evidence, _ *[]byte) { e.Round++ })
 	reject("changed signature target", func(_ *HTTPSResponseChallenge, _ *[]byte, e *Evidence, _ *[]byte) { e.Target[0] ^= 1 })
 	// An authentic signature for another purpose is *also* invalid, even
@@ -148,7 +154,7 @@ func TestPQHTTPSResponseRejectsStatusHeadersAndNoncanonicalInput(t *testing.T) {
 		"https://zephyr-v3.example.org", "zephyr-v3.example.org:443",
 		"zephyr-v3.example.org.", "a..example.org", "-a.example.org",
 		"a-.example.org", "a_example.org", "a@b.example.org",
-		strings.Repeat("a", 64)+".example.org", "127.0.0.1",
+		strings.Repeat("a", 64) + ".example.org", "127.0.0.1",
 	} {
 		if _, err := NewExperimentalHTTPSChallenge(c.Network, c.Epoch, c.Height, host, c.Route); err == nil {
 			t.Fatalf("noncanonical or forbidden hostname %q accepted", host)
