@@ -24,6 +24,19 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Whole-tree tracked-file security inventory and strict V3 no-classical signer policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest -v scripts.test_audit_repo_security
+          python3 scripts/audit_repo_security.py --json-out "$RUNNER_TEMP/zephyr-repo-inventory.json"
+      - name: Preserve exact checkout source-boundary audit and file SHA-256 manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: zephyr-source-boundary-inventory
+          path: ${{ runner.temp }}/zephyr-repo-inventory.json
+          retention-days: 30
+          if-no-files-found: error
       - name: P0 PQ mainnet launch refusal and strict TLS hybrid certificate chain policy
         shell: bash
         run: |
