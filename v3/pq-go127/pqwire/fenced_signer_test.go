@@ -95,7 +95,8 @@ func (j *testFencedJournal) CompareAndSwap(
 		next.PreviousDigest != current.Digest ||
 		next.State.Network != current.State.Network ||
 		next.State.Epoch != current.State.Epoch ||
-		next.State.Height != current.State.Height {
+		next.State.Height != current.State.Height ||
+		experimentalMonotonicLockTransition(current.State, next.State) != nil {
 		return errTestCAS
 	}
 	j.entries[string(key)] = cloneSigningJournal(next)
