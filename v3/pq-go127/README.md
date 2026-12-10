@@ -64,6 +64,29 @@ and 4,096 total signatures. These are source-only cryptographic checks,
 **not a runtime BFT commit rule**. See the [security boundary and negative
 test cases](../../docs/v3-pq-signed-chain-boundary.md).
 
+## Experimental FIPS 204 transfers, executed state and QC-bound body roots
+
+`SignExperimentalTransfer` and `VerifyExperimentalTransferSignature`
+use REAL domain-separated ML-DSA-65 transfers, explicitly binding network,
+epoch, height, account public keys, positive amount and exact sender nonce.
+`ExperimentalAccountsRoot` canonically commits to at most 256 already
+provisioned accounts, balances and nonces; no issuance, auto-creation or fees.
+`ExecuteExperimentalTransfers` replays at most 128 ordered transactions per
+block (1024 aggregate per bounded chain) with sender/recipient membership,
+balance, nonce, signature and overflow checks, on a defensive copy.
+
+The experimental header now commits to an exact **ordered signed transfer
+body root** as well as an execution-derived state root. New
+`VerifyPinnedExperimentalExecutedBlockChain` combines genuine ML-DSA
+old-to-new QC ancestry with replay of every transaction against an
+**independently pinned parent account root AND expected final state root**.
+Real 3/4 old/new validator and user signature tests demonstrate that a
+perfectly valid supermajority signed QC can approve a *fabricated* state:
+the earlier signed-only verifier could not detect the lie, while the
+execution-aware verifier rejects it. A checked executed state root is
+still **NOT a BFT commit, production genesis or production wallet**.
+See [V3 executed-state threat boundary](../../docs/v3-pq-execution-boundary.md).
+
 ## Experimental nonce-bound PQ HTTPS response integrity
 
 `NewExperimentalHTTPSChallenge`, `SignExperimentalHTTPSResponse` and

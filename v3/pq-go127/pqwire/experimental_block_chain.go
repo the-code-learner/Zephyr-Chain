@@ -11,7 +11,7 @@ import (
 var ErrExperimentalBlockChain = errors.New("invalid or unpinned experimental PQ block/roster chain")
 
 const (
-	experimentalHeaderDomain       = "zephyr/v3/experimental/block-header/1"
+	experimentalHeaderDomain       = "zephyr/v3/experimental/block-header/2"
 	MaxExperimentalChainBlocks     = 64
 	MaxExperimentalChainSignatures = 4096
 )
@@ -22,11 +22,15 @@ const (
 // commits to exactly one OLD-quorum-approved roster change effective at
 // Height+1, after the OLD committee's signed block evidence is verified.
 type ExperimentalBlockHeader struct {
-	Network          [32]byte
-	Epoch            uint64
-	Height           uint64
-	ParentHash       [32]byte
-	StateRoot        [32]byte
+	Network    [32]byte
+	Epoch      uint64
+	Height     uint64
+	ParentHash [32]byte
+	StateRoot  [32]byte
+	// TransfersRoot commits the EXACT ordered, signed transaction body.
+	// Zero is allowed for historic header-only experimental fixtures;
+	// the executed-chain verifier requires a valid nonzero transfer root.
+	TransfersRoot    [32]byte
 	RosterRoot       [32]byte
 	TransitionDigest [32]byte
 }
@@ -52,6 +56,7 @@ func (h ExperimentalBlockHeader) Commitment() ([32]byte, error) {
 	digest.Write(n[:])
 	digest.Write(h.ParentHash[:])
 	digest.Write(h.StateRoot[:])
+	digest.Write(h.TransfersRoot[:])
 	digest.Write(h.RosterRoot[:])
 	digest.Write(h.TransitionDigest[:])
 	var out [32]byte
