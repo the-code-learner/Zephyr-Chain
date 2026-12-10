@@ -73,7 +73,11 @@ def h2_anchor(host, evidence):
 
 
 def host_fingerprint(host, work):
-    own = read(Path(work) / f"peer-{host}.json")
+    # The original GH peer public share lives outside the owner-private root;
+    # Fly d keeps its own share under its private ephemeral root.
+    path = (Path(work) / "peer-d.json" if host == "d" else
+            Path(f"peer-share-{host}") / "peers.json")
+    own = read(path)
     net.check_record(own, host, net.MODE)
     require(own.get("provider") == ("fly.io" if host == "d" else "github-actions"),
             "wrong host provider provenance")
