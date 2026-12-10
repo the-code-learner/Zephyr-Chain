@@ -171,7 +171,7 @@ class TwoProviderFaultPolicy(unittest.TestCase):
         accepted=self.gate("restarted",restarted,refused)
         self.assertEqual(accepted["phase"],"restarted")
         restarted["d"]["recoveredHistoryNotMisrepresentedAsLiveQC"]=False
-        with self.assertRaisesRegex(RuntimeError,"history"):
+        with self.assertRaisesRegex(RuntimeError,"journal replay"):
             self.gate("restarted",restarted,refused)
 
     def test_original_journal_cannot_be_claimed_reopened_on_survivor(self):
