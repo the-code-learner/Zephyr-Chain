@@ -51,6 +51,7 @@ jobs:
             scripts/v2-mixed-gh-coordinator.py \
             scripts/v2-mixed-relay.py \
             scripts/test_v2_mixed_relay.py \
+            scripts/test_v2_mixed_qc_host_observer.py \
             scripts/test_v2_mixed_provider_bootstrap.py \
             scripts/test_v2_mixed_provider_d1.py
           bash -n scripts/v2-mixed-gh-worker-oidc.sh
@@ -92,6 +93,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/test_v2_mixed_relay.py -v
+      - name: Historical Fly h1 missed-observer regression, GH c observer and 3-of-4 fail-closed tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/test_v2_mixed_qc_host_observer.py -v
+          echo 'ZEPHYR_3GH_1FLY_REAL_VM_HOST_BOUND_OBSERVER_QC_GATE=PASS'
       - name: Both new Zephyr-only D1 lease schemas reject concurrent Fly Machines and never touch CORTEX
         shell: bash
         run: |
