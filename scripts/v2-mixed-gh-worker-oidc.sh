@@ -37,6 +37,43 @@ curl -fsS --max-time 15 \
   "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=zephyr-v2-fly-mixed-worker-v1" \
   -o "$id_token_json"
 jwt="$(jq -er '.value | select(type=="string")' "$id_token_json")"
+# Publish only BOOLEAN OIDC claim/format comparisons, NEVER jwt, kid,
+# signature, subject text, secret values or request tokens.
+python3 - "$id_token_json" <<'PY'
+import base64,json,sys,time
+token=json.load(open(sys.argv[1]))["value"]
+parts=token.split(".")
+if len(parts)!=3: raise SystemExit("OIDC_DIAG_INVALID_SEGMENTS")
+def decode(segment):
+    return json.loads(base64.urlsafe_b64decode(segment+"="*(-len(segment)%4)))
+header=decode(parts[0]);claims=decode(parts[1])
+repo="the-code-learner/Zephyr-Chain"
+ref="refs/heads/feature/p0-gh-fly-live-validator-coordination-20261210"
+expect={
+  "headerRS256":header.get("alg")=="RS256",
+  "headerES256":header.get("alg")=="ES256",
+  "issuer":claims.get("iss")=="https://token.actions.githubusercontent.com",
+  "audience":claims.get("aud")=="zephyr-v2-fly-mixed-worker-v1",
+  "repository":claims.get("repository")==repo,
+  "repository_id":str(claims.get("repository_id"))=="1014484821",
+  "owner_id":str(claims.get("repository_owner_id"))=="142033899",
+  "visibility":claims.get("repository_visibility")=="public",
+  "ref":claims.get("ref")==ref,
+  "subjectLegacy":claims.get("sub")=="repo:"+repo+":ref:"+ref,
+  "subjectImmutable":str(claims.get("sub","")).startswith("repo:the-code-learner@142033899/Zephyr-Chain@1014484821:ref:"),
+  "workflow_ref":claims.get("workflow_ref")==repo+"/.github/workflows/v2-mixed-gh-fly-live.yml@"+ref,
+  "event":claims.get("event_name")=="push",
+  "sha":claims.get("sha")==__import__("os").environ["GITHUB_SHA"],
+  "run_id":str(claims.get("run_id"))==__import__("os").environ["GITHUB_RUN_ID"],
+  "attempt":str(claims.get("run_attempt"))==__import__("os").environ["GITHUB_RUN_ATTEMPT"],
+  "iatInt":type(claims.get("iat")) is int,
+  "nbfInt":type(claims.get("nbf")) is int,
+  "expInt":type(claims.get("exp")) is int,
+  "fresh":type(claims.get("iat")) is int and abs(time.time()-claims["iat"])<500,
+  "expFresh":type(claims.get("exp")) is int and time.time()<claims["exp"]<=time.time()+900,
+}
+print("ZEPHYR_GH_OIDC_NON_SECRET_CLAIM_COMPARISONS="+json.dumps(expect,sort_keys=True))
+PY
 test "${#jwt}" -ge 200
 test "${#jwt}" -le 14000
 payload="$(jq -nc --arg sha "$GITHUB_SHA" \
