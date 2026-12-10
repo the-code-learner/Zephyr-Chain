@@ -145,6 +145,12 @@ func VerifyPinnedExperimentalBlockChain(
 				return fmt.Errorf("%w: block %d has unaccounted transition commitment", ErrExperimentalBlockChain, i)
 			}
 		} else {
+			// A handover proof must include at least one NEXT-height QC from
+			// the newly authorized committee; an old-roster certificate
+			// alone cannot be presented as a completed cross-epoch proof.
+			if i+1 == len(blocks) {
+				return fmt.Errorf("%w: final block lacks new-epoch QC handover confirmation", ErrExperimentalBlockChain)
+			}
 			t := block.Transition
 			if header.Height == math.MaxUint64 || t.ActivationHeight != header.Height+1 {
 				return fmt.Errorf("%w: block %d cannot activate roster at next height", ErrExperimentalBlockChain, i)
