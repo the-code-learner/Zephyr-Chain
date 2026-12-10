@@ -1,0 +1,49 @@
+name: V3 PQ ML-DSA-65 cryptographic core tests
+
+on:
+  pull_request:
+    paths:
+      - 'v3/pq-go127/**'
+      - '.github/workflows/v3-pq-core.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'v3/pq-go127/**'
+      - '.github/workflows/v3-pq-core.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-pq-core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pq-cryptographic-evidence:
+    name: Go 1.27 ML-DSA-65 canonical signed evidence and hostile quorum
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: v3/pq-go127
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Vet post-quantum source
+        run: go vet ./...
+      - name: Race-test real ML-DSA signatures, weighted quorum and P-256 downgrade refusal
+        run: go test -race -count=2 ./... -timeout=8m
+      - name: Bounded canonical V3 wire fuzz corpus
+        run: go test ./pqwire -run '^$' -fuzz '^FuzzV3WireCanonicalRoundTrip$' -fuzztime=15s -parallel=2 -timeout=90s
+      - name: Scope remains source-level preproduction
+        run: |
+          echo 'ML-DSA-65 source regression is NOT V3 production QC finality, key custody, or mainnet GO.'
+          echo 'Classical V2 app remains separate; no CORTEX, Cloudflare or external compute mutated.'

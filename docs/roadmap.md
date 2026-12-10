@@ -13,12 +13,14 @@ The [mainnet release gate](mainnet-security-release-gates.md) is **NO-GO**.
 | Stage | Priority | Delivery / acceptance | Current status |
 | --- | --- | --- | --- |
 | 0. Release isolation | P0 | Refuse classical V2 startup when mainnet/production mode or chain ID is requested; keep isolated devnet tests | Implemented fail-closed guard in `internal/security/launchgate`; independent audit required |
-| 1. Cryptographic specification | P0 | Versioned V3 clean-break genesis, ML-DSA-65/87 policy, network/epoch/domain separation, consensus and wallet downgrade rejection | Proposal and Go 1.27 *experimental* code only in draft #251; **NOT production** |
+| 1. Cryptographic specification | P0 | Versioned V3 clean-break genesis, ML-DSA-65/87 policy, network/epoch/domain separation, consensus and wallet downgrade rejection | Go 1.27 FIPS204 ML-DSA-65 signed evidence / roster quorum core `v3/pq-go127` with race/fuzz CI; **no finalized BFT or production keys** |
 | 2. Validator finality | P0 | Authorized ML-DSA roster transition, signed QC over real finalized blocks, protected remote/fenced signing, restart, Byzantine and partitions | **OPEN** |
 | 3. Citizen, wallet and accounts | P0 | ML-DSA transactions, bounded proof format, audited browser/mobile verifier, secure key generation and recovery | **OPEN** |
 | 4. Network, witnesses and beacon | P0 | Post-quantum authenticated libp2p and HTTP peers; quantum-resistant witness/inventory/custody and VRF/beacon, multi-operator safeguards | **OPEN** |
 | 5. TLS / certificates | P0 | TLS 1.3 hybrid-only on high-trust paths, independently authenticated PQ identity, no P-256 CA/leaf, origin and tunnel checks | **PARTIAL / BLOCKED**: 2026-12-10 live edge X25519MLKEM768 PASS; leaf and WE1 CA P-256; Chrome CA deadline **2027-03-15** |
 | 6. Production gates | P0 | Independent crypto/protocol audit, sustained multi-host adversarial recovery, public genesis, TPS/finality proof, release sign-off | **NO-GO** |
+
+**Source evidence:** [V3 ML-DSA core PR #286](https://github.com/the-code-learner/Zephyr-Chain/pull/286) and [Go 1.27 signed-evidence/race/fuzz verification #48580098774](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48580098774) validate the isolated algorithm, **not** authorized validator membership, QC-finalized blocks or production key custody. Older [draft #251](https://github.com/the-code-learner/Zephyr-Chain/pull/251) remains experimental; reconcile duplicate source before further promotion.
 
 **Order of implementation:** resolve stages 0–2 first; stages 3–5 proceed in
 parallel under explicit keys and protocol versioning; stage 6 cannot be

@@ -14,6 +14,9 @@
 > [P0 post-quantum V3 implementation roadmap](./docs/crypto-pqc-v3-migration.md)
 > · [mainnet release blockers](./docs/mainnet-security-release-gates.md)
 > · [issue #284](https://github.com/the-code-learner/Zephyr-Chain/issues/284).
+> The [Go 1.27 V3 ML-DSA-65 core](./v3/pq-go127/README.md) provides real
+> source-level signing and quorum regressions; it is **not live finality,
+> P2P authentication, or an approved mainnet signer**.
 >
 
 Zephyr Chain is an open-source blockchain project exploring a clean-break Protocol v2 designed around two equal engineering goals:

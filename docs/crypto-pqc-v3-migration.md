@@ -96,9 +96,14 @@ every V2 signature on V3 paths and prohibit downgrade. Verify a full
 ML-DSA-65/87 signed-vote QC against an **independently authorized** roster
 root and historical QC-backed validator transitions. Prove a multi-round BFT
 state machine, persisted signing intent with remote nonrollbackable global
-fencing, equivocation and crash recovery. The Go 1.27 `experiments/pq-go127`
-draft #251 is **not** production logic. Before integration, reconcile and
-review its implementation and add independent trusted-key ancestry.
+fencing, equivocation and crash recovery. The Go 1.27 module [`v3/pq-go127`](../v3/pq-go127/README.md)
+now supplies genuine FIPS204 ML-DSA-65 domain-separated canonical proposal,
+vote and witness evidence and offline weighted roster-quorum checks. The
+[detailed race/fuzz CI proof #48580098774](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48580098774)
+passed, but this is **preproduction source-only**, not a runtime BFT state
+machine, independently trusted genesis, nonrollbackable global signer or
+production wallet. Legacy experimental draft #251 must reconcile duplicate
+PQ wire primitives before its future integration.
 
 **P0-C — wallet, witness, P2P and randomness (incomplete).**
 Implement and adversarially test ML-DSA transaction signing (including
@@ -137,9 +142,10 @@ evidence, hybrid TLS handshake or single-cloud service names.
   as part of the Security Regression workflow.
 - `go run ./cmd/zephyr-public-tls-audit`: real strict group offer and
   system trust probe; **currently expected to fail due to WE1 P-256 CA**.
-- `cd experiments/pq-go127 && go test ./...` on **Go 1.27** only, if
-  experimental draft #251 is checked out. Its green tests don't establish
-  BFT custody or production TLS.
+- `cd v3/pq-go127 && go vet ./... && go test -race -count=2 ./...`
+  on **Go 1.27.4**; this cleanly isolated module's successful crypto,
+  canonical wire, and quorum tests are **not production finality**.
+  The dedicated V3 workflow also runs bounded wire-format fuzz.
 - No production release without each above acceptance recorded in #284,
   #42 and the mainnet evidence dossier. Blockers cannot be waived with
   operator assertions. **Mainnet remains NO-GO.**
