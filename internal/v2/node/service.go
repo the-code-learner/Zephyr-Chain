@@ -26,7 +26,7 @@ var (
 	ErrNotProposer     = errors.New("node is not the scheduled v2 proposer")
 	ErrNoQuorum        = errors.New("v2 proposal did not collect 2/3+ voting power")
 	ErrProposalState   = errors.New("v2 proposal does not match local execution")
-	ErrDoubleVote      = errors.New("refusing conflicting vote for same v2 height/round")
+	ErrDoubleVote      = errors.New("refusing conflicting or stale vote for same v2 height across rounds")
 	ErrMempoolConflict = errors.New("v2 mempool object conflict")
 	ErrNoSnapshot      = errors.New("no finalized v2 snapshot available")
 )
@@ -50,6 +50,11 @@ type Service struct {
 	mempoolInputs map[types.ObjectID]types.Hash
 	imports       map[uint32][]ReceiptImport
 	votes         map[voteSlot]v2consensus.Vote
+	// In-memory defence for the ephemeral NewService lab path: never endorse
+	// different header hashes at one height merely because the round changed.
+	// This is NOT a durable journal or protection against key reuse/restart.
+	lastSignedHeight uint64
+	lastSignedHash   types.Hash
 	latest        *lightapi.Snapshot
 }
 
@@ -333,8 +338,20 @@ func (s *Service) signVoteLocked(proposal v2consensus.Proposal) (v2consensus.Vot
 	if s.Key == nil {
 		return v2consensus.Vote{}, ErrNotValidator
 	}
+	// A vote outside the next executable height cannot be authorized by
+	// this in-memory service, including a direct internal stale retry.
+	if s.Runtime == nil || proposal.Header.Height != s.Runtime.Height+1 {
+		return v2consensus.Vote{}, ErrDoubleVote
+	}
 	slot := voteSlot{Height: proposal.Header.Height, Round: proposal.Round}
 	target := v2consensus.HeaderConsensusHash(proposal.Header)
+	// Prior votes were indexed by BOTH height and round. A later round
+	// could therefore sign a different block at the SAME height when
+	// NewService was used without a protected signing journal.
+	// Conservative fail-closed locking trades liveness for source safety.
+	if s.lastSignedHeight == slot.Height && s.lastSignedHash != target {
+		return v2consensus.Vote{}, ErrDoubleVote
+	}
 	if prior, exists := s.votes[slot]; exists {
 		if prior.HeaderHash != target {
 			return v2consensus.Vote{}, ErrDoubleVote
@@ -358,6 +375,8 @@ func (s *Service) signVoteLocked(proposal v2consensus.Proposal) (v2consensus.Vot
 		return v2consensus.Vote{}, err
 	}
 	s.votes[slot] = vote
+	s.lastSignedHeight = slot.Height
+	s.lastSignedHash = target
 	return vote, nil
 }
 
