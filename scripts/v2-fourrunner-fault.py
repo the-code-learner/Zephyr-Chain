@@ -87,8 +87,8 @@ def own_pid(args):
 
 def record(args, phase, **fields):
     own, _all_hosts, _peers, previous = context(args)
-    prepared = net.base.load(Path(args.evidence) / f"fault-prepared-{args.host}.json")
     if phase != "prepared":
+        prepared = net.base.load(Path(args.evidence) / f"fault-prepared-{args.host}.json")
         net.check_record(prepared, args.host, net.MODE)
         assert prepared["previousHeaderHash"] == previous
         proposer = prepared["scheduledProposer"]
