@@ -4,6 +4,19 @@ This document defines the protocol-security invariants implemented for issues #2
 
 ## Network identity
 
+## Cryptographic production boundary (2026-12-10)
+
+This document describes **classical V2 only**. Existing P-256 ECDSA
+transactions/QCs, HTTP peer proofs and RFC9381 VRF, plus Ed25519
+libp2p/witness signatures, do not satisfy the planned post-quantum
+production security bar. V2 has a fail-closed explicit-mainnet startup
+gate and remains usable for devnet only. Review [the V3 PQC transition](crypto-pqc-v3-migration.md)
+and [P0 #284](https://github.com/the-code-learner/Zephyr-Chain/issues/284)
+before introducing any production genesis. TLS1.3 X25519MLKEM768 key exchange
+is not itself PQ server authentication. The actual current Zephyr
+workers.dev chain contains a P-256 CA and requires rotation by 2027-03-15.
+
+
 The default local-development network identifier is `zephyr-devnet-1`. Public testnets and production networks must use distinct, stable chain IDs through `ZEPHYR_CHAIN_ID`.
 
 `chainId` is mandatory in security-critical protocol messages. A verifier never fills in a missing chain ID on behalf of a received message. Nodes reject transactions, consensus messages, blocks, peer request proofs, and snapshots that target a different chain.
