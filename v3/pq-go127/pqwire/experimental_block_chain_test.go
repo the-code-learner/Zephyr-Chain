@@ -8,14 +8,14 @@ import (
 )
 
 type experimentalChainFixture struct {
-	network  [32]byte
-	parent   ExperimentalCheckpoint
-	tip      ExperimentalCheckpoint
-	rosterA  []Validator
-	rosterB  []Validator
-	keysA    []*mldsa.PrivateKey
-	keysB    []*mldsa.PrivateKey
-	blocks   []ExperimentalBlockEvidence
+	network [32]byte
+	parent  ExperimentalCheckpoint
+	tip     ExperimentalCheckpoint
+	rosterA []Validator
+	rosterB []Validator
+	keysA   []*mldsa.PrivateKey
+	keysB   []*mldsa.PrivateKey
+	blocks  []ExperimentalBlockEvidence
 }
 
 // The helper deliberately uses REAL ML-DSA-65 signatures and builds the
