@@ -18,7 +18,7 @@ func TestClassicalECDSAP256KeyAndSignatureCannotDowngradeV3(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name string
+		name   string
 		mutate func(*Evidence)
 	}{
 		{"P256 uncompressed public key", func(v *Evidence) {
