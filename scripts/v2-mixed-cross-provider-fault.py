@@ -7,6 +7,7 @@ recovery, and signing; this module never exports their keys or journals.
 """
 import argparse
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -42,7 +43,21 @@ def read(path):
     p = Path(path)
     require(p.is_file() and not p.is_symlink() and 0 < p.stat().st_size <= 32768,
             "receipt must be a small regular public file")
-    return net.base.load(p)
+
+    def unique(pairs):
+        record = {}
+        for name, value in pairs:
+            require(name not in record, "duplicate public JSON key")
+            record[name] = value
+        return record
+
+    def finite(_constant):
+        raise RuntimeError("nonfinite public JSON number")
+
+    obj = json.loads(p.read_text(encoding="utf-8"),
+                     object_pairs_hook=unique, parse_constant=finite)
+    require(isinstance(obj, dict), "public JSON must be object")
+    return obj
 
 
 def signer_socket(work):
