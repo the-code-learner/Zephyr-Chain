@@ -72,11 +72,20 @@ function environment({gate=true,token=TOKEN,appHTTP=201,machineHTTP=201,
               },
               async run(){
                 if(sql.startsWith('UPDATE compute_zephyr_fly_mixed_v1')){
-                  const columns=sql.split(' SET ')[1].split(' WHERE ')[0].split(',')
-                    .map(p=>p.trim().split('=')[0]);
-                  assert.equal(args.at(-1),ID);
+                  const parts=sql.split(' SET ')[1].split(' WHERE ')[0].split(',');
                   if(!row)return {meta:{changes:0}};
-                  for(let i=0;i<columns.length;i++)row[columns[i]]=args[i];
+                  let boundIndex=0;
+                  for(const part of parts){
+                    const [key,right]=part.trim().split('=');
+                    const value=right.trim();
+                    if(value==='?')row[key.trim()]=args[boundIndex++];
+                    else if(/^'[A-Z_0-9]+'$/.test(value))
+                      row[key.trim()]=value.slice(1,-1);
+                    else if(/^[0-9]+$/.test(value))
+                      row[key.trim()]=Number(value);
+                    else throw new Error('D1 mocked update unrecognized SQL');
+                  }
+                  assert.equal(args[boundIndex],ID);
                   return {meta:{changes:1}};
                 }
                 if(sql.startsWith('UPDATE compute_zephyr_fly_mixed_rendezvous_v1')){
