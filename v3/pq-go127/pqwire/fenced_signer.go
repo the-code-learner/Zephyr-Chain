@@ -231,6 +231,8 @@ func experimentalMonotonicLockTransition(
 	// local prevote; the lock's target and acquisition round are frozen.
 	if !current.HasPrecommit && next.HasPrecommit {
 		if !current.HasPrevote || !next.Locked ||
+			next.LastPrevoteRound != current.LastPrevoteRound ||
+			next.LastPrevoteTarget != current.LastPrevoteTarget ||
 			next.LockedRound != next.LastPrecommitRound ||
 			next.LastPrecommitRound != current.LastPrevoteRound ||
 			next.LastPrecommitTarget != current.LastPrevoteTarget ||
