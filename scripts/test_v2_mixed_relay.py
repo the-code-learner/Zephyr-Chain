@@ -19,6 +19,7 @@ _spec.loader.exec_module(relay)
 
 SHA="d7f032198913a2a67da0735065f56b4b217dfd34"
 NONCE="abcdef0123456789abcdef0123456789"
+CALLBACK_SECRET="b"*64
 ARGS=dict(source_sha=SHA,nonce=NONCE,
           run_id="48531092968",run_attempt="1")
 MODE="three-gh-runner-vms-and-one-fly-machine-real-p256-signers-not-independent-operators"
@@ -34,7 +35,8 @@ class LocalRelayNegativeTests(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0))
             port=sock.getsockname()[1]
-        args=argparse.Namespace(**ARGS,private_root=str(self.root),port=port)
+        args=argparse.Namespace(**ARGS,callback_secret=CALLBACK_SECRET,
+                                private_root=str(self.root),port=port)
         self.server=relay.create_server(args)
         t=threading.Thread(target=self.server.serve_forever,
                            kwargs={"poll_interval":0.05},daemon=True)
@@ -43,11 +45,13 @@ class LocalRelayNegativeTests(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.host=f"http://127.0.0.1:{port}"
 
-    def request(self,path,body=None,nonce=NONCE,content_type="application/json"):
+    def request(self,path,body=None,nonce=NONCE,callback_secret=CALLBACK_SECRET,
+                content_type="application/json"):
         data=json.dumps(body).encode() if body is not None else None
         r=urllib.request.Request(
             self.host+path,data=data,
             headers={"X-Zephyr-Nonce":nonce,
+                     "X-Zephyr-Callback-Secret":callback_secret,
                      "Content-Type":content_type},method="POST" if body is not None else "GET")
         try:
             with urllib.request.urlopen(r,timeout=4) as resp:
@@ -76,6 +80,17 @@ class LocalRelayNegativeTests(unittest.TestCase):
             self.assertEqual(code,200,body)
         self.assertEqual(relay.strict_json(
             (self.root/"fly-share.json").read_text()),data)
+
+    def test_public_challenge_nonce_alone_cannot_authorize_fly_guest(self):
+        data=self.share()
+        self.assertEqual(self.request("/v1/share",data,callback_secret="")[0],403)
+        self.assertEqual(self.request("/v1/genesis",callback_secret="")[0],403)
+        self.assertFalse((self.root/"fly-share.json").exists())
+
+    def test_wrong_private_callback_secret_refuses_forged_proofs(self):
+        self.assertEqual(self.request("/v1/share",self.share(),
+                                      callback_secret="0"*64)[0],403)
+        self.assertFalse((self.root/"fly-share.json").exists())
 
     def test_no_challenge_refuses_GET_or_POST(self):
         self.assertEqual(self.request("/v1/share",self.share(),nonce="bad")[0],403)
@@ -110,7 +125,8 @@ class LocalRelayNegativeTests(unittest.TestCase):
         raw=(json.dumps(self.share())[:-1]+',"host":"d"}').encode()
         req=urllib.request.Request(
             self.host+"/v1/share",data=raw,method="POST",
-            headers={"X-Zephyr-Nonce":NONCE,"Content-Type":"application/json"})
+            headers={"X-Zephyr-Nonce":NONCE,"X-Zephyr-Callback-Secret":CALLBACK_SECRET,
+                     "Content-Type":"application/json"})
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(req,timeout=3)
         self.assertEqual(caught.exception.code,409)
