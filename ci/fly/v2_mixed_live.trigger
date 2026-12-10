@@ -6,3 +6,5 @@ Operator: experimental devnet only, CORTEX not modified, mainnet NO-GO.
 Gate: Cloudflare Worker version 9cf5ecbf-4a44-4681-9de7-a832e1b13bdc, D1 id=1 approved exact.
 Acceptance: 4 separate VMs and four real P-256 votes on two parent-linked V2 QCs independently verified by fifth GH runner; cleanup Fly API GET404.
 Previous source commit: 2a1e74202332a32f4ec7cda73407fa94c1cfc26b.
+
+SECOND physical GH+Fly V2 lab attempt after Zephyr-only public OIDC gateway service binding deployed. The CORTEX worker remains private, private auth callback secret required. New actual run source and run-bound GH OIDC. Gates: 9cf5ecbf-4a44-4681-9de7-a832e1b13bdc, gateway 93105bfd-bc81-4b99-ba62-6589c091c7b6, one Zephyr Fly app MAX, forced GET404 cleanup. Baseline GH a/b/c + Fly d real 4/4 signed V2 QCs h1,h2 and fifth independent crypto proof; no mainnet.
