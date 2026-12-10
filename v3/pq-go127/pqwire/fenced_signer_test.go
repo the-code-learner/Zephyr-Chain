@@ -15,15 +15,15 @@ import (
 // application-side algorithm. It is not crash-durable, anti-rollback,
 // independently authenticated, cross-host, HSM or production-capable.
 type testFencedJournal struct {
-	mu sync.Mutex
-	entries map[string]ExperimentalSigningJournalEntry
-	disableCAS bool
+	mu              sync.Mutex
+	entries         map[string]ExperimentalSigningJournalEntry
+	disableCAS      bool
 	ackLostAfterCAS bool
-	staleReadback bool
-	staleSnapshot ExperimentalSigningJournalEntry
-	loadFailures bool
-	loadCalls int
-	casCalls int
+	staleReadback   bool
+	staleSnapshot   ExperimentalSigningJournalEntry
+	loadFailures    bool
+	loadCalls       int
+	casCalls        int
 }
 
 var errTestCAS = errors.New("injected stale CAS / uncertain persistence")
@@ -462,7 +462,7 @@ func TestV3FencedSignerConcurrentSameKeyCannotEquivocate(t *testing.T) {
 				return
 			}
 			<-start
-			target := [32]byte{byte(i+1)}
+			target := [32]byte{byte(i + 1)}
 			vote, err := other.SignPrevote(context.Background(), 1, target)
 			if err == nil {
 				if vote.Purpose != PurposePrevote || vote.Target != target ||
@@ -534,7 +534,7 @@ func TestV3FencedJournalRejectsRevisionsThatEraseSigningHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, nextState := range map[string]ExperimentalConservativeLock{
-		"clear prevote": first.State,
+		"clear prevote":        first.State,
 		"clear precommit lock": prevote,
 		"change locked target": func() ExperimentalConservativeLock {
 			x := locked
