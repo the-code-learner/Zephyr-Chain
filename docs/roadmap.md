@@ -13,7 +13,7 @@ The [mainnet release gate](mainnet-security-release-gates.md) is **NO-GO**.
 | Stage | Priority | Delivery / acceptance | Current status |
 | --- | --- | --- | --- |
 | 0. Release isolation | P0 | Refuse classical V2 startup when mainnet/production mode or chain ID is requested; keep isolated devnet tests | Implemented fail-closed guard in `internal/security/launchgate`; independent audit required |
-| 1. Cryptographic specification | P0 | Versioned V3 clean-break genesis, ML-DSA-65/87 policy, network/epoch/domain separation, consensus and wallet downgrade rejection | Go 1.27 FIPS204 ML-DSA-65 signed evidence / roster quorum core `v3/pq-go127` with race/fuzz CI; **no finalized BFT or production keys** |
+| 1. Cryptographic specification | P0 | Versioned V3 clean-break genesis, ML-DSA-65/87 policy, network/epoch/domain separation, consensus and wallet downgrade rejection | Go 1.27 FIPS204 ML-DSA-65 signed evidence, weighted quorum and compact canonical indexed QC-shaped wire `v3/pq-go127`, with hostile signature/roster tests and bounded fuzz; **no finalized BFT or production keys** |
 | 2. Validator finality | P0 | Authorized ML-DSA roster transition, signed QC over real finalized blocks, protected remote/fenced signing, restart, Byzantine and partitions | **OPEN** |
 | 3. Citizen, wallet and accounts | P0 | ML-DSA transactions, bounded proof format, audited browser/mobile verifier, secure key generation and recovery | **OPEN** |
 | 4. Network, witnesses and beacon | P0 | Post-quantum authenticated libp2p and HTTP peers; quantum-resistant witness/inventory/custody and VRF/beacon, multi-operator safeguards | **OPEN** |
