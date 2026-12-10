@@ -114,6 +114,36 @@ can claim compliance with. The CNSA 2.0 TLS draft specifies
 ML-DSA-87 + ML-KEM-1024, plus cipher/hash rules; applicability
 and independent validation require separate review.
 
+## 2026-12-10 offline ML-DSA transfer + executed-state verification
+
+The Go 1.27 V3 source-only module now implements real ML-DSA-65
+`ExperimentalTransfer` signing and a transfer-specific FIPS 204 context
+distinct from consensus/witness/HTTPS, with strict network, epoch,
+height, sender/recipient and monotonic nonce binding. Each
+`ExperimentalBlockHeader` now signs an **ordered exact signed
+transfer-body root** alongside its state root. The
+`VerifyPinnedExperimentalExecutedBlockChain` helper composes
+previously verified old/new-epoch weighted ML-DSA vote certificates,
+the old committee's next-height roster authorization,
+and **deterministic replay of transfers into account balances/nonces**.
+Both **parent and final account state roots must be independently pinned**.
+Bounded pre-provisioned experimental account state: max 256 accounts,
+128 transfers per block, 1024 per 64-header proof, no fees or minting.
+A genuine 3/4 validator quorum signing a fabricated state root is
+insufficient: the execution-aware checker detects the false root.
+Tests also reject P-256-width keys/signatures, replay, overdraft,
+mutated transfers, reordered signed body, unsigned/forged pins,
+duplicate accounts, overflow and incorrect epoch handovers.
+
+This does **NOT** implement a genuine multi-phase BFT commit/locking
+state machine, secure production wallet/Citizen, real genesis, remote
+nonrollbackable custody or PQ HTTPS PKI. Existing publicly measured
+P-256 Cloudflare certificate chain remains P0 [#292](https://github.com/the-code-learner/Zephyr-Chain/issues/292);
+DNS-subdomain delegation is deliberately deferred until the provider
+service is activated and a safely separable Zephyr-only zone is
+verified. Do not modify CORTEX or shared infrastructure.
+See [the explicit V3 execution security boundary](v3-pq-execution-boundary.md).
+
 ## Implementable P0 sequence and acceptance
 
 **P0-A — block accidental classical mainnet activation (started).**
