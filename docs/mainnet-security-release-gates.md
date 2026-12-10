@@ -31,6 +31,22 @@ See [V3 signed chain boundary](v3-pq-signed-chain-boundary.md). It does not
 establish deterministic state execution, BFT finality or globally fenced
 remote signing and is **NOT** a production release criterion by itself.
 
+The V3 standalone module also now has a **source-only**
+nonce-bound, exact-host/exact-route/complete-body ML-DSA-65
+HTTPS response proof with a separately pinned serving public key.
+It makes ordinary response forgery detectable if a securely
+custodied server signs actual requests and V3 clients verify them,
+but **has not been deployed**. It does NOT prove TLS certificate
+PQC authentication, endpoint confidentiality, operational key
+fencing, correct ledger state, or server availability. Live
+Cloudflare public-edge CA rotation and independent origin-to-edge,
+client-to-edge, P2P and operator auth remain separate P0 gates.
+See [V3 PQ HTTPS body-auth scope](v3-pq-https-response-auth-boundary.md).
+Read-only Cloudflare inventory 2026-12-10 found no owned zones or
+custom Worker domains in the connected account; no safe Zephyr-only
+edge cert rotation was available. NSA CNSA 2.0 compliance is NOT
+claimed for the experimental ML-DSA-65/ML-KEM-768 profile.
+
 Green CI, experimental ML-DSA harnesses, synthetic QC, successful TLS KEM,
 or Chrome-valid certificates are **insufficient** for public mainnet.
 

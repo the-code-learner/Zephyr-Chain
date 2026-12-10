@@ -64,6 +64,20 @@ and 4,096 total signatures. These are source-only cryptographic checks,
 **not a runtime BFT commit rule**. See the [security boundary and negative
 test cases](../../docs/v3-pq-signed-chain-boundary.md).
 
+## Experimental nonce-bound PQ HTTPS response integrity
+
+`NewExperimentalHTTPSChallenge`, `SignExperimentalHTTPSResponse` and
+`VerifyPinnedExperimentalHTTPSResponse` use a distinct ML-DSA-65
+`PurposeHTTPSResponse` signing context, client-generated random nonce,
+strict DNS/GET route grammar and an **independently pinned server key**.
+The signed digest binds the complete 200/GET response body (bounded to
+1 MiB), network, epoch, height, hostname, canonical route and nonce.
+Real ML-DSA hostile tests reject foreign keys, replay, altered bytes,
+cross-purpose signatures, redirects/non-200 statuses and routing ambiguity.
+This is OFFLINE/source-only; **no HTTPS endpoint or signer was deployed**.
+It does not fix a P-256 public CA certificate, confidentiality or
+ledger finality. See [HTTPS PQ payload boundary](../../docs/v3-pq-https-response-auth-boundary.md).
+
 **NON-GO / missing:** this module is **not wired into real V2 or V3 consensus,
 wallet, transfer signing, libp2p Noise, mTLS/witness HSM or production genesis**.
 An independently trusted historical validator-set root is still required;
