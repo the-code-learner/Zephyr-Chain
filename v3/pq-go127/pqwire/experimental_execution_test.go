@@ -321,6 +321,63 @@ func TestV3ExecutedChainRejectsBodyStateAndExternalPinSubstitution(t *testing.T)
 	}
 }
 
+// A Byzantine 3/4 committee can genuinely sign a false state root.
+// The old QC/chain verifier validates those REAL signatures, but without
+// execution cannot determine whether that state root is correct.
+// The new execution gate must reject the same signed candidate.
+func TestV3RealQCForFabricatedStateRootIsNotProofOfExecution(t *testing.T) {
+	f := testExecutedFixture(t)
+	h := f.blocks[0].Signed.Header
+	h.StateRoot = [32]byte{0xfa, 0x11}
+	h.TransitionDigest = [32]byte{}
+	hash, err := h.Commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	votes := make([]Evidence, 0, 3)
+	for i := 0; i < 3; i++ {
+		vote, err := SignExperimental(
+			f.validatorA[i], PurposeVote, f.network, 7, h.Height, 2, hash,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		votes = append(votes, vote)
+	}
+	qc, err := BuildExperimentalVoteCertificate(
+		f.network, 7, h.Height, 2, hash, f.parent.ActiveRosterRoot, f.rosterA, votes,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := ExperimentalBlockEvidence{Header: h, VoteQC: qc}
+	// The pinned tip is a hypothetical external value for this synthetic
+	// attack fixture; its signer-quorum authenticity alone is insufficient
+	// to establish that the account state was actually computed.
+	signedTip := ExperimentalCheckpoint{
+		Network: f.network, Height: h.Height, BlockHash: hash,
+		ActiveEpoch: 7, ActiveRosterRoot: f.parent.ActiveRosterRoot,
+	}
+	if err := VerifyPinnedExperimentalBlockChain(
+		f.parent, f.rosterA, []ExperimentalBlockEvidence{signed}, signedTip,
+	); err != nil {
+		t.Fatalf("real 3/4 validator QC over false state rejected by signed-only verifier: %v", err)
+	}
+	_, actualRoot, err := ExecuteExperimentalTransfers(
+		f.network, 7, h.Height, f.accounts, f.blocks[0].Transfers,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyPinnedExperimentalExecutedBlockChain(
+		f.parent, f.parentRoot, f.accounts, f.rosterA,
+		[]ExperimentalExecutedBlockEvidence{{Signed: signed, Transfers: f.blocks[0].Transfers}},
+		signedTip, actualRoot,
+	); !errors.Is(err, ErrExperimentalExecution) {
+		t.Fatalf("genuine QC signing a fabricated state root bypassed execution: %v", err)
+	}
+}
+
 func TestV3MLDSATransferReplayOverspendAndUnauthorizedKeys(t *testing.T) {
 	f := testExecutedFixture(t)
 	tx := f.blocks[0].Transfers[0]
