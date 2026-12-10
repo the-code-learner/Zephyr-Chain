@@ -217,8 +217,16 @@ func (s *Service) Propose(ctx context.Context) (lightapi.Snapshot, error) {
 		s.mu.Unlock()
 		return lightapi.Snapshot{}, err
 	}
+	// Reserve even for the unprotected ephemeral lab constructor BEFORE
+	// signing a proposal. A later self-vote check is too late: a
+	// conflicting signed proposal would already have left this key.
+	target := v2consensus.HeaderConsensusHash(candidate.Header)
+	if err := s.reserveInMemorySigningTargetLocked(height, target); err != nil {
+		s.mu.Unlock()
+		return lightapi.Snapshot{}, err
+	}
 	if s.signingGuard != nil {
-		if err := s.signingGuard.Authorize(s.Runtime.Network, localID, height, round, v2consensus.HeaderConsensusHash(candidate.Header)); err != nil {
+		if err := s.signingGuard.Authorize(s.Runtime.Network, localID, height, round, target); err != nil {
 			s.mu.Unlock()
 			return lightapi.Snapshot{}, err
 		}
@@ -334,23 +342,35 @@ func (s *Service) handleCommitLocked(message ConsensusMessage) ([]byte, error) {
 	return []byte{1}, nil
 }
 
+// reserveInMemorySigningTargetLocked is a conservative in-process
+// reserve-BEFORE-sign barrier shared by proposals and votes. Caller holds
+// s.mu. It deliberately refuses same-height cross-round unlocking because
+// this educational runtime has no proven BFT unlock certificate.
+// It is NOT durable, antirollback, HSM or multi-process key custody.
+func (s *Service) reserveInMemorySigningTargetLocked(height uint64, target types.Hash) error {
+	if s.Runtime == nil || height == 0 || s.Runtime.Height == ^uint64(0) ||
+		height != s.Runtime.Height+1 || types.IsZero32([32]byte(target)) {
+		return ErrDoubleVote
+	}
+	if s.lastSignedHeight == height && s.lastSignedHash != target {
+		return ErrDoubleVote
+	}
+	s.lastSignedHeight = height
+	s.lastSignedHash = target
+	return nil
+}
+
 func (s *Service) signVoteLocked(proposal v2consensus.Proposal) (v2consensus.Vote, error) {
 	if s.Key == nil {
 		return v2consensus.Vote{}, ErrNotValidator
 	}
-	// A vote outside the next executable height cannot be authorized by
-	// this in-memory service, including a direct internal stale retry.
-	if s.Runtime == nil || proposal.Header.Height != s.Runtime.Height+1 {
-		return v2consensus.Vote{}, ErrDoubleVote
-	}
 	slot := voteSlot{Height: proposal.Header.Height, Round: proposal.Round}
 	target := v2consensus.HeaderConsensusHash(proposal.Header)
-	// Prior votes were indexed by BOTH height and round. A later round
-	// could therefore sign a different block at the SAME height when
-	// NewService was used without a protected signing journal.
-	// Conservative fail-closed locking trades liveness for source safety.
-	if s.lastSignedHeight == slot.Height && s.lastSignedHash != target {
-		return v2consensus.Vote{}, ErrDoubleVote
+	// Reserve before even an attempted signature. Without this a
+	// cryptographic/post-sign verification failure could allow an
+	// unprotected same-height second-target retry in a later round.
+	if err := s.reserveInMemorySigningTargetLocked(slot.Height, target); err != nil {
+		return v2consensus.Vote{}, err
 	}
 	if prior, exists := s.votes[slot]; exists {
 		if prior.HeaderHash != target {
@@ -375,8 +395,6 @@ func (s *Service) signVoteLocked(proposal v2consensus.Proposal) (v2consensus.Vot
 		return v2consensus.Vote{}, err
 	}
 	s.votes[slot] = vote
-	s.lastSignedHeight = slot.Height
-	s.lastSignedHash = target
 	return vote, nil
 }
 
