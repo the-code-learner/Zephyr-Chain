@@ -173,6 +173,33 @@ The new [V3 two-phase safety boundary](v3-pq-two-phase-lock-boundary.md)
 states all missing mainnet criteria explicitly. HTTPS #292 remains
 provider/DNS blocked independently; no Cloudflare or CORTEX changes.
 
+## 2026-12-10 source-only ZSJ3 conditional-signing guard
+
+The isolated V3 Go 1.27 module now implements canonical, fixed-width
+`ZSJ3` journal records whose revision and previous digest commit
+the entire ML-DSA validator identity and conservative per-height
+prevote/precommit lock state. `ExperimentalFencedSigner` loads
+a previously provisioned remote intent, verifies full network/epoch/
+height/key identity and monotonic lock transition, performs conditional
+CAS of the NEXT revision and independently reads it back *before*
+emitting any real FIPS204 ML-DSA65 PREVOTE or PRECOMMIT signature.
+The precommit path requires the exact matching local prevote history
+and an externally roster-pinned >2/3 PREVOTE certificate.
+Tested failure paths include stale readback, lost CAS acknowledgement
+after write, missing backend entry, 32 concurrent objects sharing
+one key, forbidden lock rollback and cross-phase forgery.
+
+**`ExperimentalMonotonicJournal` is ONLY an interface, not an
+implemented remote provider.** Tests use a mutex-backed mock and
+ordinary software ML-DSA private keys that could bypass the adapter.
+The hash chain does not detect a complete VM snapshot rollback;
+a real cross-host linearizable antirollback revision floor, exclusive
+HSM/remote key custody, independent host tests and verified
+finalized-height advancement remain P0 [#211](https://github.com/the-code-learner/Zephyr-Chain/issues/211).
+See [signing journal threat boundary](v3-pq-monotonic-signing-boundary.md).
+No production keys or Cloudflare DNS/Workers/Fly/CORTEX resources
+changed. Public HTTPS TLS P-256 provider issue #292 is independent.
+
 ## Implementable P0 sequence and acceptance
 
 **P0-A — block accidental classical mainnet activation (started).**
