@@ -45,11 +45,33 @@ The new `scripts/v2-mixed-provider-bootstrap.py`:
 
 The separate CI workflow
 `.github/workflows/v2-mixed-provider-public-genesis.yml` builds the real Go
-fixture/anchors, executes 24+ adversarial tests and rejects the authentic
+fixture/anchors, executes 28 Python adversarial tests and 19 mock Worker/Fly API tests and rejects the authentic
 **2-of-2** historic GH-Fly signed QC if anyone attempts to describe it as a
 new **3-of-4** proof. The valid test vector is deliberately **synthetic in a
 single VM**, so it only verifies schema, provenance consistency and Go hash
 encoding; it does not prove a running Fly signer. This boundary is mandatory.
+
+## Independent Fly control-plane read-only check — source available, not deployed
+
+`ci/cloudflare/zephyr-fly-mixed-machine-receipt.mjs` is a new **standalone**
+Cloudflare Worker module source, with 19 isolated Node tests. It can read one
+strictly Zephyr-prefixed D1 job and use the original Worker-bound,
+non-exportable Fly API token for **GET-only** exact app and Machine
+confirmation. It rejects missing/invalid leases, wrong source/nonce/Worker
+version, unintended CORTEX app names, absent/stopped Machine IDs and API
+errors. It also **re-reads D1 after both Fly GETs**, rejecting concurrent
+cleanup, replacement or revoked leases. It makes no Fly, D1, CORTEX or
+Cloudflare configuration writes.
+
+Its tests use fake D1 and fake Fly HTTP responses, not a physical Fly Machine
+and not the active Worker runtime. It is intentionally **not imported,
+uploaded, deployed, routed or invoked** by the shared Worker at this point.
+It will only become independent live provider state evidence after the exact
+latest Cloudflare Worker modules, entrypoint, bindings and version are
+preserved, the Zephyr-only D1 lease path is installed, and a real Worker
+execution performs those GETs against an actual Fly Machine. A JSON receipt
+passed into the Python offline verifier is not itself a cryptographically
+signed Cloudflare provider attestation.
 
 ## Next live acceptance gate
 
