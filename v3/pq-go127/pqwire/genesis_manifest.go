@@ -15,11 +15,11 @@ var ErrExperimentalGenesis = errors.New("invalid or unpinned experimental post-q
 const (
 	// A four-person minimum prevents a single or two-key fixture from being
 	// mistaken for an independently authorized production genesis.
-	MinExperimentalGenesisAuthorities = 4
-	MaxExperimentalGenesisAuthorities = 16
-	ExperimentalGenesisManifestWireSize = 4 + 1 + 7*32
+	MinExperimentalGenesisAuthorities        = 4
+	MaxExperimentalGenesisAuthorities        = 16
+	ExperimentalGenesisManifestWireSize      = 4 + 1 + 7*32
 	experimentalGenesisCertificateHeaderSize = 4 + ExperimentalGenesisManifestWireSize + 2
-	MaxExperimentalGenesisCertificateBytes = experimentalGenesisCertificateHeaderSize +
+	MaxExperimentalGenesisCertificateBytes   = experimentalGenesisCertificateHeaderSize +
 		MaxExperimentalGenesisAuthorities*(2+SignatureSize)
 	experimentalGenesisManifestDomain = "zephyr/v3/experimental/genesis-manifest/1"
 	experimentalGenesisCouncilDomain  = "zephyr/v3/experimental/genesis-council/1"
@@ -38,12 +38,12 @@ var (
 // NO classical-signature compatibility or automatic algorithm downgrade.
 // A release digest is an assertion, not a reproducible build attestation.
 type ExperimentalGenesisManifest struct {
-	ChainID             [32]byte
-	Network             [32]byte
-	AccountRoot         [32]byte
-	ValidatorRoot       [32]byte
+	ChainID              [32]byte
+	Network              [32]byte
+	AccountRoot          [32]byte
+	ValidatorRoot        [32]byte
 	AuthorityCouncilRoot [32]byte
-	ReleaseDigest       [32]byte
+	ReleaseDigest        [32]byte
 	ProtocolPolicyDigest [32]byte
 }
 
@@ -274,11 +274,11 @@ func ParseExperimentalGenesisCertificate(raw []byte) (ExperimentalGenesisCertifi
 // and rollback-resistant source. A pin copied from an untrusted peer's
 // manifest/council IS NOT an independent trust root.
 type ExperimentalGenesisPin struct {
-	ChainID             [32]byte
-	Network             [32]byte
+	ChainID              [32]byte
+	Network              [32]byte
 	ManifestCommitment   [32]byte
 	AuthorityCouncilRoot [32]byte
-	ReleaseDigest       [32]byte
+	ReleaseDigest        [32]byte
 	ProtocolPolicyDigest [32]byte
 }
 
