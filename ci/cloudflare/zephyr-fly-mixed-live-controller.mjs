@@ -193,12 +193,6 @@ async function issueMachine(env,row,rv,{now=Date.now(),fetcher=fetch}={}){
     "SELECT COUNT(*) AS n FROM compute_zephyr_fly_finality_v1 "+
     "WHERE state IN ('CREATING_APP','APP_CREATED','RUNNING','CLEANUP_PENDING')")).first();
   if(Number(other?.n)>0)return fixed('WAIT_PRIOR_ZEPHYR_FLY_FINALITY_CLEANUP');
-  const active=await (await database(env,
-    "SELECT COUNT(*) AS n FROM compute_zephyr_fly_source_lab_dummy ")).first()
-    .catch(()=>({n:0}));
-  // No CORTEX tables are examined. The existing Zephyr source experiment may
-  // be checked by the known D1 table name if present; never modify its rows.
-  void active;
   const job={sourceSHA:row.source_sha,runID:row.run_id,
     runAttempt:row.run_attempt,nonce:row.nonce,relayHost:rv.relay_host};
   const vm=machinePayload(job,row.app_name);
@@ -259,7 +253,9 @@ async function operate(env,ctx,job,action,options){
   if(!ID.test(id)||!/^zephyr-v2-mixed-[0-9]+-[a-f0-9]{8}$/.test(app))
     return fixed('GH_FLY_ID_CONTRACT_DENIED');
   const authorized=await gate(env);
-  if(!authorized)return fixed('GH_FLY_WORKER_VERSION_GATE_OFF');
+  // A disabled launch kill-switch MUST NOT disable cleanup of an already
+  // owned Zephyr-only Fly app.
+  if(action==='start' && !authorized)return fixed('GH_FLY_WORKER_VERSION_GATE_OFF');
   if(action==='start'){
     let existing=await readRow(env,id);
     if(!existing){
@@ -288,7 +284,7 @@ async function operate(env,ctx,job,action,options){
      String(row.run_attempt)!==ctx.runAttempt||
      row.nonce!==job.nonce||row.app_name!==app||
      rv.relay_host!==job.relayHost||rv.nonce!==job.nonce||
-     row.worker_version!==authorized)
+     (action==='status' && row.worker_version!==authorized))
     return fixed('GH_FLY_STATUS_OR_CLEANUP_REPLAY_DENIED');
   if(action==='status')return inspectMixedFlyLease(env,ctx,job,options);
   if(action==='cleanup')return cleanup(env,row,options);
