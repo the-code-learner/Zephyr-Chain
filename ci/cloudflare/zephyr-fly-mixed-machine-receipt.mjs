@@ -100,6 +100,21 @@ export async function inspectZephyrFlyMixedMachine(env, jobId, options={}) {
      vm.state!=='started')
     return deny('MIXED_FLY_MACHINE_NOT_LIVE_AND_MATCHING');
 
+  // A concurrent cleanup Worker might change the lease after provider GETs.
+  // Read D1 AGAIN: never certify a Machine from a revoked/stale source/run lease.
+  let current;
+  try {
+    current=await env.JOBS_DB.prepare(
+      'SELECT * FROM '+TABLE+' WHERE id=?').bind(jobId).first();
+  } catch {
+    return deny('MIXED_FLY_D1_SECOND_READ_FAILED');
+  }
+  const bound=['id','state','trial_count','create_app_http','create_machine_http',
+    'source_sha','nonce','run_id','run_attempt','app_name','machine_id',
+    'region','worker_version','started_ms','expires_ms'];
+  if(!current || bound.some(field=>current[field]!==row[field]))
+    return deny('MIXED_FLY_LEASE_CHANGED_DURING_PROVIDER_QUERY');
+
   return {
     kind:'zephyr-cloudflare-fly-machine-control-plane-receipt-v1',
     sourceSHA:row.source_sha,
