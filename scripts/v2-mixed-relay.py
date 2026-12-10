@@ -25,6 +25,11 @@ ENDPOINTS = {
     "/v1/height/2": "fly-height-2.json",
     "/v1/proof/1": "fly-proof-1.json",
     "/v1/proof/2": "fly-proof-2.json",
+    "/v1/fault/prepared": "fly-fault-prepared.json",
+    "/v1/fault/stopped": "fly-fault-stopped.json",
+    "/v1/fault/refused": "fly-fault-refused.json",
+    "/v1/fault/restarted": "fly-fault-restarted.json",
+    "/v1/fault/rejoined": "fly-fault-rejoined.json",
 }
 GET_FILES = {
     "/v1/genesis": "gh-shared-genesis.json",
@@ -32,6 +37,11 @@ GET_FILES = {
     "/v1/all-peers": "gh-all-peers.json",
     "/v1/all-connected": "gh-all-connected.json",
     "/v1/phase": "gh-phase.json",
+    "/v1/fault/plan/prepared": "gh-fault-plan-prepared.json",
+    "/v1/fault/plan/stopped": "gh-fault-plan-stopped.json",
+    "/v1/fault/plan/refused": "gh-fault-plan-refused.json",
+    "/v1/fault/plan/restarted": "gh-fault-plan-restarted.json",
+    "/v1/fault/plan/rejoined": "gh-fault-plan-rejoined.json",
 }
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 NONCE = re.compile(r"[a-f0-9]{32}\Z")
@@ -109,8 +119,67 @@ def validate(path, value, args):
     elif path in ("/v1/proof/1", "/v1/proof/2"):
         assert value["Header"]["Height"] == int(path[-1])
         assert len(value["Certificate"]["Votes"]) >= 3
+    elif path.startswith("/v1/fault/"):
+        validate_fly_fault_receipt(path, value, args)
     else:
         raise AssertionError("unknown endpoint")
+
+
+# A Fly receipt is never executable code, a private key, a journal, or a PID.
+# Strict exact public field sets prevent accidentally exporting host-private data.
+FAULT_COMMON = {
+    "host", "sourceSHA", "runID", "runAttempt", "mode", "phase",
+    "provider", "bootFingerprint", "previousHeight", "previousHeaderHash",
+    "independentOperatorCustody", "realCrossProviderFaultProven",
+}
+FAULT_PHASE_FIELDS = {
+    "prepared": {"scheduledProposer", "certifiedTipBeforeFault"},
+    "stopped": {"stoppedSigner", "eligibleProposerPreserved"},
+    "refused": {"stoppedSigner", "attemptedPropose", "noQuorum503",
+                "liveVotingPower", "quorumRequired", "heightStayedTwo"},
+    "restarted": {"stoppedSigner", "originalJournalReopened",
+                  "originalTransportPeerIDPreserved",
+                  "recoveredHistoryNotMisrepresentedAsLiveQC", "heightStayedTwo"},
+    "rejoined": {"stoppedSigner", "fiveOriginalPeerIDsReauthenticated",
+                 "heightStayedTwo"},
+}
+
+
+def validate_fly_fault_receipt(path, value, args):
+    phase = path.rsplit("/", 1)[-1]
+    assert phase in FAULT_PHASE_FIELDS
+    assert isinstance(value, dict)
+    assert set(value) == FAULT_COMMON | FAULT_PHASE_FIELDS[phase], (
+        "unexpected field in Fly public proof; no private data can cross relay")
+    check_context(value, args)
+    assert value["mode"] == MODE
+    assert value["phase"] == phase
+    assert value["provider"] == "fly.io"
+    assert value["previousHeight"] == 2
+    assert HASH.fullmatch(value["previousHeaderHash"])
+    assert value["independentOperatorCustody"] is False
+    assert value["realCrossProviderFaultProven"] is False
+    if phase == "prepared":
+        assert type(value["scheduledProposer"]) is bool
+        assert value["certifiedTipBeforeFault"] is True
+    else:
+        assert value["stoppedSigner"] is True
+        if phase == "stopped":
+            assert value["eligibleProposerPreserved"] is True
+        if phase == "refused":
+            assert value["attemptedPropose"] is False
+            assert value["noQuorum503"] is False
+            assert type(value["liveVotingPower"]) is int and value["liveVotingPower"] == 2
+            assert type(value["quorumRequired"]) is int and value["quorumRequired"] == 3
+            assert value["heightStayedTwo"] is True
+        if phase == "restarted":
+            assert value["originalJournalReopened"] is True
+            assert value["originalTransportPeerIDPreserved"] is True
+            assert value["recoveredHistoryNotMisrepresentedAsLiveQC"] is True
+            assert value["heightStayedTwo"] is True
+        if phase == "rejoined":
+            assert value["fiveOriginalPeerIDsReauthenticated"] is True
+            assert value["heightStayedTwo"] is True
 
 
 def atomic_store(root, fixed_filename, value):
