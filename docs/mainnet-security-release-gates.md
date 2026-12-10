@@ -23,6 +23,14 @@ wallet/Citizen signatures, authenticated witness/peer identities, PQ
 randomness and protected key custody; TLS1.3 negotiated hybrid with no
 classical-only fallback, independently verifiable server authentication,
 certificate chain with no P-256 CA/leaf and origin/tunnel trust review.
+The isolated V3 source-only experimental signed-header chain verifier now
+binds old-committee ML-DSA-65 votes and a roster-change commitment to
+contiguous headers, requires an externally authenticated parent and
+expected tip, and applies a newly authorized roster only at the next height.
+See [V3 signed chain boundary](v3-pq-signed-chain-boundary.md). It does not
+establish deterministic state execution, BFT finality or globally fenced
+remote signing and is **NOT** a production release criterion by itself.
+
 Green CI, experimental ML-DSA harnesses, synthetic QC, successful TLS KEM,
 or Chrome-valid certificates are **insufficient** for public mainnet.
 
