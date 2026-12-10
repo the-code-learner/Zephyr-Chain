@@ -11,7 +11,7 @@ import (
 var ErrExperimentalBlockChain = errors.New("invalid or unpinned experimental PQ block/roster chain")
 
 const (
-	experimentalHeaderDomain       = "zephyr/v3/experimental/block-header/1"
+	experimentalHeaderDomain       = "zephyr/v3/experimental/block-header/2"
 	MaxExperimentalChainBlocks     = 64
 	MaxExperimentalChainSignatures = 4096
 )
