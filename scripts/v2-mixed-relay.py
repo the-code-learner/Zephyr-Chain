@@ -6,6 +6,7 @@ Not a real-world operator attestation or production RPC. No private keys
 or shell commands are ever accepted. Can only store fixed public filenames.
 """
 import argparse
+import hmac
 import json
 import os
 from pathlib import Path
@@ -139,6 +140,7 @@ def create_server(args):
     assert root.is_absolute() and root.is_dir()
     assert root.stat().st_mode & 0o077 == 0
     assert SHA.fullmatch(args.source_sha) and NONCE.fullmatch(args.nonce)
+    assert re.fullmatch(r"[a-f0-9]{64}",args.callback_secret)
     assert re.fullmatch(r"[1-9][0-9]{0,17}", args.run_id)
     assert re.fullmatch(r"[1-9][0-9]{0,6}", args.run_attempt)
     assert 1 <= args.port <= 65535
@@ -164,7 +166,10 @@ def create_server(args):
             self.wfile.write(data)
 
         def authorized(self):
-            return self.headers.get("X-Zephyr-Nonce", "") == args.nonce
+            return (hmac.compare_digest(self.headers.get("X-Zephyr-Nonce", ""), args.nonce)
+                    and hmac.compare_digest(
+                        self.headers.get("X-Zephyr-Callback-Secret", ""),
+                        args.callback_secret))
 
         def do_GET(self):
             if not self.authorized():
@@ -212,6 +217,7 @@ def main():
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--run-attempt", required=True)
     parser.add_argument("--nonce", required=True)
+    parser.add_argument("--callback-secret", required=True)
     parser.add_argument("--port", type=int, default=19876)
     args = parser.parse_args()
     server = create_server(args)
