@@ -9,14 +9,14 @@ import (
 )
 
 type testGenesisProof struct {
-	manifest ExperimentalGenesisManifest
-	cert ExperimentalGenesisCertificate
-	pin ExperimentalGenesisPin
+	manifest    ExperimentalGenesisManifest
+	cert        ExperimentalGenesisCertificate
+	pin         ExperimentalGenesisPin
 	authorities []*mldsa.PrivateKey
-	council [][]byte
-	validators []Validator
-	accounts []ExperimentalAccount
-	network [32]byte
+	council     [][]byte
+	validators  []Validator
+	accounts    []ExperimentalAccount
+	network     [32]byte
 }
 
 func testMakeGenesisFixture(t *testing.T) testGenesisProof {
@@ -26,7 +26,9 @@ func testMakeGenesisFixture(t *testing.T) testGenesisProof {
 	f.authorities = make([]*mldsa.PrivateKey, 4)
 	for i := range f.authorities {
 		f.authorities[i], err = mldsa.GenerateKey(mldsa.MLDSA65())
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	sort.Slice(f.authorities, func(i, j int) bool {
 		return bytes.Compare(f.authorities[i].PublicKey().Bytes(), f.authorities[j].PublicKey().Bytes()) < 0
@@ -36,33 +38,43 @@ func testMakeGenesisFixture(t *testing.T) testGenesisProof {
 	}
 	for i := 0; i < 4; i++ {
 		key, e := mldsa.GenerateKey(mldsa.MLDSA65())
-		if e != nil { t.Fatal(e) }
+		if e != nil {
+			t.Fatal(e)
+		}
 		f.validators = append(f.validators, Validator{PublicKey: key.PublicKey().Bytes(), Power: 1})
 	}
 	for i := 0; i < 3; i++ {
 		key, e := mldsa.GenerateKey(mldsa.MLDSA65())
-		if e != nil { t.Fatal(e) }
+		if e != nil {
+			t.Fatal(e)
+		}
 		f.accounts = append(f.accounts, ExperimentalAccount{
-			PublicKey: key.PublicKey().Bytes(), Balance: uint64(100+i*10),
+			PublicKey: key.PublicKey().Bytes(), Balance: uint64(100 + i*10),
 		})
 	}
 	f.manifest, err = NewExperimentalGenesisManifest(
 		[32]byte{0x64, 0x83}, f.network, [32]byte{0x21, 0x51},
 		[32]byte{0x94, 0x02}, f.accounts, f.validators, f.council,
 	)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	digest, err := f.manifest.Commitment()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.pin = ExperimentalGenesisPin{
 		ChainID: f.manifest.ChainID, Network: f.network,
 		ManifestCommitment: digest, AuthorityCouncilRoot: f.manifest.AuthorityCouncilRoot,
-		ReleaseDigest: f.manifest.ReleaseDigest,
+		ReleaseDigest:        f.manifest.ReleaseDigest,
 		ProtocolPolicyDigest: f.manifest.ProtocolPolicyDigest,
 	}
 	f.cert.Manifest = f.manifest
 	for i := 0; i < 3; i++ {
 		approval, e := SignExperimentalGenesisApproval(f.authorities[i], f.manifest, uint16(i))
-		if e != nil { t.Fatal(e) }
+		if e != nil {
+			t.Fatal(e)
+		}
 		f.cert.Approvals = append(f.cert.Approvals, approval)
 	}
 	return f
@@ -84,7 +96,9 @@ func TestV3ExperimentalThresholdGenesisThreeOfFourRealMLDSA(t *testing.T) {
 	got, root, err := VerifyPinnedExperimentalGenesis(
 		f.cert, f.pin, f.council, f.validators, f.accounts,
 	)
-	if err != nil { t.Fatalf("valid real FIPS204 3/4 signed genesis refused: %v", err) }
+	if err != nil {
+		t.Fatalf("valid real FIPS204 3/4 signed genesis refused: %v", err)
+	}
 	if got.Height != 0 || got.ActiveEpoch != 0 || got.Network != f.network ||
 		got.ActiveRosterRoot != f.manifest.ValidatorRoot ||
 		got.BlockHash == ([32]byte{}) || root != f.manifest.AccountRoot {
@@ -93,18 +107,30 @@ func TestV3ExperimentalThresholdGenesisThreeOfFourRealMLDSA(t *testing.T) {
 	// The derived height-zero checkpoint is usable as a caller-held parent
 	// only if the independent council and exact manifest pins are trusted.
 	raw, err := f.manifest.MarshalBinary()
-	if err != nil || len(raw) != ExperimentalGenesisManifestWireSize { t.Fatal(err) }
+	if err != nil || len(raw) != ExperimentalGenesisManifestWireSize {
+		t.Fatal(err)
+	}
 	round, err := ParseExperimentalGenesisManifest(raw)
-	if err != nil || round != f.manifest { t.Fatalf("ZGM3 canonical mismatch: %v", err) }
+	if err != nil || round != f.manifest {
+		t.Fatalf("ZGM3 canonical mismatch: %v", err)
+	}
 	rawCert, err := f.cert.MarshalBinary()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	parsed, err := ParseExperimentalGenesisCertificate(rawCert)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	rawAgain, err := parsed.MarshalBinary()
-	if err != nil || !bytes.Equal(rawCert, rawAgain) { t.Fatalf("ZGC3 noncanonical: %v", err) }
+	if err != nil || !bytes.Equal(rawCert, rawAgain) {
+		t.Fatalf("ZGC3 noncanonical: %v", err)
+	}
 	if _, _, err := VerifyPinnedExperimentalGenesis(
 		parsed, f.pin, f.council, f.validators, f.accounts,
-	); err != nil { t.Fatalf("parsed signed authority certificate refused: %v", err) }
+	); err != nil {
+		t.Fatalf("parsed signed authority certificate refused: %v", err)
+	}
 }
 
 func TestV3GenesisPinnedAuthorityAndPolicyAdversarialRefusal(t *testing.T) {
@@ -175,7 +201,9 @@ func TestV3GenesisPinnedAuthorityAndPolicyAdversarialRefusal(t *testing.T) {
 		f.cert.Manifest.ReleaseDigest[0] ^= 1
 		for i := range f.cert.Approvals {
 			a, err := SignExperimentalGenesisApproval(f.authorities[i], f.cert.Manifest, uint16(i))
-			if err != nil { t.Fatal(err) }
+			if err != nil {
+				t.Fatal(err)
+			}
 			f.cert.Approvals[i] = a
 		}
 	})
@@ -208,7 +236,7 @@ func TestV3GenesisPinnedAuthorityAndPolicyAdversarialRefusal(t *testing.T) {
 func TestV3GenesisSeparateAuthorityFromWalletAndValidator(t *testing.T) {
 	f := testMakeGenesisFixture(t)
 	for _, tc := range []struct {
-		name string
+		name    string
 		replace []byte
 	}{
 		{name: "genesis validator reused as authority", replace: f.validators[0].PublicKey},
@@ -222,9 +250,13 @@ func TestV3GenesisSeparateAuthorityFromWalletAndValidator(t *testing.T) {
 				f.manifest.ChainID, f.network, f.manifest.ReleaseDigest,
 				f.manifest.ProtocolPolicyDigest, f.accounts, f.validators, keys,
 			)
-			if err != nil { t.Fatal(err) }
+			if err != nil {
+				t.Fatal(err)
+			}
 			digest, err := m.Commitment()
-			if err != nil { t.Fatal(err) }
+			if err != nil {
+				t.Fatal(err)
+			}
 			pin := f.pin
 			pin.AuthorityCouncilRoot, pin.ManifestCommitment = m.AuthorityCouncilRoot, digest
 			// A fully correct pin and candidate manifest STILL must refuse
@@ -242,7 +274,9 @@ func TestV3GenesisSeparateAuthorityFromWalletAndValidator(t *testing.T) {
 func TestV3GenesisWireMalformedAndClassicalDowngrade(t *testing.T) {
 	f := testMakeGenesisFixture(t)
 	raw, err := f.cert.MarshalBinary()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	reject := func(name string, raw []byte) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
@@ -286,16 +320,22 @@ func FuzzV3GenesisCouncilCanonicalWire(f *testing.F) {
 	council := make([]*mldsa.PrivateKey, 4)
 	for i := range council {
 		key, err := mldsa.GenerateKey(mldsa.MLDSA65())
-		if err != nil { f.Fatal(err) }
+		if err != nil {
+			f.Fatal(err)
+		}
 		council[i] = key
 	}
 	sort.Slice(council, func(i, j int) bool {
 		return bytes.Compare(council[i].PublicKey().Bytes(), council[j].PublicKey().Bytes()) < 0
 	})
 	keys := make([][]byte, 4)
-	for i := range council { keys[i] = council[i].PublicKey().Bytes() }
+	for i := range council {
+		keys[i] = council[i].PublicKey().Bytes()
+	}
 	root, err := ExperimentalGenesisCouncilRoot([32]byte{1}, keys)
-	if err != nil { f.Fatal(err) }
+	if err != nil {
+		f.Fatal(err)
+	}
 	m := ExperimentalGenesisManifest{
 		ChainID: [32]byte{2}, Network: [32]byte{1},
 		AccountRoot: [32]byte{3}, ValidatorRoot: [32]byte{4},
@@ -305,20 +345,28 @@ func FuzzV3GenesisCouncilCanonicalWire(f *testing.F) {
 	cert := ExperimentalGenesisCertificate{Manifest: m}
 	for i := 0; i < 3; i++ {
 		a, err := SignExperimentalGenesisApproval(council[i], m, uint16(i))
-		if err != nil { f.Fatal(err) }
+		if err != nil {
+			f.Fatal(err)
+		}
 		cert.Approvals = append(cert.Approvals, a)
 	}
 	raw, err := cert.MarshalBinary()
-	if err != nil { f.Fatal(err) }
+	if err != nil {
+		f.Fatal(err)
+	}
 	f.Add(raw)
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		cert, err := ParseExperimentalGenesisCertificate(raw)
 		if err != nil {
-			if !errors.Is(err, ErrExperimentalGenesis) { t.Fatalf("unexpected ZGC3 parse error: %v", err) }
+			if !errors.Is(err, ErrExperimentalGenesis) {
+				t.Fatalf("unexpected ZGC3 parse error: %v", err)
+			}
 			return
 		}
 		again, err := cert.MarshalBinary()
-		if err != nil || !bytes.Equal(again, raw) { t.Fatalf("non-canonical ZGC3 accepted: %v", err) }
+		if err != nil || !bytes.Equal(again, raw) {
+			t.Fatalf("non-canonical ZGC3 accepted: %v", err)
+		}
 		second, err := ParseExperimentalGenesisCertificate(again)
 		if err != nil || len(second.Approvals) != len(cert.Approvals) ||
 			second.Manifest != cert.Manifest {
