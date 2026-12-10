@@ -19,3 +19,13 @@ CREATE TABLE IF NOT EXISTS compute_zephyr_fly_mixed_rendezvous_v1 (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_zephyr_fly_mixed_rendezvous_run
  ON compute_zephyr_fly_mixed_rendezvous_v1(run_id,run_attempt);
+
+-- Separate kill-switch; only the authenticated Cloudflare API operator may
+-- pin this to the actual live Worker version AFTER safe additive deployment.
+-- ZERO rows means external GitHub OIDC launches are denied by default.
+CREATE TABLE IF NOT EXISTS compute_zephyr_fly_mixed_controller_gate_v1 (
+  id INTEGER PRIMARY KEY NOT NULL CHECK(id=1),
+  approved_version TEXT NOT NULL CHECK(length(approved_version)=36),
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+  approved_ms INTEGER NOT NULL CHECK(approved_ms>0)
+);
