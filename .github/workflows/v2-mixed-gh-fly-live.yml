@@ -61,3 +61,94 @@ jobs:
           FINGERPRINT="$(ssh-keygen -lf "$RUNNER_TEMP/zephyr-relay-known-hosts" -E sha256 | awk '{print $2}')"
           test "$FINGERPRINT" = "SHA256:5uQ6VobmUpY4wyMmm5jnAwFtt3aX06WYDDM4ER+2WUw"
           echo "PASS: GH VM $ZEPHYR_HOST has owner-only private P-256 signer directory and SSH host-key pin."
+      - name: GH a only - create and pin nonce-gated HTTPS callback gateway for Fly signer
+        if: matrix.host == 'a'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/v2-mixed-gh-coordinator.py start \
+            --work "$ZEPHYR_PRIVATE_ROOT" --public "$ZEPHYR_PUBLIC_ROOT" \
+            --ssh-known-hosts "$RUNNER_TEMP/zephyr-relay-known-hosts"
+          test -s "$ZEPHYR_PUBLIC_ROOT/challenge.json"
+      - name: Publish GH-a ONLY public short-lived challenge and SSH-pinned callback hostname
+        if: matrix.host == 'a'
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-challenge-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-mixed-gh-a/challenge.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Pin fresh exact source-run-branch challenge across all three independent GH VM kernels
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$ZEPHYR_HOST" == "a" ]]; then
+            challenge="$ZEPHYR_PUBLIC_ROOT/challenge.json"
+          else
+            bash scripts/v2-mixed-artifact.sh \
+              "v2-mixed-challenge-$ZEPHYR_SUFFIX" "$ZEPHYR_PRIVATE_ROOT/challenge"
+            challenge="$ZEPHYR_PRIVATE_ROOT/challenge/challenge.json"
+          fi
+          jq -e --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            '.host=="a" and .sourceSHA==$sha and .runID==$run and
+             .runAttempt==$attempt and (.nonce|test("^[a-f0-9]{32}$")) and
+             (.relayHost|test("^[a-z0-9-]+[.]tunnl[.]gg$"))' "$challenge" > /dev/null
+          echo "ZEPHYR_NONCE=$(jq -er .nonce "$challenge")" >> "$GITHUB_ENV"
+          echo "ZEPHYR_RELAY_HOST=$(jq -er .relayHost "$challenge")" >> "$GITHUB_ENV"
+          echo 'PASS: GH source/run and SSH-pinned callback identical on three separately booted VM kernels.'
+      - name: Generate one protected per-VM P-256 signer and publish ONLY its public key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "key-share-$ZEPHYR_HOST"
+          python3 scripts/v2-mixed-provider-bootstrap.py export-share \
+            --source-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" --nonce "$ZEPHYR_NONCE" \
+            --host "$ZEPHYR_HOST" --fixture "$RUNNER_TEMP/v2-lab-fixture" \
+            --private-root "$ZEPHYR_PRIVATE_ROOT" \
+            --public-share "key-share-$ZEPHYR_HOST/keys.json"
+          test -s "key-share-$ZEPHYR_HOST/keys.json"
+      - name: Publish exact-source one signer public key from each independent GH VM
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-key-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: key-share-${{ matrix.host }}/keys.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: GH a only - GitHub RS256 OIDC Cloudflare Worker Fly launch, require real Fly API identity and signer key
+        if: matrix.host == 'a'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-mixed-gh-worker-oidc.sh start "$ZEPHYR_NONCE" \
+            "$ZEPHYR_RELAY_HOST" "$ZEPHYR_PUBLIC_ROOT/fly-start.json"
+          ready=0
+          for i in $(seq 1 150); do
+            if bash scripts/v2-mixed-gh-worker-oidc.sh status \
+                 "$ZEPHYR_NONCE" "$ZEPHYR_RELAY_HOST" \
+                 "$ZEPHYR_PUBLIC_ROOT/fly-control-plane.json" >/dev/null 2>&1 &&
+               [[ -s "$ZEPHYR_PRIVATE_ROOT/gateway/fly-share.json" ]]; then
+              ready=1
+              break
+            fi
+            sleep 3
+          done
+          test "$ready" -eq 1 || {
+            echo "::error::Actual Fly VM key and Worker Machine GET not both proven"; exit 1;
+          }
+          cp "$ZEPHYR_PRIVATE_ROOT/gateway/fly-share.json" "$ZEPHYR_PUBLIC_ROOT/fly-share.json"
+          jq -e --arg sha "$GITHUB_SHA" --arg nonce "$ZEPHYR_NONCE" \
+            '.host=="d" and .provider=="fly.io" and .sourceSHA==$sha and .nonce==$nonce' \
+            "$ZEPHYR_PUBLIC_ROOT/fly-share.json" > /dev/null
+          echo 'PASS: REAL Fly Machine P-256 public share AND live Cloudflare Fly API GET receipt both recorded.'
+      - name: Publish ONLY Worker Fly API-matched public Machine identity and signer key
+        if: matrix.host == 'a'
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-fly-bootstrap-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            public-mixed-gh-a/fly-control-plane.json
+            public-mixed-gh-a/fly-share.json
+          if-no-files-found: error
+          retention-days: 10
