@@ -1,0 +1,76 @@
+{
+  "kind": "zephyr-v2-three-github-vms-one-real-fly-machine-four-signed-votes-per-qc",
+  "scope": "ephemeral-two-provider-four-real-validator-devnet-lab-not-independent-operators-or-mainnet",
+  "status": "PASS",
+  "source_sha": "bcccead9c7db750cbd906d6c85163aeb84ce72dc",
+  "source_pr": 279,
+  "github_workflow_run": 48553089753,
+  "github_workflow_url": "https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48553089753",
+  "github_validator_vms": [
+    "a",
+    "b",
+    "c"
+  ],
+  "fly_validator_vm": "d",
+  "fly_app": "zephyr-v2-mixed-48553089753-36d3641a",
+  "fly_machine_id": "8ed5de9a376738",
+  "fly_creation_http": {
+    "app": 201,
+    "machine": 200
+  },
+  "fly_cleanup_http": {
+    "delete": 202,
+    "independent_get": 404
+  },
+  "fly_cleanup_state": "CLEANED",
+  "cloudflare_worker_deployment_changed_for_this_fix": false,
+  "cortex_resources_changed": false,
+  "network_id": "a376473c1000d1cbb167b73546272a10f93b9e62f7add0f8aa705af1298050f2",
+  "validator_root": "d763de6961071f7631e76f2a5300c0675fe379cfde29f3de31331deb5cca852b",
+  "validator_public_p256_uncompressed": [
+    "04ab58c4466d950c2f3bc66be8138cf624b4f2fc71d66e890971a0b7172fc28fcd0cd169d230458be23015db0d4bccd1ad3234ed59f2874269f273ef3193245eca",
+    "04b276f50fd4a770af6747971ee11994a54172a4bdbb27efcc309a53393694631a7e49e78aeab8a2d154775c87d1617bcac0e871ecdfbcb33e42540b06c3539a95",
+    "0474d151d8d09fe2c8b5dbf97e75c60cf7da92330c691d788e75fb5554365d8e99e99b668fb340328dcf06004d568098b5dc4aef22066b1a0c2ac4c800dbd4ee94",
+    "04c7fb02dc3ae303d1521ae01f9e84dafcc468aa2925810ab604b304efdc011bae5cd61c2c3f1bc1c6abace0e3a64162bff3b30588ec05f3916e1f2d98860bdd74"
+  ],
+  "fly_key_position_in_roster": 3,
+  "signed_finality": [
+    {
+      "height": 1,
+      "header_hash": "e36c4916acde82790af0c8c05c7cb66c4e6a518836d13b8e419bb3dcb3940f23",
+      "parent_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "votes": 4,
+      "all_four_roster_keys_signed": true,
+      "fly_p256_vote_present": true
+    },
+    {
+      "height": 2,
+      "header_hash": "165e8bbe940e0ef5d74729b69b25ef57fd11388bcae3d266962aa853919b76c8",
+      "parent_hash": "e36c4916acde82790af0c8c05c7cb66c4e6a518836d13b8e419bb3dcb3940f23",
+      "votes": 4,
+      "all_four_roster_keys_signed": true,
+      "fly_p256_vote_present": true
+    }
+  ],
+  "fifth_runner_v2_qc_signature_verification_passed": true,
+  "wrong_minority_and_tampered_signature_rejections_passed": true,
+  "fifth_runner_public_zip": {
+    "artifact_id": 16408404077,
+    "zip_sha256": "31c1517e9fa182fab210c4b6c3165a4f54229f3d1ce2e28347323492339979fd",
+    "files": [
+      "genesis.json",
+      "pins.json",
+      "summary.json",
+      "snapshot-1.json",
+      "snapshot-2.json"
+    ]
+  },
+  "four_distinct_vm_kernel_boot_claims": true,
+  "two_provider_real_signed_quorum_proven": true,
+  "independent_operator_administration_proven": false,
+  "persistent_independent_validator_custody_proven": false,
+  "cross_provider_sigkill_network_partition_recovery_proven": false,
+  "long_running_sustained_devnet_proven": false,
+  "externally_monotonic_witness_proven": false,
+  "mainnet_go": false
+}
