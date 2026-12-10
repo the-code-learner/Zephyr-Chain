@@ -4,9 +4,6 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '21 05 * * 1'
-  push:
-    branches:
-      - feature/284-pqc-release-policy-and-roadmap-20261210
 
 permissions:
   contents: read
