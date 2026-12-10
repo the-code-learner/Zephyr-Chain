@@ -1,0 +1,40 @@
+name: Zephyr P0 weekly external HTTPS PQ-hybrid and CA chain audit
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '21 05 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-p0-public-tls-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  public-edge-certificate:
+    name: Verify live TLS1.3 hybrid-only public CA chain, block P-256
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.6'
+          cache: false
+      - name: Test fail-closed network policy
+        run: go test ./internal/security/pqtls -count=1
+      - name: Public Zephyr edge TLS handshake only, no HTTP or provider API
+        run: go run ./cmd/zephyr-public-tls-audit
+      - name: Explain non-production scope and intentional P0 failures
+        if: always()
+        run: |
+          echo 'Any P-256 leaf or CA, system CA verification failure, or non-hybrid negotiation fails by design.'
+          echo 'This checks only GitHub runner -> Cloudflare edge, not PQ authentication, origin, libp2p, signer custody or mainnet readiness.'
+          echo 'A managed workers.dev certificate can only be rotated by Cloudflare or moved to an approved separately verified custom domain.'
+          echo 'No Cloudflare settings, CORTEX records, tokens, Fly machines, D1, or production endpoints were changed.'

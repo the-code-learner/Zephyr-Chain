@@ -4,6 +4,18 @@
 
 # Zephyr Chain
 
+> **Security / release (10 December 2026): PUBLIC MAINNET NO-GO.**
+> The working V2 consensus, wallet and peer authentication still depend on
+> **P-256 ECDSA**, and libp2p/witness identities depend on **Ed25519**.
+> V2 is a development protocol, **not post-quantum**. Explicit V2
+> mainnet startup is refused. The live Zephyr Worker negotiates
+> **X25519MLKEM768 hybrid TLS**, but the deployed public CA chain includes
+> **ECDSA P-256** and is flagged for rotation before 2027-03-15.
+> [P0 post-quantum V3 implementation roadmap](./docs/crypto-pqc-v3-migration.md)
+> · [mainnet release blockers](./docs/mainnet-security-release-gates.md)
+> · [issue #284](https://github.com/the-code-learner/Zephyr-Chain/issues/284).
+>
+
 Zephyr Chain is an open-source blockchain project exploring a clean-break Protocol v2 designed around two equal engineering goals:
 
 1. **scale up** toward extremely high transaction throughput when hardware is abundant;
