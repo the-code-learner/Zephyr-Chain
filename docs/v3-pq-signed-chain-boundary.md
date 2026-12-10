@@ -8,15 +8,15 @@
 The Go 1.27-only package [pqwire](../v3/pq-go127/pqwire) now composes three
 separately checkable artifacts, **without importing the Go 1.26 V2 runtime**:
 
-1. A fixed-field, domain-separated \`ExperimentalBlockHeader\` commitment
+1. A fixed-field, domain-separated `ExperimentalBlockHeader` commitment
    over Network, Epoch, Height, ParentHash, StateRoot, RosterRoot and an
    optional TransitionDigest. The round stays in signed vote evidence,
    **not** in the block hash. No V2/classical algorithm fallback.
-2. A \`ZQC3\` \`VoteCertificate\` containing real ML-DSA-65 **vote**
+2. A `ZQC3` `VoteCertificate` containing real ML-DSA-65 **vote**
    signatures and canonical roster indices, verified against the old
    committee's **independently pinned** roster root and >2/3 old power.
-3. An optional \`RosterTransition\` with its distinct
-   \`PurposeRosterTransition\` signature context and >2/3 **old-committee**
+3. An optional `RosterTransition` with its distinct
+   `PurposeRosterTransition` signature context and >2/3 **old-committee**
    approval of network, old/new epochs, activation height and roster roots.
    Its digest must be inside the old committee's signed block header.
 
@@ -39,7 +39,7 @@ At current active epoch E and height H:
   authenticated expected tip**. A peer cannot choose either trust anchor.
   A valid signed prefix cannot be silently accepted as the requested tip.
 
-The API \`VerifyPinnedExperimentalBlockChain(parent, roster, proofs, tip)\`
+The API `VerifyPinnedExperimentalBlockChain(parent, roster, proofs, tip)`
 applies these checks. It is intentionally bounded to 64 headers and **4,096
 total QC/transition signatures** per verification call to cap attacker
 ML-DSA work. Each vote-certificate remains independently canonical and
@@ -78,6 +78,6 @@ intermediate CA and fails the strict production TLS policy.
 
 **No measured TPS**, minting, production BFT finality, external hardware
 operator independence or mainnet GO is inferred from this source-only suite.
-Use GitHub Actions Go 1.27.4 \`V3 PQ ML-DSA-65 cryptographic core tests\`
+Use GitHub Actions Go 1.27.4 `V3 PQ ML-DSA-65 cryptographic core tests`
 (vet, race, bounded fuzz) for cryptographic source regression, and retain
 the V2 devnet release isolation.
