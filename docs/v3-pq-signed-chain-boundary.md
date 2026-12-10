@@ -9,8 +9,10 @@ The Go 1.27-only package [pqwire](../v3/pq-go127/pqwire) now composes three
 separately checkable artifacts, **without importing the Go 1.26 V2 runtime**:
 
 1. A fixed-field, domain-separated `ExperimentalBlockHeader` commitment
-   over Network, Epoch, Height, ParentHash, StateRoot, RosterRoot and an
-   optional TransitionDigest. The round stays in signed vote evidence,
+   over Network, Epoch, Height, ParentHash, StateRoot, **TransfersRoot**,
+   RosterRoot and an optional TransitionDigest. The TransfersRoot was added
+   to cryptographically bind the ordered signed transfer body; the original
+   header-only checker intentionally does NOT execute or verify that body. The round stays in signed vote evidence,
    **not** in the block hash. No V2/classical algorithm fallback.
 2. A `ZQC3` `VoteCertificate` containing real ML-DSA-65 **vote**
    signatures and canonical roster indices, verified against the old
