@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import os
 from pathlib import Path
+import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -67,6 +68,28 @@ class TwoProviderFaultPolicy(unittest.TestCase):
             if phase=="rejoined":
                 r["fiveOriginalPeerIDsReauthenticated"]=True
         return records
+
+    def test_public_receipt_json_denies_duplicate_fields_and_nonfinite(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"receipt.json"
+            path.write_text('{"host":"a","host":"d"}')
+            with self.assertRaisesRegex(RuntimeError,"duplicate public JSON"):
+                mod.read(path)
+            path.write_text('{"height":NaN}')
+            with self.assertRaisesRegex(RuntimeError,"nonfinite public JSON"):
+                mod.read(path)
+            path.write_text('["not-a-public-receipt"]')
+            with self.assertRaisesRegex(RuntimeError,"must be object"):
+                mod.read(path)
+
+    def test_public_receipt_denies_symlink(self):
+        with tempfile.TemporaryDirectory() as temp:
+            original=Path(temp)/"original.json"
+            original.write_text('{"host":"d"}')
+            link=Path(temp)/"receipt.json"
+            link.symlink_to(original)
+            with self.assertRaisesRegex(RuntimeError,"regular public file"):
+                mod.read(link)
 
     def test_prepared_requires_gh_proposer_and_fly_plus_gh_victim(self):
         plan=self.gate()
