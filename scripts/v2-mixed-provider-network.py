@@ -203,6 +203,36 @@ def connected_barrier(args, peers):
     assert len({r["bootFingerprint"] for r in records.values()}) == 3
 
 
+def verified_signed_qc_for_host(host, height, code, result,
+                                observer_code=200, observer_state=None):
+    """Fail closed: only GitHub c owns a nonvoting observer; Fly d has none.
+
+    Require each signer to verify a genuine signed QC; on host c ALSO require
+    its separate observer to independently certify the identical exact hash.
+    Host d must never be treated as owner of host c's local Unix socket.
+    """
+    if host not in HOSTS or type(height) is not int or height < 1:
+        return False
+    if code != 200 or not isinstance(result, dict):
+        return False
+    if (result.get("height") != height or
+            result.get("qcVerified") is not True or
+            type(result.get("voteCount")) is not int or
+            result["voteCount"] < 3 or
+            not re.fullmatch(r"[a-f0-9]{64}", result.get("headerHash", ""))):
+        return False
+    if host == "c":
+        o = observer_state
+        if observer_code != 200 or not isinstance(o, dict):
+            return False
+        return (o.get("height") == height and
+                o.get("headerHash") == result["headerHash"] and
+                o.get("isValidator") is False and
+                o.get("qcVerified") is True and
+                type(o.get("voteCount")) is int and o["voteCount"] >= 3)
+    return True
+
+
 def height(args):
     work = Path(args.work)
     own, _records, peers = rendezvous(args)
@@ -237,14 +267,9 @@ def height(args):
             observer_code, observer_state = base.control(observer, "GET", "/status")
         else:
             observer_code, observer_state = 200, {}
-        if code == 200 and result.get("height") == args.height and \
-           result.get("qcVerified") is True and result.get("voteCount", 0) >= 3 and \
-           (args.host != "d" or (
-               observer_code == 200 and observer_state.get("height") == args.height
-               and observer_state.get("headerHash") == result.get("headerHash")
-               and observer_state.get("isValidator") is False
-               and observer_state.get("qcVerified") is True
-               and observer_state.get("voteCount", 0) >= 3)):
+        if verified_signed_qc_for_host(
+                args.host, args.height, code, result,
+                observer_code, observer_state):
             state = result
             break
         time.sleep(0.35)
