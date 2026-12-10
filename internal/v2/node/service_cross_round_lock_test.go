@@ -131,4 +131,17 @@ func TestV2InMemoryServiceRefusesCrossRoundHeightEquivocation(t *testing.T) {
 	if _, err := s.signVoteLocked(original); !errors.Is(err, ErrDoubleVote) {
 		t.Fatalf("already finalized past height accepted: %v", err)
 	}
+	// A privileged local rollback of the runtime height must NOT
+	// re-authorize any lower-height vote, even if the signer cache
+	// still holds a cryptographically authentic copy of the old one.
+	s.Runtime.Height = 0
+	if _, err := s.signVoteLocked(original); !errors.Is(err, ErrDoubleVote) {
+		t.Fatalf("rollback allowed reauthorization of signed H1: %v", err)
+	}
+	otherAtOne := original
+	otherAtOne.Round = 12
+	otherAtOne.Header.DataRoot = types.Hash{0xf4}
+	if _, err := s.signVoteLocked(otherAtOne); !errors.Is(err, ErrDoubleVote) {
+		t.Fatalf("rollback allowed conflicting H1 after H2: %v", err)
+	}
 }

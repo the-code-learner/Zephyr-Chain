@@ -352,7 +352,12 @@ func (s *Service) reserveInMemorySigningTargetLocked(height uint64, target types
 		height != s.Runtime.Height+1 || types.IsZero32([32]byte(target)) {
 		return ErrDoubleVote
 	}
-	if s.lastSignedHeight == height && s.lastSignedHash != target {
+	// Enforce a strictly monotonic signing-height floor even if an
+	// untrusted caller swaps/rolls back the in-memory execution height.
+	// A prior signed H+1 must never re-authorize H (including identical
+	// hash replay), without an independently finalized recovery protocol.
+	if s.lastSignedHeight > height ||
+		(s.lastSignedHeight == height && s.lastSignedHash != target) {
 		return ErrDoubleVote
 	}
 	s.lastSignedHeight = height
