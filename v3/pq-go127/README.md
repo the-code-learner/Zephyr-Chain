@@ -76,6 +76,21 @@ condition and NOT a live BFT commit rule, validator lock/unlock protocol,
 durable remote signing backend, trusted production genesis or mainnet GO.
 See [phase-only threat boundary](../../docs/v3-pq-phase-only-executed-boundary.md).
 
+## Experimental ZGM3/ZGC3 3-of-4 genesis authority (NO public genesis)
+
+The opt-in `VerifyPinnedExperimentalGenesis` checks a strictly versioned
+`ZGM3` height-zero manifest, completely recomputed account and validator
+roster roots, an independently pinned exact chain/network/release/policy
+and council digest, and a bounded indexed `ZGC3` certificate of real
+FIPS204 ML-DSA-65 signatures from strictly >2/3 of a distinct 4..16
+member council. Its signing context is separate from validator and HTTPS
+signatures; authority keys cannot overlap initial validator or account
+keys. The returned height-zero checkpoint is a trust *precondition* only.
+This code cannot attest that council keys are held by independent people,
+that the build digest is genuine, or that its pins were authenticated
+out-of-band. No globally monotonic genesis activation, real BFT, TLS
+migration or mainnet GO. See [ZGM3 threshold genesis boundary](../../docs/v3-pq-threshold-genesis-boundary.md).
+
 ## Experimental signed checkpoint trust (NO trusted public genesis)
 
 The new fixed-width `ZTA3` `ExperimentalCheckpointAnchor` binds an
