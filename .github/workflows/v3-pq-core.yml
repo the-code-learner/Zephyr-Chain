@@ -38,7 +38,9 @@ jobs:
           go-version: '1.27.4'
           cache: false
       - name: Check canonical Go formatting
-        run: test -z "$(gofmt -l ./pqwire)"
+        run: |
+          gofmt -d ./pqwire
+          test -z "$(gofmt -l ./pqwire)"
       - name: Vet post-quantum source
         run: go vet ./...
       - name: Race-test real ML-DSA signatures, weighted quorum and P-256 downgrade refusal
