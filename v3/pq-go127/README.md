@@ -56,7 +56,8 @@ bind canonical headers, real `ZQC3` old-epoch ML-DSA-65 vote certificates,
 old-quorum-specific roster approvals, exact parent header hashes and next
 height/epoch roster activation. Transitions must commit to a height-H header
 signed by the OLD roster and take effect at H+1. The H+1 header must be
-signed by the NEW roster, never the reverse. The verifier requires an
+signed by the NEW roster, never the reverse. A valid proof cannot end
+on an old-roster transition; it must contain the next-height NEW-roster QC. The verifier requires an
 **independently authenticated parent checkpoint AND final tip**, rejects
 truncated proofs or altered roots, and limits verification to 64 headers
 and 4,096 total signatures. These are source-only cryptographic checks,
