@@ -1,0 +1,55 @@
+name: Zephyr Fly real V2 signed-finality source regression
+
+on:
+  pull_request:
+    paths:
+      - 'cmd/v2-cross-provider-fly-finality/**'
+      - '.github/workflows/zephyr-fly-v2-real-source.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'cmd/v2-cross-provider-fly-finality/**'
+      - '.github/workflows/zephyr-fly-v2-real-source.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zephyr-fly-v2-real-source-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  exact-source-local-signed-finality:
+    name: Identical live-proven V2 Go source and real two-height local QC regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Require byte-identical historical source that produced real GitHub-Fly certificates
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object cmd/v2-cross-provider-fly-finality/main.go)" = \
+            ce9f07ba5cc8cca673514d7356f7d6010d7f06b0
+          test "$(git hash-object cmd/v2-cross-provider-fly-finality/main_test.go)" = \
+            d8f98c099227e0eaa21702e59ef075fd09fe00dc
+          test -z "$(gofmt -l cmd/v2-cross-provider-fly-finality/main.go cmd/v2-cross-provider-fly-finality/main_test.go)"
+      - name: Compile real lab Go driver and test two genuine signed V2 Runtime.Commit heights
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./cmd/v2-cross-provider-fly-finality
+          go test ./cmd/v2-cross-provider-fly-finality -count=1 -timeout=90s -v
+          CGO_ENABLED=0 go build -trimpath \
+            -o "$RUNNER_TEMP/zephyr-fly-real-v2-driver" ./cmd/v2-cross-provider-fly-finality
+          test -s "$RUNNER_TEMP/zephyr-fly-real-v2-driver"
+          echo 'ZEPHYR_V2_FLY_REAL_SOURCE_BYTE_IDENTICAL_LOCAL_SIGNED_QC=PASS'
+          echo 'Local regression only; historical GitHub-Fly two-provider proof separately archived.'
