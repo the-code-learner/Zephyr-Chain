@@ -219,6 +219,14 @@ func VerifyAnchoredExperimentalPhaseOnlyExecutedChain(
 		tipPin.Height <= parentPin.Height {
 		return ErrExperimentalTrustAnchor
 	}
+	// Bound all scans before reading attacker-controlled account/committee
+	// arrays or iterating an untrusted chain. Signature/transfer budgets are
+	// enforced separately by the phase-only executed verifier.
+	if len(initialAccounts) == 0 || len(initialAccounts) > MaxExperimentalAccounts ||
+		len(initialRoster) == 0 || len(initialRoster) > MaxQuorumValidators ||
+		len(blocks) == 0 || len(blocks) > MaxExperimentalChainBlocks {
+		return ErrExperimentalTrustAnchor
+	}
 	// Keep the independently pinned checkpoint authority distinct from
 	// validator and account signing identities, INCLUDING any H+1 new
 	// committee. Otherwise a single compromised voting/account key could
@@ -235,6 +243,10 @@ func VerifyAnchoredExperimentalPhaseOnlyExecutedChain(
 	}
 	for _, block := range blocks {
 		if block.Transition != nil {
+			if len(block.Transition.NextRoster) == 0 ||
+				len(block.Transition.NextRoster) > MaxQuorumValidators {
+				return ErrExperimentalTrustAnchor
+			}
 			for _, member := range block.Transition.NextRoster {
 				if bytes.Equal(member.PublicKey, parentPin.AuthorityPublicKey) {
 					return ErrExperimentalTrustAnchor
