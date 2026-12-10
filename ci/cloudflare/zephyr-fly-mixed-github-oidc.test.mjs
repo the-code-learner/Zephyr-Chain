@@ -69,14 +69,16 @@ test('any body mismatching signed run SHA rejected',async()=>{
   const ctx=(await check(await jwt())).context;
   const body={
     sourceSHA:SHA,runID:'48531092968',runAttempt:'1',
-    nonce:'a'.repeat(32),relayHost:'flysigner-github.tunnl.gg',
+    nonce:'a'.repeat(32),callbackSecret:'b'.repeat(64),
+    relayHost:'flysigner-github.tunnl.gg',
   };
   assert.deepEqual(validateZephyrFlyLaunchBody(body,ctx),{
     ...body,runID:48531092968,runAttempt:1,workflow:C.workflow,
   });
   for(const patch of [
     {sourceSHA:'0'.repeat(40)},{runID:'48531092969'},
-    {runAttempt:'2'},{nonce:'bad'},{relayHost:'127.0.0.1'},
+    {runAttempt:'2'},{nonce:'bad'},{callbackSecret:'bad'},
+    {relayHost:'127.0.0.1'},
     {relayHost:'example.com'}, {relayHost:'not-safe.trycloudflare.com'},
     {foo:'extra'}, {workflow:'attacker'},
   ]){
