@@ -19,25 +19,25 @@ import (
 const hostname = "zephyr-v2-mixed-oidc-gateway.partnerships-536.workers.dev"
 
 type certificateReport struct {
-	Subject        string `json:"subject"`
-	Issuer         string `json:"issuer"`
-	PublicKeyType  string `json:"publicKeyType"`
-	IsCA           bool   `json:"isCA"`
-	P256           bool   `json:"p256"`
-	ExpiresUTC     string `json:"expiresUTC"`
+	Subject       string `json:"subject"`
+	Issuer        string `json:"issuer"`
+	PublicKeyType string `json:"publicKeyType"`
+	IsCA          bool   `json:"isCA"`
+	P256          bool   `json:"p256"`
+	ExpiresUTC    string `json:"expiresUTC"`
 }
 
 type tlsReport struct {
-	Host                             string              `json:"host"`
-	GoVersion                        string              `json:"goVersion"`
-	TLS13                            bool                `json:"tls13"`
-	Cipher                           string              `json:"cipher"`
-	KeyAgreement                     string              `json:"keyAgreement"`
-	SystemChainVerified              bool                `json:"systemChainVerified"`
-	HybridAndNoP256Chain             bool                `json:"hybridAndNoP256Chain"`
-	PostQuantumServerAuthProven      bool                `json:"postQuantumServerAuthProven"`
-	Scope                            string              `json:"scope"`
-	Certificates                     []certificateReport `json:"certificates"`
+	Host                        string              `json:"host"`
+	GoVersion                   string              `json:"goVersion"`
+	TLS13                       bool                `json:"tls13"`
+	Cipher                      string              `json:"cipher"`
+	KeyAgreement                string              `json:"keyAgreement"`
+	SystemChainVerified         bool                `json:"systemChainVerified"`
+	HybridAndNoP256Chain        bool                `json:"hybridAndNoP256Chain"`
+	PostQuantumServerAuthProven bool                `json:"postQuantumServerAuthProven"`
+	Scope                       string              `json:"scope"`
+	Certificates                []certificateReport `json:"certificates"`
 }
 
 func audit() error {
