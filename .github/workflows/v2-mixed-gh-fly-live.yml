@@ -152,3 +152,58 @@ jobs:
             public-mixed-gh-a/fly-share.json
           if-no-files-found: error
           retention-days: 10
+      - name: Independently derive canonical Go V2 genesis 3-GH +1-Fly and unique private signer key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ZEPHYR_PRIVATE_ROOT/fly-bootstrap" "$ZEPHYR_PRIVATE_ROOT/keyshares"
+          if [[ "$ZEPHYR_HOST" == "a" ]]; then
+            cp "$ZEPHYR_PUBLIC_ROOT/fly-share.json" "$ZEPHYR_PRIVATE_ROOT/fly-bootstrap/fly-share.json"
+            cp "$ZEPHYR_PUBLIC_ROOT/fly-control-plane.json" \
+               "$ZEPHYR_PRIVATE_ROOT/fly-bootstrap/fly-control-plane.json"
+          else
+            bash scripts/v2-mixed-artifact.sh "v2-mixed-fly-bootstrap-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/fly-bootstrap"
+          fi
+          for other in a b c; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            bash scripts/v2-mixed-artifact.sh "v2-mixed-key-$other-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/keyshares/$other"
+          done
+          shares=(--share "key-share-$ZEPHYR_HOST/keys.json")
+          for other in a b c; do
+            [[ "$other" == "$ZEPHYR_HOST" ]] && continue
+            shares+=(--share "$ZEPHYR_PRIVATE_ROOT/keyshares/$other/keys.json")
+          done
+          shares+=(--share "$ZEPHYR_PRIVATE_ROOT/fly-bootstrap/fly-share.json")
+          genesis_template="$(jq -er .genesisFile "$ZEPHYR_PRIVATE_ROOT/private-manifest.json")"
+          python3 scripts/v2-mixed-provider-bootstrap.py assemble \
+            --source-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" --nonce "$ZEPHYR_NONCE" \
+            --local-host "$ZEPHYR_HOST" "${shares[@]}" \
+            --fly-attestation "$ZEPHYR_PRIVATE_ROOT/fly-bootstrap/fly-control-plane.json" \
+            --genesis-template "$genesis_template" \
+            --anchors "$RUNNER_TEMP/v2-lab-anchors" \
+            --public-genesis "$ZEPHYR_PUBLIC_ROOT/public-mixed-genesis.json" \
+            --public-pins "$ZEPHYR_PUBLIC_ROOT/public-mixed-pins.json" \
+            --public-summary "$ZEPHYR_PUBLIC_ROOT/mixed-roster-summary.json"
+          cp "$ZEPHYR_PUBLIC_ROOT/public-mixed-genesis.json" "$ZEPHYR_PRIVATE_ROOT/shared-genesis.json"
+          cp "$ZEPHYR_PUBLIC_ROOT/public-mixed-pins.json" "$ZEPHYR_PRIVATE_ROOT/private-pins.json"
+          echo "PASS: GH VM $ZEPHYR_HOST independently pinned a canonical real Go V2 GH-Fly genesis."
+      - name: GH a only - publish one canonical GitHub/Fly genesis to Fly VM through pinned HTTPS
+        if: matrix.host == 'a'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/v2-mixed-gh-coordinator.py genesis \
+            --work "$ZEPHYR_PRIVATE_ROOT" --public "$ZEPHYR_PUBLIC_ROOT"
+      - name: Publish independently checked public GH/Fly 4-signer genesis and V2 Go trust anchors
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-genesis-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            public-mixed-gh-${{ matrix.host }}/public-mixed-genesis.json
+            public-mixed-gh-${{ matrix.host }}/public-mixed-pins.json
+            public-mixed-gh-${{ matrix.host }}/mixed-roster-summary.json
+          if-no-files-found: error
+          retention-days: 10
