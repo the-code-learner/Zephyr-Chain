@@ -484,3 +484,128 @@ jobs:
             "$ZEPHYR_PRIVATE_ROOT/phase2"
           jq -e '.height==2 and .done==false' \
             "$ZEPHYR_PRIVATE_ROOT/phase2/phase2.json" >/dev/null
+      - name: REAL V2 height two, new parent-linked QC across same GH a/b/c + Fly Machine d
+        shell: bash
+        run: |
+          set -euo pipefail
+          remotes=()
+          connected=()
+          for host in a b c d;do
+            [[ "$host" == "$ZEPHYR_HOST" ]] && continue
+            remotes+=(--remote-rendezvous "$ZEPHYR_PRIVATE_ROOT/peers/peer-$host.json")
+            connected+=(--other-connected "$ZEPHYR_PRIVATE_ROOT/connected/connected-$host.json")
+          done
+          python3 scripts/v2-mixed-provider-network.py height \
+            --host "$ZEPHYR_HOST" --work "$ZEPHYR_PRIVATE_ROOT" \
+            --height 2 --local-rendezvous "peer-share-$ZEPHYR_HOST/peers.json" \
+            "${remotes[@]}" "${connected[@]}" --evidence "$ZEPHYR_PUBLIC_ROOT"
+      - name: Publish GH VM independently certified genuine second signed V2 QC
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-h2-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-mixed-gh-${{ matrix.host }}/height-2-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 10
+      - name: GH a - independently verify all four real GH/Fly V2 h2 QC receipts and notify Fly guest finish
+        if: matrix.host == 'a'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ZEPHYR_PRIVATE_ROOT/h2"
+          cp "$ZEPHYR_PUBLIC_ROOT/height-2-a.json" "$ZEPHYR_PRIVATE_ROOT/h2/height-2-a.json"
+          pids=()
+          for host in b c;do
+            bash scripts/v2-mixed-artifact.sh "v2-mixed-h2-$host-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/h2-down-$host" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}";do wait "$pid";done
+          for host in b c;do
+            cp "$ZEPHYR_PRIVATE_ROOT/h2-down-$host/height-2-$host.json" \
+              "$ZEPHYR_PRIVATE_ROOT/h2/height-2-$host.json"
+          done
+          python3 scripts/v2-mixed-gh-coordinator.py height2 \
+            --work "$ZEPHYR_PRIVATE_ROOT" --public "$ZEPHYR_PUBLIC_ROOT" \
+            --height-dir "$ZEPHYR_PRIVATE_ROOT/h2"
+          test -s "$ZEPHYR_PUBLIC_ROOT/height-2-d.json"
+          echo 'PASS: real Fly h1 and h2 signed V2 QCs observed on original four GH/Fly VM boots.'
+      - name: Publish real Fly Machine own independently QC-certified V2 height two
+        if: matrix.host == 'a'
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-fly-h2-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-mixed-gh-a/height-2-d.json
+          if-no-files-found: error
+          retention-days: 10
+      - name: GH b,c - independently verify exact four same signed V2 h2 QCs after real Fly peer
+        if: matrix.host != 'a'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ZEPHYR_PRIVATE_ROOT/h2"
+          cp "$ZEPHYR_PUBLIC_ROOT/height-2-$ZEPHYR_HOST.json" \
+            "$ZEPHYR_PRIVATE_ROOT/h2/height-2-$ZEPHYR_HOST.json"
+          pids=()
+          for host in a b c; do
+            [[ "$host" == "$ZEPHYR_HOST" ]] && continue
+            bash scripts/v2-mixed-artifact.sh "v2-mixed-h2-$host-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/h2-down-$host" &
+            pids+=("$!")
+          done
+          bash scripts/v2-mixed-artifact.sh "v2-mixed-fly-h2-$ZEPHYR_SUFFIX" \
+            "$ZEPHYR_PRIVATE_ROOT/fly-h2-down" &
+          pids+=("$!")
+          for pid in "${pids[@]}";do wait "$pid";done
+          for host in a b c; do
+            [[ "$host" == "$ZEPHYR_HOST" ]] && continue
+            cp "$ZEPHYR_PRIVATE_ROOT/h2-down-$host/height-2-$host.json" \
+              "$ZEPHYR_PRIVATE_ROOT/h2/height-2-$host.json"
+          done
+          cp "$ZEPHYR_PRIVATE_ROOT/fly-h2-down/height-2-d.json" \
+            "$ZEPHYR_PRIVATE_ROOT/h2/height-2-d.json"
+          others=()
+          for host in a b c d;do
+            [[ "$host" == "$ZEPHYR_HOST" ]] && continue
+            others+=(--other-height "$ZEPHYR_PRIVATE_ROOT/h2/height-2-$host.json")
+          done
+          python3 scripts/v2-mixed-provider-network.py check-height \
+            --host "$ZEPHYR_HOST" --work "$ZEPHYR_PRIVATE_ROOT" --height 2 \
+            --my-height "$ZEPHYR_PUBLIC_ROOT/height-2-$ZEPHYR_HOST.json" \
+            "${others[@]}"
+      - name: GH a - MUST delete only Zephyr-owned Fly app and confirm actual Cloudflare Fly HTTP 404
+        if: matrix.host == 'a'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-mixed-gh-worker-oidc.sh cleanup "$ZEPHYR_NONCE" \
+            "$ZEPHYR_RELAY_HOST" "$ZEPHYR_PUBLIC_ROOT/fly-cleanup.json"
+          jq -e '.state=="CLEANED" and .flyAppAbsent404Verified==true' \
+            "$ZEPHYR_PUBLIC_ROOT/fly-cleanup.json" >/dev/null
+          echo 'PASS: original REAL Fly lab app gone via provider HTTP404; no CORTEX resources touched.'
+      - name: Guaranteed cleanup all signer journals, private keys, SSH tunnels and fallback Fly app teardown
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$ZEPHYR_HOST" == "a" && -n "${ZEPHYR_NONCE:-}" &&
+                -n "${ZEPHYR_RELAY_HOST:-}" &&
+                ! -s "$ZEPHYR_PUBLIC_ROOT/fly-cleanup.json" ]]; then
+            bash scripts/v2-mixed-gh-worker-oidc.sh cleanup "$ZEPHYR_NONCE" \
+              "$ZEPHYR_RELAY_HOST" "$ZEPHYR_PUBLIC_ROOT/fly-cleanup-retry.json" || true
+          fi
+          if [[ -n "${ZEPHYR_PRIVATE_ROOT:-}" && -d "$ZEPHYR_PRIVATE_ROOT" ]]; then
+            python3 scripts/v2-mixed-provider-network.py cleanup \
+              --host "$ZEPHYR_HOST" --work "$ZEPHYR_PRIVATE_ROOT" || true
+            if [[ "$ZEPHYR_PRIVATE_ROOT" == "$RUNNER_TEMP"/zephyr-gh-fly-* ]];then
+              rm -rf -- "$ZEPHYR_PRIVATE_ROOT"
+            fi
+          fi
+          echo 'Ephemeral GH P-256 signer private files and SSH tunnels cleaned.'
+      - name: Publish ONLY public independently verifiable 3GH +1Fly multi-machine V2 evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-proof-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-mixed-gh-${{ matrix.host }}/
+          if-no-files-found: warn
+          retention-days: 30
