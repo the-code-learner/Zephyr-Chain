@@ -46,7 +46,7 @@ function fakeNet({jwks={keys:[jwk]},status=200,redirection=false,throwNetwork=fa
     requests++;
     assert.equal(url,C.issuer+'/.well-known/jwks');
     assert.equal(opts.method,'GET');
-    assert.equal(opts.redirect,'error');
+    assert.equal(opts.redirect,'manual');
     assert.equal(opts.headers.Accept,'application/json');
     if(throwNetwork)throw new Error('simulated unavailable JWKS');
     if(redirection)return new Response('',{status:302,headers:{location:'https://fake/' }});
