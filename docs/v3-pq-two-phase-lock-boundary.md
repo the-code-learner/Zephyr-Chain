@@ -131,6 +131,17 @@ a proper runtime/genesis trust chain remains a separate release P0.
   No Cloudflare, warebench.com, CORTEX, Fly or shared resource
   has been changed.
 
+## New optional pre-sign journal evidence
+
+The follow-up [ZSJ3 CAS-before-sign scope](v3-pq-monotonic-signing-boundary.md)
+defines a source-only monotonic intent record and a guard that
+checks a conditional remote revision BEFORE generating real PREVOTE
+or PRECOMMIT signatures. Its **backend is not implemented**:
+the 32-object concurrent in-memory mock does not establish
+nonrollbackable custody or multi-host fencing, and ordinary
+software keys remain bypassable. Therefore the production
+BFT/key custody P0 is STILL OPEN.
+
 Go 1.27.4 V3 Actions runs gofmt, go vet, real ML-DSA
 `-race -count=2` hostile tests, existing signed body/witness
 corpora plus new bounded `ZPC3` parse/canonicality fuzz.
