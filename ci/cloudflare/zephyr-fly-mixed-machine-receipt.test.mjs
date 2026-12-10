@@ -21,10 +21,11 @@ function sampleRow(){
     started_ms:NOW-20000,expires_ms:NOW+300000,
   };
 }
-function context({row=sampleRow(),token=TOKEN,app={name:APP},
+function context({row=sampleRow(),postRow,token=TOKEN,app={name:APP},
                   machine={id:ID,region:'iad',state:'started'},
-                  http=200,d1error=false}={}){
+                  http=200,d1error=false,d1errorAfterFirst=false}={}){
   const calls=[];
+  let reads=0;
   const env={
     FLY_READONLY_TOKEN:token,
     JOBS_DB:{
@@ -33,7 +34,7 @@ function context({row=sampleRow(),token=TOKEN,app={name:APP},
           'SELECT * FROM compute_zephyr_fly_mixed_v1 WHERE id=?');
         return {bind(id){
           assert.equal(id,JOB);
-          return {async first(){if(d1error)throw Error('D1 failure');return row;}};
+          return {async first(){reads++;if(d1error||(d1errorAfterFirst&&reads>1))throw Error('D1 failure');return reads>1&&postRow!==undefined?postRow:row;}};
         }};
       },
     },
@@ -185,4 +186,23 @@ test('Fly API oversized response rejects before using machine data',async()=>{
   ctx.fetcher=async()=>new Response('{"name":"'+APP+'"}',{
     status:200,headers:{'content-length':'9999999'}});
   await fail(ctx,'MIXED_FLY_APP_NOT_CONFIRMED');
+});
+
+
+test('concurrent Fly app cleanup after provider GET revokes would-be receipt',async()=>{
+  const postRow={...sampleRow(),state:'CLEANED'};
+  const ctx=context({postRow});
+  await fail(ctx,'MIXED_FLY_LEASE_CHANGED_DURING_PROVIDER_QUERY');
+  assert.equal(ctx.calls.length,2);
+});
+test('concurrent D1 Machine identity replacement rejects provider-origin confusion',async()=>{
+  const postRow={...sampleRow(),machine_id:'f'.repeat(14)};
+  const ctx=context({postRow});
+  await fail(ctx,'MIXED_FLY_LEASE_CHANGED_DURING_PROVIDER_QUERY');
+  assert.equal(ctx.calls.length,2);
+});
+test('failure of post-provider D1 lease check fails closed',async()=>{
+  const ctx=context({d1errorAfterFirst:true});
+  await fail(ctx,'MIXED_FLY_D1_SECOND_READ_FAILED');
+  assert.equal(ctx.calls.length,2);
 });
