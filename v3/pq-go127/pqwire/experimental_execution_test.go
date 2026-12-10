@@ -82,7 +82,7 @@ func testMakeExecutedBlock(
 		next.ActiveRosterRoot = transition.ToRoot
 	}
 	return ExperimentalExecutedBlockEvidence{
-		Signed: ExperimentalBlockEvidence{Header: h, VoteQC: qc, Transition: transition},
+		Signed:    ExperimentalBlockEvidence{Header: h, VoteQC: qc, Transition: transition},
 		Transfers: transfers,
 	}, next, nextAccounts, stateRoot
 }
@@ -385,18 +385,18 @@ func TestV3MLDSATransferReplayOverspendAndUnauthorizedKeys(t *testing.T) {
 		t.Fatalf("valid real ML-DSA transfer signature rejected: %v", err)
 	}
 	for name, modify := range map[string]func(*ExperimentalTransfer){
-		"wrong amount": func(x *ExperimentalTransfer) { x.Amount++ },
-		"wrong nonce": func(x *ExperimentalTransfer) { x.Nonce++ },
-		"wrong epoch": func(x *ExperimentalTransfer) { x.Epoch++ },
-		"wrong height": func(x *ExperimentalTransfer) { x.Height++ },
-		"wrong network": func(x *ExperimentalTransfer) { x.Network[0]++ },
-		"wrong recipient": func(x *ExperimentalTransfer) { x.To = f.users[2].PublicKey().Bytes() },
-		"wrong sender": func(x *ExperimentalTransfer) { x.From = f.users[2].PublicKey().Bytes() },
+		"wrong amount":        func(x *ExperimentalTransfer) { x.Amount++ },
+		"wrong nonce":         func(x *ExperimentalTransfer) { x.Nonce++ },
+		"wrong epoch":         func(x *ExperimentalTransfer) { x.Epoch++ },
+		"wrong height":        func(x *ExperimentalTransfer) { x.Height++ },
+		"wrong network":       func(x *ExperimentalTransfer) { x.Network[0]++ },
+		"wrong recipient":     func(x *ExperimentalTransfer) { x.To = f.users[2].PublicKey().Bytes() },
+		"wrong sender":        func(x *ExperimentalTransfer) { x.From = f.users[2].PublicKey().Bytes() },
 		"fake P256 signature": func(x *ExperimentalTransfer) { x.Signature = make([]byte, 64) },
 		"malformed signature": func(x *ExperimentalTransfer) { x.Signature = bytes.Repeat([]byte{1}, SignatureSize) },
-		"self transfer": func(x *ExperimentalTransfer) { x.To = append([]byte(nil), x.From...) },
-		"zero amount": func(x *ExperimentalTransfer) { x.Amount = 0 },
-		"zero nonce": func(x *ExperimentalTransfer) { x.Nonce = 0 },
+		"self transfer":       func(x *ExperimentalTransfer) { x.To = append([]byte(nil), x.From...) },
+		"zero amount":         func(x *ExperimentalTransfer) { x.Amount = 0 },
+		"zero nonce":          func(x *ExperimentalTransfer) { x.Nonce = 0 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			x := tx
@@ -471,10 +471,10 @@ func TestV3ExperimentalAccountStateCanonicalSupplyAndNonceLimits(t *testing.T) {
 		t.Fatalf("account enumeration order changed root: %v", err)
 	}
 	for name, mutate := range map[string]func(*[]ExperimentalAccount){
-		"duplicate account": func(x *[]ExperimentalAccount) { *x = append(*x, (*x)[0]) },
+		"duplicate account":  func(x *[]ExperimentalAccount) { *x = append(*x, (*x)[0]) },
 		"classical P256 key": func(x *[]ExperimentalAccount) { (*x)[0].PublicKey = make([]byte, 65) },
-		"changed balance": func(x *[]ExperimentalAccount) { (*x)[0].Balance++ },
-		"changed nonce": func(x *[]ExperimentalAccount) { (*x)[0].Nonce++ },
+		"changed balance":    func(x *[]ExperimentalAccount) { (*x)[0].Balance++ },
+		"changed nonce":      func(x *[]ExperimentalAccount) { (*x)[0].Nonce++ },
 	} {
 		t.Run(name, func(t *testing.T) {
 			accounts := append([]ExperimentalAccount(nil), f.accounts...)
