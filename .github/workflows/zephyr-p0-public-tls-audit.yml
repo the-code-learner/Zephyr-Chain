@@ -1,0 +1,38 @@
+name: Zephyr P0 public HTTPS post-quantum TLS and certificate chain audit
+on:
+  push:
+    branches:
+      - audit/284-public-tls-crypto-20261210
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: zephyr-p0-public-tls-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  public-edge-tls:
+    name: No-secrets TLS 1.3 X25519MLKEM768-only edge and full CA verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.6'
+          cache: false
+      - name: Require only exact Zephyr read-only origin, TLS 1.3 and PQ hybrid
+        shell: bash
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-public-tls-audit
+      - name: Declare scope accurately
+        if: always()
+        shell: bash
+        run: |
+          echo 'This read-only TLS audit made no HTTP request, provider API call, Cloudflare config write, CORTEX mutation or Fly Machine launch.'
+          echo 'A TLS1.3 X25519MLKEM768 hybrid connection is not proof of post-quantum TLS server authentication.'
+          echo 'The production node is still HTTP on loopback; real PQ signer migration is NOT completed. Mainnet NO-GO.'
