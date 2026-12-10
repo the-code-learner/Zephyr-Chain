@@ -24,6 +24,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: P0 PQ mainnet launch refusal and strict TLS hybrid certificate chain policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -race -count=3 ./internal/security/... ./internal/api \
+            -run '^(TestClassicalV2NeverStartsExplicitMainnet|TestNewServerRefusesClassicalV2ProductionBeforeStateOrNetwork|TestStrictClientConfigDoesNotPermitLegacyTLSOrPlaintextFallback|TestHybridTLSFailsClosedOnDowngradesAndUntrustedChains)$' \
+            -timeout=5m
       - name: Fail-closed mainnet evidence dossier integrity regressions (not GO)
         run: python3 -m unittest discover -s scripts -p 'test_check_mainnet_evidence.py' -v
       - name: Race-check genesis, transport, provider, committee and state

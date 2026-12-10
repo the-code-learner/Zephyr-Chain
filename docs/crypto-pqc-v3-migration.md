@@ -1,0 +1,151 @@
+# Zephyr V3 — post-quantum migration and HTTPS trust boundary
+
+**Status: P0 / MAINNET NO-GO.** Last reviewed: 2026-12-10.
+Tracks [#284](https://github.com/the-code-learner/Zephyr-Chain/issues/284),
+[#42](https://github.com/the-code-learner/Zephyr-Chain/issues/42),
+[#250](https://github.com/the-code-learner/Zephyr-Chain/issues/250) and
+[experimental draft #251](https://github.com/the-code-learner/Zephyr-Chain/pull/251).
+This is an implementation and review plan, **not** a claim of production quantum security.
+
+## Threat-model distinction and sources
+
+The [5 December 2026 OpenAI/Anthropic joint announcement](https://openai.com/index/joint-statement-recent-advances-cryptography/)
+reports undisclosed weaknesses in some widely used cryptography; it **does not**
+identify a broken primitive, publish a practical P-256 or Ed25519 exploit, or
+assert that the NIST PQ standards are affected. Treat this as a trigger to
+accelerate conservative migration, not proof of a compromise.
+
+[Chrome's 3 December 2026 announcement](https://blog.google/security/keeping-https-connections-safe-in-chrome/)
+states that **as of 15 March 2027 Chrome intends to distrust chains with an
+ECDSA P-256 CA key**. It also recommends replacing P-256 *server leaf* keys
+and using hybrid X25519MLKEM768. The stated browser distrust concerns **CA
+keys**, not all leaf keys. ML-DSA-65 is specified by [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final).
+Go 1.26 supports hybrid TLS by default; Go 1.27 adds `crypto/mldsa` and
+ML-DSA TLS signatures. The V2 main Go module currently targets Go 1.26.6.
+
+Post-quantum *key establishment* does not imply post-quantum *authentication*.
+Old certificate signatures and Ed25519 peer identities still need separate
+migration. SHA-256 and AES-128-GCM are not shown to be broken by these
+announcements; algorithm/key lengths must be analyzed by purpose.
+
+## Exact production-blocking algorithm inventory (main V2)
+
+| Domain | Current executable algorithm | P0 V3 requirement |
+| --- | --- | --- |
+| QC/proposal/votes, authorized validator roots | P-256 ECDSA, fixed 65-byte pubkeys/64-byte signatures | Independently authorized, canonical ML-DSA validator rosters and QC, persistent signing intent/fencing, genesis+transition ancestry |
+| User transaction signatures and wallet | WebCrypto P-256 ECDSA | FIPS 204 ML-DSA transaction/wallet signing, audited browser/mobile implementation and non-downgradable V3 chain ID |
+| Citizen light proof and checkpoint | P-256 V2 QC verification | Full ML-DSA committee/epoch/transition verification, bounded larger signatures, verified inclusion/absence |
+| HTTP peer request authorization | P-256 ECDSA request proofs | PQ-authenticated domain-separated requests with anti-replay, no fallback to classical |
+| libp2p Noise/QUIC peer identities | Ed25519 | PQ or hybrid authenticated peers and independently checked end-to-end KEM; private IP/QUIC configuration audited |
+| Witness quorum/inventory/publication/custody | Ed25519, TLS for HTTPS/mTLS | PQ-authenticated each signature role, globally fenced monotonic remote signer and genesis-anchored independent floor |
+| VRF/randomness verifier | RFC 9381 P-256 TAI | Reviewed PQ-compatible unbiased verifiable beacon with withholding mitigation, key schedule and finality |
+| HTTPS reader/transport | Go system X.509, optional TLS 1.3 mTLS; no global PQ policy | TLS 1.3 hybrid-only on high-trust links, no ECDSA P-256 CA/leaf, authenticated audited PQ server/client trust with explicit release exception process |
+| Local node HTTP listener | `http.ListenAndServe` (defaults to loopback) | No Internet-exposed plaintext RPC; certified authenticated ingress or direct PQ TLS end-to-end; bind policy and abuse controls |
+
+### Live HTTPS evidence — **partial pass / blocking finding**
+
+Public Zephyr-only Cloudflare Worker
+`zephyr-v2-mixed-oidc-gateway.partnerships-536.workers.dev:443`:
+on **2026-12-10** a GitHub-hosted VM completed a real handshake
+([Actions run 48572852552](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48572852552),
+head `64f876c11ae1bd10b688c37614e0c8df2c432bef`).
+It enforced TLS 1.3 and `X25519MLKEM768` *as the sole permitted group*;
+the negotiated cipher was `TLS_AES_128_GCM_SHA256` and normal system CA
+verification succeeded. The actual validated chain was:
+
+1. `partnerships-536.workers.dev`, leaf **ECDSA P-256**, expires **2027-01-16**.
+2. `WE1`, intermediate **CA ECDSA P-256**, expires **2029-02-20**.
+3. `GTS Root R4`, root **ECDSA P-384**, expires **2036-06-22**.
+
+The job **failed intentionally** due to the intermediate CA's P-256 key.
+This is **not proof of a present certificate exploit**. Rotating the leaf
+alone may leave the prohibited CA intermediate unchanged. A future normal
+renewal is not independent proof of a compliant chain; remeasure after the
+provider rotates it. No Cloudflare zone was available for a self-managed
+custom domain in the verified account, and the managed `workers.dev` CA
+cannot be replaced by modifying the Zephyr Worker code.
+
+Read-only checker on this repository: `go run ./cmd/zephyr-public-tls-audit`.
+Its scheduled/manual GitHub workflow explicitly **fails** on a P-256 leaf
+or CA, classical-only key establishment, invalid public CA, or missing TLS 1.3.
+It does not issue HTTP or use provider credentials. This measures only the
+**client ↔ Cloudflare edge** path; independent checks remain required for
+edge ↔ origin, tunnel, internal peer and witness/custodian connections.
+Strict V3 TLS client policy in `internal/security/pqtls` is a reusable
+**foundation**, not installed automatically on the legacy V2 network.
+The opt-in `node.NewHybridOnlyHTTPWitnessFloorSource` configures this
+policy on a real HTTP witness-floor client while preserving redirect,
+proxy and compression protections. **Its signed witness data still uses
+classical Ed25519:** neither an opt-in TLS client nor the X25519MLKEM768
+handshake can be accepted as PQ witness identity authentication.
+
+## Implementable P0 sequence and acceptance
+
+**P0-A — block accidental classical mainnet activation (started).**
+`internal/security/launchgate` rejects explicit `mainnet`/`production`
+network modes, mainnet-shaped chain IDs, **V3-shaped chain IDs** (no V2 signature downgrade) and enabled mainnet launch flags
+before V2 API server state or network initialization. Default mode stays
+local lab for current tests. This is a safeguard, **not** a mainnet security
+authority: dishonest launch flags cannot make an old chain secure. Legacy V2
+is isolated as a development protocol, and there is no public mainnet.
+
+**P0-B — production protocol V3 cryptography (incomplete).**
+Migrate to a separately versioned genesis/network ID, algorithm IDs and
+canonical signatures, with domain+network+epoch+purpose separation, reject
+every V2 signature on V3 paths and prohibit downgrade. Verify a full
+ML-DSA-65/87 signed-vote QC against an **independently authorized** roster
+root and historical QC-backed validator transitions. Prove a multi-round BFT
+state machine, persisted signing intent with remote nonrollbackable global
+fencing, equivocation and crash recovery. The Go 1.27 module [`v3/pq-go127`](../v3/pq-go127/README.md)
+now supplies genuine FIPS204 ML-DSA-65 domain-separated canonical proposal,
+vote and witness evidence and offline weighted roster-quorum checks. The
+[detailed race/fuzz CI proof #48580098774](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48580098774)
+passed, but this is **preproduction source-only**, not a runtime BFT state
+machine, independently trusted genesis, nonrollbackable global signer or
+production wallet. Legacy experimental draft #251 must reconcile duplicate
+PQ wire primitives before its future integration.
+
+**P0-C — wallet, witness, P2P and randomness (incomplete).**
+Implement and adversarially test ML-DSA transaction signing (including
+audited browser/mobile verification), ML-DSA/quantum-resistant witness
+authentication and HSM custody, actual hybrid/PQ-authenticated libp2p
+identities, separately pinned inventory/publication keys, and a
+post-quantum-compatible unbiased VRF/beacon replacement. Do not equate
+an ML-KEM key exchange with authenticated peers.
+
+**P0-D — TLS and certificate inventory (partial).**
+Keep system CA verification. For critical V3 TLS clients enforce minimum
+TLS 1.3 and `X25519MLKEM768` without fallback; refuse P-256 certificate
+leafs and CAs. Use authentication certificates and audited end-to-end
+identity that meet the evolving PQ deployment policy; private-PKI ML-DSA
+certificates and public WebPKI MTC migration have different availability.
+Do not claim WebPKI quantum resistance from Go TLS alone. Move Cloudflare
+managed certificate use to a proven compliant chain, and re-check the
+real public origin before **2027-03-15**; record actual handshake group,
+full CA chain, roots, DNS path, TTL and source pin, plus independent
+TLS tests for tunnel↔edge and edge↔origin.
+
+**P0-E — multi-host adversarial acceptance and production ceremony.**
+Benchmark authentic PQ QC costs, signature serialization and memory
+amplification, validator vote verification on x86/ARM/mobile, and 4/16/32
+shards; validate signed finality and real network partitions/restarts.
+Require multi-operator custody, external cryptographic security review,
+production signer backup/recovery drill, signed reproducible builds and
+independently pinned public genesis. Do not mark mainnet GO on CI, synthetic
+evidence, hybrid TLS handshake or single-cloud service names.
+
+## Release invariants and test commands
+
+- `go test ./internal/security/... ./internal/api`: V2 launch and strict
+  hybrid TLS policy including downgrade/CA rejection, while ordinary
+  laboratory tests still work. Use `go test -race -count=3 ./internal/security/...`
+  as part of the Security Regression workflow.
+- `go run ./cmd/zephyr-public-tls-audit`: real strict group offer and
+  system trust probe; **currently expected to fail due to WE1 P-256 CA**.
+- `cd v3/pq-go127 && go vet ./... && go test -race -count=2 ./...`
+  on **Go 1.27.4**; this cleanly isolated module's successful crypto,
+  canonical wire, and quorum tests are **not production finality**.
+  The dedicated V3 workflow also runs bounded wire-format fuzz.
+- No production release without each above acceptance recorded in #284,
+  #42 and the mainnet evidence dossier. Blockers cannot be waived with
+  operator assertions. **Mainnet remains NO-GO.**

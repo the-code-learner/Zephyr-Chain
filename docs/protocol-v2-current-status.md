@@ -1,5 +1,11 @@
 # Zephyr Protocol v2 — Current Executable Status
 
+**Historical and laboratory only — NOT post-quantum.** V2 uses classical
+P-256 ECDSA validator and wallet signatures, Ed25519 witness/libp2p identities,
+and P-256 VRF. Explicit mainnet/production V2 server startup is refused.
+V3 migration: [P0 release plan](crypto-pqc-v3-migration.md), [#284](https://github.com/the-code-learner/Zephyr-Chain/issues/284).
+A valid V2 signed QC must never be treated as V3 post-quantum finality.
+
 This snapshot complements the authoritative `docs/protocol-v2.md`. It exists so implementation progress cannot be confused with future design goals.
 
 ## Executable now on the v2 branch
