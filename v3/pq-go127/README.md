@@ -76,6 +76,21 @@ condition and NOT a live BFT commit rule, validator lock/unlock protocol,
 durable remote signing backend, trusted production genesis or mainnet GO.
 See [phase-only threat boundary](../../docs/v3-pq-phase-only-executed-boundary.md).
 
+## Experimental signed checkpoint trust (NO trusted public genesis)
+
+The new fixed-width `ZTA3` `ExperimentalCheckpointAnchor` binds an
+exact block-height/checkpoint, active ML-DSA validator-roster root,
+account-state root and distinct PARENT/TIP role to a REAL ML-DSA-65
+checkpoint-authority signature. `VerifyAnchoredExperimentalPhaseOnlyExecutedChain`
+requires TWO separately provisioned immutable `ExperimentalAnchorPin`
+values (exact digest, authority public key, network/height and role)
+*before* accepting the signed two-phase executed ancestry proof. A
+malicious peer cannot self-authorize its embedded signing key or replace
+a locally pinned final state. This is a source-only controlled-trust
+boundary, **not** genesis trust distribution, an independent witness,
+a safe BFT finality rule, a nonrollbackable operator or mainnet GO. See
+[ZTA3 security boundary](../../docs/v3-pq-trusted-checkpoint-anchor-boundary.md).
+
 ## Experimental remote-CAS-before-sign journal (NO production backend)
 
 The `ZSJ3` `ExperimentalSigningJournalEntry` is a canonical, fixed-width,
