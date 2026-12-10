@@ -62,6 +62,13 @@ release manifest with pinned root keys, an anti-rollback height
 floor, revocation and custody policy; the fixture is NOT such a
 ceremony and MUST NOT be copied into a public production bootstrap.
 
+The chained verifier additionally rejects a trusted authority key that
+aliases ANY locally supplied account, initial validator or authorized
+next-committee validator key. Otherwise compromise of one private
+signing key could collapse two supposedly separate roles. This enforces
+key-byte distinction only, NOT independent legal operators, remote
+HSM custody or separate key material generated under independent policy.
+
 ### Adversarial acceptance tests
 
 Real FIPS 204 signatures and executed ML-DSA-65 transfers/QCs
