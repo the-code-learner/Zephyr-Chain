@@ -1,7 +1,5 @@
 # Zephyr Chain Roadmap
 
-## Goal
-
 ## Critical-path update — 10 December 2026: post-quantum V3 before mainnet
 
 **Priority P0, release blocked:** V2 currently signs consensus/QCs, transactions,
@@ -33,6 +31,7 @@ P-256-signed V2 nodes may be promoted directly to public production.
 Existing V2 detailed historical stages below document executable
 development only, not a mainnet release sequence.
 
+## Goal
 
 Build Zephyr into a production-capable network with:
 
