@@ -86,7 +86,8 @@ requires TWO separately provisioned immutable `ExperimentalAnchorPin`
 values (exact digest, authority public key, network/height and role)
 *before* accepting the signed two-phase executed ancestry proof. A
 malicious peer cannot self-authorize its embedded signing key or replace
-a locally pinned final state. This is a source-only controlled-trust
+a locally pinned final state. It rejects checkpoint authority key reuse by starting accounts, current
+validator roster or any H+1 replacement validator roster. This is a source-only controlled-trust
 boundary, **not** genesis trust distribution, an independent witness,
 a safe BFT finality rule, a nonrollbackable operator or mainnet GO. See
 [ZTA3 security boundary](../../docs/v3-pq-trusted-checkpoint-anchor-boundary.md).
