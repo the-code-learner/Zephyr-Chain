@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"errors"
+	"net"
 	"strings"
 )
 
@@ -64,7 +65,8 @@ func (c HTTPSResponseChallenge) validateShape(checkNonce bool) error {
 	// verification and reject a redirected URL or a changed authority.
 	if len(c.Hostname) < 3 || len(c.Hostname) > 253 ||
 		strings.ToLower(c.Hostname) != c.Hostname ||
-		!strings.Contains(c.Hostname, ".") {
+		!strings.Contains(c.Hostname, ".") ||
+		net.ParseIP(c.Hostname) != nil {
 		return ErrHTTPSResponseProof
 	}
 	for _, label := range strings.Split(c.Hostname, ".") {
