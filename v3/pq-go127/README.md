@@ -64,6 +64,33 @@ and 4,096 total signatures. These are source-only cryptographic checks,
 **not a runtime BFT commit rule**. See the [security boundary and negative
 test cases](../../docs/v3-pq-signed-chain-boundary.md).
 
+## Experimental remote-CAS-before-sign journal (NO production backend)
+
+The `ZSJ3` `ExperimentalSigningJournalEntry` is a canonical, fixed-width,
+hash-chained ML-DSA-65 validator signing-intent record. Its revision,
+full validator identity, network, epoch, height, PREVOTE/PRECOMMIT fields
+and locks are signed-intent authorization state, **not consensus wire**.
+`ExperimentalFencedSigner` checks the prior entry against independently
+configured context, reserves exactly the next revision through a
+`ExperimentalMonotonicJournal` **atomic remote CAS**, confirms the
+linearizable readback, and only THEN emits a genuine ML-DSA PREVOTE
+or PRECOMMIT signature. PRECOMMIT also requires local matching prevote
+history and a real independently pinned >2/3 PREVOTE QC. A journal
+read/CAS error, missing state, cancelled operation, uncertain write
+acknowledgement, stale readback, reset, lock rollback or conflicting
+same-round target fails closed.
+
+**The backend is an INTERFACE only; no real durable provider is supplied.**
+Go race/adversarial tests use an in-memory mutex mock, including 32
+same-key concurrent objects, ambiguous CAS acknowledgement and stale
+readback, but do not validate cross-host persistence, hardware
+monotonic revision, nonrollbackable global custody or HSM key
+exclusivity. A software private-key copy can still bypass the adapter.
+Hash chains can be rolled back together with a snapshot. The current
+adapter is single-height and deliberately has no autonomous reset or
+height transition. **MAINNET NO-GO.** See
+[the explicit ZSJ3 anti-rollback and signing boundary](../../docs/v3-pq-monotonic-signing-boundary.md).
+
 ## Experimental two-phase post-quantum candidate evidence and strict local locks
 
 `PurposePrevote=6` and `PurposePrecommit=7` use **different**
