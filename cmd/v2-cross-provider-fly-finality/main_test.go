@@ -146,7 +146,6 @@ func TestStrictRealV2PublicControlCanonicality(t *testing.T) {
 	}
 }
 
-
 // The historic two-provider real signed-QC JSON is a permanent public test
 // vector; a verifier must never silently discard duplicate or unknown keys
 // or accept alternate encodings that a second auditor interprets differently.
