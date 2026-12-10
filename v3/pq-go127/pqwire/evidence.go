@@ -28,9 +28,9 @@ var (
 type Purpose uint8
 
 const (
-	PurposeProposal Purpose = 1
-	PurposeVote     Purpose = 2
-	PurposeWitness         Purpose = 3
+	PurposeProposal         Purpose = 1
+	PurposeVote             Purpose = 2
+	PurposeWitness          Purpose = 3
 	PurposeRosterTransition Purpose = 4
 )
 
