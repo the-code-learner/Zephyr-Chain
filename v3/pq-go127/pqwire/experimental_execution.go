@@ -99,7 +99,7 @@ func SignExperimentalTransfer(
 		Network: network, Epoch: epoch, Height: height,
 		Nonce: nonce, Amount: amount,
 		From: append([]byte(nil), key.PublicKey().Bytes()...),
-		To: append([]byte(nil), recipient...),
+		To:   append([]byte(nil), recipient...),
 	}
 	if err := tx.shape(false); err != nil {
 		return ExperimentalTransfer{}, err
@@ -246,7 +246,7 @@ func ExecuteExperimentalTransfers(
 	for i, a := range accounts {
 		next[i] = ExperimentalAccount{
 			PublicKey: append([]byte(nil), a.PublicKey...),
-			Balance: a.Balance, Nonce: a.Nonce,
+			Balance:   a.Balance, Nonce: a.Nonce,
 		}
 		index[string(a.PublicKey)] = i
 	}
