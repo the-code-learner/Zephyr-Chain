@@ -18,7 +18,7 @@ func testTwoPhaseExecutedFixture(t *testing.T) (testExecutedChainFixture, []Expe
 		}
 		blocks[i] = ExperimentalTwoPhaseExecutedBlock{
 			Executed: f.blocks[i],
-			Phases: testTwoPhaseProof(t, f.blocks[i].Signed.Header, roster, keys, 2),
+			Phases:   testTwoPhaseProof(t, f.blocks[i].Signed.Header, roster, keys, 2),
 		}
 	}
 	return f, blocks
@@ -43,7 +43,7 @@ func cloneTwoPhaseExecutedBlocks(src []ExperimentalTwoPhaseExecutedBlock) []Expe
 		blocks[i] = ExperimentalTwoPhaseExecutedBlock{
 			Executed: executed[i],
 			Phases: ExperimentalTwoPhaseCommit{
-				PrevoteQC: clonePhaseCert(src[i].Phases.PrevoteQC),
+				PrevoteQC:   clonePhaseCert(src[i].Phases.PrevoteQC),
 				PrecommitQC: clonePhaseCert(src[i].Phases.PrecommitQC),
 			},
 		}
