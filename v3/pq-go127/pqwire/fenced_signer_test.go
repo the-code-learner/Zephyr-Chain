@@ -492,6 +492,103 @@ func TestV3FencedSignerConcurrentSameKeyCannotEquivocate(t *testing.T) {
 	}
 }
 
+// Hash-linked records are not sufficient to prevent a forged reset:
+// both the pure state machine AND the test CAS mock reject locally
+// non-monotonic transitions with correct-looking revision/digest bytes.
+func TestV3FencedJournalRejectsRevisionsThatEraseSigningHistory(t *testing.T) {
+	f := testExecutedFixture(t)
+	s, j := testFencedSigner(t, f.validatorA[0], f.network, 7, 10)
+	ctx := context.Background()
+	target, err := f.blocks[0].Signed.Header.Commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := j.Load(ctx, s.publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevote, err := AuthorizeExperimentalPrevoteIntent(first.State, 2, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	voteRecord, err := experimentalNextJournal(first, prevote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.CompareAndSwap(ctx, s.publicKey, first.Revision, first.Digest, voteRecord); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := experimentalNextJournal(voteRecord, first.State); err == nil {
+		t.Fatal("journal allowed replay of unsigned genesis after a signed prevote")
+	}
+	polka := testTwoPhaseProof(t, f.blocks[0].Signed.Header, f.rosterA, f.validatorA, 2).PrevoteQC
+	locked, err := AuthorizeExperimentalPrecommitIntent(prevote, polka, f.parent.ActiveRosterRoot, f.rosterA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockedRecord, err := experimentalNextJournal(voteRecord, locked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.CompareAndSwap(ctx, s.publicKey, voteRecord.Revision, voteRecord.Digest, lockedRecord); err != nil {
+		t.Fatal(err)
+	}
+	for name, nextState := range map[string]ExperimentalConservativeLock{
+		"clear prevote": first.State,
+		"clear precommit lock": prevote,
+		"change locked target": func() ExperimentalConservativeLock {
+			x := locked
+			x.LockedTarget = [32]byte{0xfa}
+			return x
+		}(),
+		"backdate prevote round": func() ExperimentalConservativeLock {
+			x := locked
+			x.LastPrevoteRound = 1
+			return x
+		}(),
+		"forge higher round alternative target": func() ExperimentalConservativeLock {
+			x := locked
+			x.LastPrevoteRound = 3
+			x.LastPrevoteTarget = [32]byte{0xfb}
+			return x
+		}(),
+		"remove current precommit": func() ExperimentalConservativeLock {
+			x := locked
+			x.HasPrecommit = false
+			x.LastPrecommitRound = 0
+			x.LastPrecommitTarget = [32]byte{}
+			x.Locked = false
+			x.LockedRound = 0
+			x.LockedTarget = [32]byte{}
+			return x
+		}(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := experimentalNextJournal(lockedRecord, nextState); !errors.Is(err, ErrExperimentalFencing) {
+				t.Fatalf("local antirollback transition accepted: %v", err)
+			}
+			// A malicious caller that bypasses the state transition
+			// helper and recomputes a perfectly valid digest is still
+			// refused by the atomic backend's transition invariants.
+			forged := cloneSigningJournal(lockedRecord)
+			forged.Revision++
+			forged.PreviousDigest = lockedRecord.Digest
+			forged.State = nextState
+			forged.Digest = experimentalJournalDigest(forged)
+			if err := j.CompareAndSwap(
+				ctx, s.publicKey, lockedRecord.Revision,
+				lockedRecord.Digest, forged,
+			); err == nil {
+				t.Fatal("hash-consistent malicious CAS erased recorded vote/lock")
+			}
+		})
+	}
+	current, err := j.Load(ctx, s.publicKey)
+	if err != nil || current.Digest != lockedRecord.Digest || current.Revision != 3 {
+		t.Fatalf("remote high-water state changed after refused resets: %v", err)
+	}
+}
+
 func FuzzV3FencedJournalCanonicalWire(f *testing.F) {
 	f.Add([]byte("ZSJ3"))
 	f.Add([]byte("ZSJ2"))
