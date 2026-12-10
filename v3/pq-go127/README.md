@@ -64,6 +64,32 @@ and 4,096 total signatures. These are source-only cryptographic checks,
 **not a runtime BFT commit rule**. See the [security boundary and negative
 test cases](../../docs/v3-pq-signed-chain-boundary.md).
 
+## Experimental two-phase post-quantum candidate evidence and strict local locks
+
+`PurposePrevote=6` and `PurposePrecommit=7` use **different**
+FIPS 204 ML-DSA-65 signing contexts, distinct from generic votes,
+roster changes, witnesses, HTTPS responses or signed transfers.
+`ExperimentalPhaseCertificate` provides strictly indexed,
+size-bounded `ZPC3` wire proofs of genuine >2/3 PREVOTE or PRECOMMIT
+weighted power against an independently pinned roster, and rejects
+wrong phase, altered height/round/target, duplicate or untrusted
+signers and classical signatures. A matching two-phase commit proof
+requires BOTH separate phase quorums for an exact header hash and round.
+
+`VerifyPinnedExperimentalTwoPhaseExecutedChain` additionally checks
+two-phase quorums across the already verified ordered ML-DSA
+transactions, state roots and next-height authorized epoch handover.
+For this source-only stage it **also requires the earlier generic
+vote QC** to reuse independently checked ancestry; this extra
+certificate is NOT a proposed 3-phase production consensus.
+`ExperimentalConservativeLock` rejects local conflicting signing
+intents at the same height, but intentionally disallows unlocks and
+returns **in-memory state only**, with no remote monotonic journal,
+multi-host fencing or true BFT safety/liveness proof.
+The result is a cryptographic *candidate-commit precondition*,
+**NOT finalized BFT runtime or mainnet GO**. See
+[two-phase signing/lock security boundary](../../docs/v3-pq-two-phase-lock-boundary.md).
+
 ## Experimental FIPS 204 transfers, executed state and QC-bound body roots
 
 `SignExperimentalTransfer` and `VerifyExperimentalTransferSignature`
