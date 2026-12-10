@@ -389,3 +389,98 @@ jobs:
           path: public-mixed-gh-a/height-1-d.json
           if-no-files-found: error
           retention-days: 10
+      - name: GH b,c - independently verify same FOUR signed V2 h1 receipts before issuing height two
+        if: matrix.host != 'a'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ZEPHYR_PRIVATE_ROOT/h1"
+          cp "$ZEPHYR_PUBLIC_ROOT/height-1-$ZEPHYR_HOST.json" \
+            "$ZEPHYR_PRIVATE_ROOT/h1/height-1-$ZEPHYR_HOST.json"
+          pids=()
+          for host in a b c; do
+            [[ "$host" == "$ZEPHYR_HOST" ]] && continue
+            bash scripts/v2-mixed-artifact.sh "v2-mixed-h1-$host-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/h1-down-$host" &
+            pids+=("$!")
+          done
+          bash scripts/v2-mixed-artifact.sh "v2-mixed-fly-h1-$ZEPHYR_SUFFIX" \
+            "$ZEPHYR_PRIVATE_ROOT/fly-h1-down" &
+          pids+=("$!")
+          for pid in "${pids[@]}";do wait "$pid";done
+          for host in a b c; do
+            [[ "$host" == "$ZEPHYR_HOST" ]] && continue
+            cp "$ZEPHYR_PRIVATE_ROOT/h1-down-$host/height-1-$host.json" \
+              "$ZEPHYR_PRIVATE_ROOT/h1/height-1-$host.json"
+          done
+          cp "$ZEPHYR_PRIVATE_ROOT/fly-h1-down/height-1-d.json" \
+            "$ZEPHYR_PRIVATE_ROOT/h1/height-1-d.json"
+          others=()
+          for host in a b c d;do
+            [[ "$host" == "$ZEPHYR_HOST" ]] && continue
+            others+=(--other-height "$ZEPHYR_PRIVATE_ROOT/h1/height-1-$host.json")
+          done
+          python3 scripts/v2-mixed-provider-network.py check-height \
+            --host "$ZEPHYR_HOST" --work "$ZEPHYR_PRIVATE_ROOT" --height 1 \
+            --my-height "$ZEPHYR_PUBLIC_ROOT/height-1-$ZEPHYR_HOST.json" \
+            "${others[@]}"
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          h=os.environ["ZEPHYR_HOST"]
+          root=Path(os.environ["ZEPHYR_PUBLIC_ROOT"])
+          v=json.loads((root/f"height-1-{h}.json").read_text())
+          out={"host":h,"sourceSHA":os.environ["GITHUB_SHA"],
+               "runID":os.environ["GITHUB_RUN_ID"],
+               "runAttempt":os.environ["GITHUB_RUN_ATTEMPT"],
+               "height":1,"headerHash":v["headerHash"],
+               "bootFingerprint":v["bootFingerprint"],
+               "fourProviderReceiptQuorumVerified":True}
+          (root/f"h1checked-{h}.json").write_text(json.dumps(out,sort_keys=True)+"\n")
+          PY
+      - name: Publish GH b/c independent all-four-signed h1 barrier receipt
+        if: matrix.host != 'a'
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-h1checked-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-mixed-gh-${{ matrix.host }}/h1checked-${{ matrix.host }}.json
+          if-no-files-found: error
+          retention-days: 10
+      - name: GH a - require BOTH b,c 4/4 independent h1 approvals before unblocking Fly height two
+        if: matrix.host == 'a'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ZEPHYR_PRIVATE_ROOT/h1checked"
+          pids=()
+          for host in b c;do
+            bash scripts/v2-mixed-artifact.sh "v2-mixed-h1checked-$host-$ZEPHYR_SUFFIX" \
+              "$ZEPHYR_PRIVATE_ROOT/h1checked-down-$host" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}";do wait "$pid";done
+          for host in b c;do
+            cp "$ZEPHYR_PRIVATE_ROOT/h1checked-down-$host/h1checked-$host.json" \
+              "$ZEPHYR_PRIVATE_ROOT/h1checked/h1checked-$host.json"
+          done
+          python3 scripts/v2-mixed-gh-coordinator.py advance2 \
+            --work "$ZEPHYR_PRIVATE_ROOT" --public "$ZEPHYR_PUBLIC_ROOT" \
+            --height-dir "$ZEPHYR_PRIVATE_ROOT/h1checked"
+          cp "$ZEPHYR_PRIVATE_ROOT/gateway/gh-phase.json" "$ZEPHYR_PUBLIC_ROOT/phase2.json"
+      - name: Publish the all-four-host h2 gated resume barrier to GH b,c
+        if: matrix.host == 'a'
+        uses: actions/upload-artifact@v6
+        with:
+          name: v2-mixed-phase2-${{ github.sha }}-${{ github.run_attempt }}
+          path: public-mixed-gh-a/phase2.json
+          if-no-files-found: error
+          retention-days: 10
+      - name: GH b,c - deny height two until a real Fly h1 and all GH independent h1 checks exist
+        if: matrix.host != 'a'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v2-mixed-artifact.sh "v2-mixed-phase2-$ZEPHYR_SUFFIX" \
+            "$ZEPHYR_PRIVATE_ROOT/phase2"
+          jq -e '.height==2 and .done==false' \
+            "$ZEPHYR_PRIVATE_ROOT/phase2/phase2.json" >/dev/null
