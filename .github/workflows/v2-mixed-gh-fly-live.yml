@@ -137,6 +137,17 @@ jobs:
           test "$ready" -eq 1 || {
             echo "::error::Actual Fly VM key and Worker Machine GET not both proven"; exit 1;
           }
+          # The OIDC Worker status response is an envelope, NOT the
+          # actual API-backed immutable Fly Machine receipt. Extract ONLY
+          # the source/run-pinned inner receipt for the roster validator.
+          jq -e '.state=="FLY_MACHINE_REAL_API_VERIFIED" and
+            .liveFlyMachineVerified==true and
+            .receipt.kind=="zephyr-cloudflare-fly-machine-control-plane-receipt-v1"' \
+            "$ZEPHYR_PUBLIC_ROOT/fly-control-plane.json" >/dev/null
+          jq -e '.receipt' "$ZEPHYR_PUBLIC_ROOT/fly-control-plane.json" \
+            > "$ZEPHYR_PUBLIC_ROOT/fly-control-plane-raw.json"
+          mv "$ZEPHYR_PUBLIC_ROOT/fly-control-plane-raw.json" \
+             "$ZEPHYR_PUBLIC_ROOT/fly-control-plane.json"
           cp "$ZEPHYR_PRIVATE_ROOT/gateway/fly-share.json" "$ZEPHYR_PUBLIC_ROOT/fly-share.json"
           jq -e --arg sha "$GITHUB_SHA" --arg nonce "$ZEPHYR_NONCE" \
             '.host=="d" and .provider=="fly.io" and .sourceSHA==$sha and .nonce==$nonce' \
