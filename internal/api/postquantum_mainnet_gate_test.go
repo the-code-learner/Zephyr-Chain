@@ -37,3 +37,22 @@ func TestNewServerRefusesClassicalV2ProductionBeforeStateOrNetwork(t *testing.T)
 		})
 	}
 }
+
+func TestNewServerRefusesV3ChainDowngradeToV2Signatures(t *testing.T) {
+	t.Setenv("ZEPHYR_NETWORK_MODE", "testnet")
+	t.Setenv("ZEPHYR_ENABLE_MAINNET", "")
+	cfg := DefaultConfig()
+	cfg.ChainID = "zephyr-v3-testnet"
+	cfg.DataDir = filepath.Join(t.TempDir(), "no-v3-state")
+	server, err := NewServerWithConfig(cfg)
+	if server != nil {
+		server.Close()
+		t.Fatal("V2 handler illegally accepted a V3 chain ID")
+	}
+	if !errors.Is(err, launchgate.ErrV3CannotUseV2) {
+		t.Fatalf("want V3 signed-protocol boundary, got %v", err)
+	}
+	if _, err := os.Stat(cfg.DataDir); !os.IsNotExist(err) {
+		t.Fatalf("V3 refusal wrote legacy ledger state: %v", err)
+	}
+}
