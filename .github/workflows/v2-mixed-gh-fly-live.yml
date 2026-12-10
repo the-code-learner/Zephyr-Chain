@@ -122,12 +122,12 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/v2-mixed-gh-worker-oidc.sh start "$ZEPHYR_NONCE" \
-            "$ZEPHYR_RELAY_HOST" "$ZEPHYR_PUBLIC_ROOT/fly-start.json"
+            "$ZEPHYR_RELAY_HOST" "$ZEPHYR_PUBLIC_ROOT/fly-start.json" "$ZEPHYR_PRIVATE_ROOT/callback-secret.txt"
           ready=0
           for i in $(seq 1 150); do
             if bash scripts/v2-mixed-gh-worker-oidc.sh status \
                  "$ZEPHYR_NONCE" "$ZEPHYR_RELAY_HOST" \
-                 "$ZEPHYR_PUBLIC_ROOT/fly-control-plane.json" >/dev/null 2>&1 &&
+                 "$ZEPHYR_PUBLIC_ROOT/fly-control-plane.json" "$ZEPHYR_PRIVATE_ROOT/callback-secret.txt" >/dev/null 2>&1 &&
                [[ -s "$ZEPHYR_PRIVATE_ROOT/gateway/fly-share.json" ]]; then
               ready=1
               break
@@ -589,7 +589,7 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/v2-mixed-gh-worker-oidc.sh cleanup "$ZEPHYR_NONCE" \
-            "$ZEPHYR_RELAY_HOST" "$ZEPHYR_PUBLIC_ROOT/fly-cleanup.json"
+            "$ZEPHYR_RELAY_HOST" "$ZEPHYR_PUBLIC_ROOT/fly-cleanup.json" "$ZEPHYR_PRIVATE_ROOT/callback-secret.txt"
           jq -e '.state=="CLEANED" and .flyAppAbsent404Verified==true' \
             "$ZEPHYR_PUBLIC_ROOT/fly-cleanup.json" >/dev/null
           echo 'PASS: original REAL Fly lab app gone via provider HTTP404; no CORTEX resources touched.'
@@ -602,7 +602,7 @@ jobs:
                 -n "${ZEPHYR_RELAY_HOST:-}" &&
                 ! -s "$ZEPHYR_PUBLIC_ROOT/fly-cleanup.json" ]]; then
             bash scripts/v2-mixed-gh-worker-oidc.sh cleanup "$ZEPHYR_NONCE" \
-              "$ZEPHYR_RELAY_HOST" "$ZEPHYR_PUBLIC_ROOT/fly-cleanup-retry.json" || true
+              "$ZEPHYR_RELAY_HOST" "$ZEPHYR_PUBLIC_ROOT/fly-cleanup-retry.json" "$ZEPHYR_PRIVATE_ROOT/callback-secret.txt" || true
           fi
           if [[ -n "${ZEPHYR_PRIVATE_ROOT:-}" && -d "$ZEPHYR_PRIVATE_ROOT" ]]; then
             python3 scripts/v2-mixed-provider-network.py cleanup \
