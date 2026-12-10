@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   exact-source-local-signed-finality:
-    name: Identical live-proven V2 Go source and real two-height local QC regression
+    name: Reviewed V2 Go proof-parser canonicality and real two-height local QC
     runs-on: ubuntu-24.04
     timeout-minutes: 16
     steps:
@@ -33,15 +33,17 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Require byte-identical historical source that produced real GitHub-Fly certificates
+      - name: Require exact reviewed hardened source and archived historical proof
         shell: bash
         run: |
           set -euo pipefail
           test "$(git hash-object cmd/v2-cross-provider-fly-finality/main.go)" = \
-            ce9f07ba5cc8cca673514d7356f7d6010d7f06b0
+            8447e9c09cfd5a47fdf1e1ee255d4f083e9c324e
           test "$(git hash-object cmd/v2-cross-provider-fly-finality/main_test.go)" = \
-            d8f98c099227e0eaa21702e59ef075fd09fe00dc
+            93bb2fda5c95d261100cdcd0608070b10e6b3e36
           test -z "$(gofmt -l cmd/v2-cross-provider-fly-finality/main.go cmd/v2-cross-provider-fly-finality/main_test.go)"
+          test -s docs/evidence/zephyr-github-fly-v2-finality-48416791470.json
+          echo 'Historical provider-signed evidence remains immutable; this is a NEW reviewed verifier source.'
       - name: Compile real lab Go driver and test two genuine signed V2 Runtime.Commit heights
         shell: bash
         run: |
@@ -51,5 +53,5 @@ jobs:
           CGO_ENABLED=0 go build -trimpath \
             -o "$RUNNER_TEMP/zephyr-fly-real-v2-driver" ./cmd/v2-cross-provider-fly-finality
           test -s "$RUNNER_TEMP/zephyr-fly-real-v2-driver"
-          echo 'ZEPHYR_V2_FLY_REAL_SOURCE_BYTE_IDENTICAL_LOCAL_SIGNED_QC=PASS'
+          echo 'ZEPHYR_V2_FLY_REAL_CANONICAL_EVIDENCE_AND_LOCAL_SIGNED_QC=PASS'
           echo 'Local regression only; historical GitHub-Fly two-provider proof separately archived.'
