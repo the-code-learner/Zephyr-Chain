@@ -45,7 +45,7 @@ func testTwoPhaseProof(
 ) ExperimentalTwoPhaseCommit {
 	t.Helper()
 	return ExperimentalTwoPhaseCommit{
-		PrevoteQC: testPhaseQC(t, PurposePrevote, header, roster, keys, round, []int{0, 1, 2}),
+		PrevoteQC:   testPhaseQC(t, PurposePrevote, header, roster, keys, round, []int{0, 1, 2}),
 		PrecommitQC: testPhaseQC(t, PurposePrecommit, header, roster, keys, round, []int{0, 1, 2}),
 	}
 }
@@ -67,7 +67,7 @@ func TestV3RealMLDSATwoPhaseQuorumsAndCanonicalWire(t *testing.T) {
 		t.Fatalf("genuine >2/3 separate prevote/precommit rejected: %v", err)
 	}
 	for name, c := range map[string]ExperimentalPhaseCertificate{
-		"prevote": p.PrevoteQC,
+		"prevote":   p.PrevoteQC,
 		"precommit": p.PrecommitQC,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -144,7 +144,7 @@ func TestV3PhaseQuorumRejectsSubstitutionForgeryInsufficientPower(t *testing.T) 
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
 			proof := ExperimentalTwoPhaseCommit{
-				PrevoteQC: clonePhaseCert(p.PrevoteQC),
+				PrevoteQC:   clonePhaseCert(p.PrevoteQC),
 				PrecommitQC: clonePhaseCert(p.PrecommitQC),
 			}
 			header := h
