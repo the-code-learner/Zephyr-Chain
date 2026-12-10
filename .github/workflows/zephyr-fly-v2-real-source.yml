@@ -41,7 +41,7 @@ jobs:
           test "$(git hash-object cmd/v2-cross-provider-fly-finality/main.go)" = \
             8447e9c09cfd5a47fdf1e1ee255d4f083e9c324e
           test "$(git hash-object cmd/v2-cross-provider-fly-finality/main_test.go)" = \
-            93bb2fda5c95d261100cdcd0608070b10e6b3e36
+            3253045c4084e6b0f16a6ec7d30105719e535a67
           formatted="$(gofmt -l cmd/v2-cross-provider-fly-finality/main.go cmd/v2-cross-provider-fly-finality/main_test.go)"
           if [[ -n "$formatted" ]]; then
             echo "::error::V2 signed evidence Go source needs formatting: $formatted"
