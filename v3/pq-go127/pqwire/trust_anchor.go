@@ -219,6 +219,29 @@ func VerifyAnchoredExperimentalPhaseOnlyExecutedChain(
 		tipPin.Height <= parentPin.Height {
 		return ErrExperimentalTrustAnchor
 	}
+	// Keep the independently pinned checkpoint authority distinct from
+	// validator and account signing identities, INCLUDING any H+1 new
+	// committee. Otherwise a single compromised voting/account key could
+	// double as the configured authority under this source-only policy.
+	for _, account := range initialAccounts {
+		if bytes.Equal(account.PublicKey, parentPin.AuthorityPublicKey) {
+			return ErrExperimentalTrustAnchor
+		}
+	}
+	for _, member := range initialRoster {
+		if bytes.Equal(member.PublicKey, parentPin.AuthorityPublicKey) {
+			return ErrExperimentalTrustAnchor
+		}
+	}
+	for _, block := range blocks {
+		if block.Transition != nil {
+			for _, member := range block.Transition.NextRoster {
+				if bytes.Equal(member.PublicKey, parentPin.AuthorityPublicKey) {
+					return ErrExperimentalTrustAnchor
+				}
+			}
+		}
+	}
 	start, startState, err := VerifyPinnedExperimentalCheckpointAnchor(parent, parentPin)
 	if err != nil {
 		return fmt.Errorf("%w: independently pinned parent rejected", ErrExperimentalTrustAnchor)
