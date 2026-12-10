@@ -43,6 +43,10 @@ ATTEST_KEYS = {
 
 
 def strict_json(path):
+    path = Path(path)
+    require(path.is_file() and not path.is_symlink(), "public JSON must be a regular, non-symlink file")
+    require(0 < path.stat().st_size <= 65536, "public JSON exceeds strict maximum size")
+
     def pairs(items):
         result = {}
         for key, value in items:
@@ -54,7 +58,7 @@ def strict_json(path):
     def reject_constant(value):
         raise ValueError("nonfinite JSON value is forbidden: " + value)
 
-    return json.loads(Path(path).read_text(encoding="utf-8"),
+    return json.loads(path.read_text(encoding="utf-8"),
                       object_pairs_hook=pairs, parse_constant=reject_constant)
 
 
@@ -85,7 +89,7 @@ def ensure_public_key(validator):
 
 
 def fly_machine_data(app, machine, region, version):
-    require(full(r"zephyr-v2-mixed-[a-z0-9-]{5,56}", app), "Fly app must be Zephyr-owned prefix")
+    require(full(r"zephyr-v2-mixed-[a-z0-9-]{5,46}", app), "Fly app must be Zephyr-owned prefix")
     require(full(r"[a-f0-9]{10,36}", machine), "Fly machine ID must match Fly Machine syntax")
     require(full(r"[a-z]{3}", region), "Fly region code required")
     require(full(r"[a-f0-9]{8}-[a-f0-9-]{27,36}", version), "Worker version UUID required")
@@ -134,7 +138,9 @@ def check_attestation(attestation, fly, expected):
 def export_share(args):
     expected = context(args)
     require(args.host in HOSTS, "invalid signer host")
-    work = Path(args.private_root).resolve()
+    requested = Path(args.private_root)
+    require(not requested.is_symlink(), "private signer root must not be a symlink")
+    work = requested.resolve()
     require(work.is_dir() and not work.is_symlink() and
             work.stat().st_mode & 0o077 == 0,
             "private signer root must be owner-only directory")
