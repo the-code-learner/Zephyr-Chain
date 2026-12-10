@@ -259,6 +259,32 @@ func TestV3CheckpointAuthorityCannotReuseValidatorOrWalletKey(t *testing.T) {
 	}
 }
 
+func TestV3TrustAnchorBoundsUntrustedInputBeforeSignatureWork(t *testing.T) {
+	f, source := testTwoPhaseExecutedFixture(t)
+	start, startPin, tip, tipPin, _ := testTrustedAnchorPins(t, f)
+	valid := testPhaseOnlyBlocks(source)
+	reject := func(name string, accounts []ExperimentalAccount, roster []Validator, blocks []ExperimentalPhaseOnlyExecutedBlock) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			if err := VerifyAnchoredExperimentalPhaseOnlyExecutedChain(
+				start, startPin, accounts, roster, blocks, tip, tipPin,
+			); !errors.Is(err, ErrExperimentalTrustAnchor) {
+				t.Fatalf("unbounded untrusted authority proof admission: %v", err)
+			}
+		})
+	}
+	reject("empty accounts", nil, f.rosterA, valid)
+	reject("oversized accounts", make([]ExperimentalAccount, MaxExperimentalAccounts+1), f.rosterA, valid)
+	reject("empty initial roster", f.accounts, nil, valid)
+	reject("oversized initial roster", f.accounts, make([]Validator, MaxQuorumValidators+1), valid)
+	reject("empty executed chain", f.accounts, f.rosterA, nil)
+	reject("oversized executed chain", f.accounts, f.rosterA,
+		make([]ExperimentalPhaseOnlyExecutedBlock, MaxExperimentalChainBlocks+1))
+	bad := testPhaseOnlyBlocks(cloneTwoPhaseExecutedBlocks(source))
+	bad[0].Transition.NextRoster = make([]Validator, MaxQuorumValidators+1)
+	reject("oversized new committee", f.accounts, f.rosterA, bad)
+}
+
 func TestV3TrustAnchorStrictBinaryRefusals(t *testing.T) {
 	f, _ := testTwoPhaseExecutedFixture(t)
 	start, pin, _, _, _ := testTrustedAnchorPins(t, f)
