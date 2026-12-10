@@ -15,7 +15,7 @@ var ErrExperimentalFencing = errors.New("unverified or non-atomic experimental v
 
 const (
 	experimentalSigningJournalDomain = "zephyr/v3/experimental/fenced-signing-journal/1"
-	signingJournalPayloadSize = 4 + PublicKeySize + 8 + 32 +
+	signingJournalPayloadSize        = 4 + PublicKeySize + 8 + 32 +
 		32 + 8 + 8 + 1 + 8 + 32 + 1 + 8 + 32 + 1 + 8 + 32
 	ExperimentalSigningJournalWireSize = signingJournalPayloadSize + 32
 )
@@ -122,7 +122,7 @@ func NewExperimentalSigningJournalGenesis(
 	}
 	e := ExperimentalSigningJournalEntry{
 		ValidatorPublicKey: append([]byte(nil), validatorPublicKey...),
-		Revision: 1, State: state,
+		Revision:           1, State: state,
 	}
 	e.Digest = experimentalJournalDigest(e)
 	if err := e.Validate(); err != nil {
@@ -264,9 +264,9 @@ func experimentalNextJournal(
 	}
 	next := ExperimentalSigningJournalEntry{
 		ValidatorPublicKey: append([]byte(nil), current.ValidatorPublicKey...),
-		Revision: current.Revision + 1,
-		PreviousDigest: current.Digest,
-		State: nextState,
+		Revision:           current.Revision + 1,
+		PreviousDigest:     current.Digest,
+		State:              nextState,
 	}
 	next.Digest = experimentalJournalDigest(next)
 	if err := next.Validate(); err != nil {
@@ -312,11 +312,11 @@ type ExperimentalMonotonicJournal interface {
 // operation into a protected backend with exclusive key custody.
 type ExperimentalFencedSigner struct {
 	privateKey *mldsa.PrivateKey
-	publicKey []byte
-	journal ExperimentalMonotonicJournal
-	network [32]byte
-	epoch uint64
-	height uint64
+	publicKey  []byte
+	journal    ExperimentalMonotonicJournal
+	network    [32]byte
+	epoch      uint64
+	height     uint64
 }
 
 // NewExperimentalFencedSigner never initializes an empty or rolled-back
@@ -335,8 +335,8 @@ func NewExperimentalFencedSigner(
 	}
 	return &ExperimentalFencedSigner{
 		privateKey: privateKey,
-		publicKey: append([]byte(nil), key...),
-		journal: journal, network: network, epoch: epoch, height: height,
+		publicKey:  append([]byte(nil), key...),
+		journal:    journal, network: network, epoch: epoch, height: height,
 	}, nil
 }
 
