@@ -22,11 +22,11 @@ const (
 // commits to exactly one OLD-quorum-approved roster change effective at
 // Height+1, after the OLD committee's signed block evidence is verified.
 type ExperimentalBlockHeader struct {
-	Network          [32]byte
-	Epoch            uint64
-	Height           uint64
-	ParentHash       [32]byte
-	StateRoot        [32]byte
+	Network    [32]byte
+	Epoch      uint64
+	Height     uint64
+	ParentHash [32]byte
+	StateRoot  [32]byte
 	// TransfersRoot commits the EXACT ordered, signed transaction body.
 	// Zero is allowed for historic header-only experimental fixtures;
 	// the executed-chain verifier requires a valid nonzero transfer root.
