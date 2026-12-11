@@ -1,0 +1,123 @@
+name: V3 four GitHub runner ML-DSA-65 source-only evidence
+
+on:
+  pull_request:
+    paths:
+      - 'v3/pq-go127/**'
+      - '.github/workflows/v3-four-runner-pq-evidence.yml'
+      - 'docs/v3-github-four-runner-evidence-boundary.md'
+  push:
+    branches:
+      - main
+    paths:
+      - 'v3/pq-go127/**'
+      - '.github/workflows/v3-four-runner-pq-evidence.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-four-runner-pq-evidence-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-runner-evidence:
+    name: Distinct GH hosted Linux VM slot ${{ matrix.slot }} (one throwaway ML-DSA key)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [0, 1, 2, 3]
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout exact tested commit
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Go 1.27 FIPS204 engine
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Generate REAL independently held ephemeral ML-DSA signature in this GH VM
+        working-directory: v3/pq-go127
+        shell: bash
+        env:
+          GH_SLOT: ${{ matrix.slot }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${GITHUB_WORKSPACE}/evidence"
+          go run ./cmd/zephyr-v3-runner-evidence emit \
+            -sha "${GITHUB_SHA}" \
+            -run "${GITHUB_RUN_ID}" \
+            -attempt "${GITHUB_RUN_ATTEMPT}" \
+            -slot "${GH_SLOT}" \
+            -out "${GITHUB_WORKSPACE}/evidence/validator-${GH_SLOT}.json"
+          test -s "${GITHUB_WORKSPACE}/evidence/validator-${GH_SLOT}.json"
+          echo "This is a separate GitHub runner VM job and self-reported boot ID."
+          echo "GH runner boot provenance is NOT hardware attestation or external operator independence."
+          echo "The 2-phase BFT runtime, protected key custody, and direct hybrid TLS are NOT exercised."
+      - name: Transfer public-only signed receipt (NEVER a private key)
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-boot-${{ matrix.slot }}
+          path: evidence/validator-${{ matrix.slot }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  independently-verify-received-signatures:
+    name: Independent GH verifier of 4 signed receipts and 3-of-4 ZPC3 PREVOTE
+    needs: signed-runner-evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout exact tested commit
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Go 1.27 FIPS204 engine
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Download four PUBLIC receipts produced in separate runner jobs
+        uses: actions/download-artifact@v6
+        with:
+          pattern: v3-gh-boot-*
+          merge-multiple: true
+          path: evidence
+      - name: Verify genuine independent-runner ML-DSA signatures and strict 3/4 vs 2/4 PREVOTE threshold
+        working-directory: v3/pq-go127
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${GITHUB_WORKSPACE}/evidence-report"
+          go run ./cmd/zephyr-v3-runner-evidence verify \
+            -sha "${GITHUB_SHA}" \
+            -run "${GITHUB_RUN_ID}" \
+            -attempt "${GITHUB_RUN_ATTEMPT}" \
+            -dir "${GITHUB_WORKSPACE}/evidence" \
+            -out "${GITHUB_WORKSPACE}/evidence-report/v3-gh-runner-summary.json"
+          test -s "${GITHUB_WORKSPACE}/evidence-report/v3-gh-runner-summary.json"
+      - name: Host-evidence negative tests with real ML-DSA-65 signatures
+        working-directory: v3/pq-go127
+        run: go test -race -count=2 ./cmd/zephyr-v3-runner-evidence -timeout=4m
+      - name: Upload source-only verifier report (NO genesis trust/finality claims)
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-four-runner-verified-report
+          path: evidence-report/v3-gh-runner-summary.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Refuse mainnet/WAN/operator claims
+        run: |
+          echo '4 GitHub VM jobs != 4 independent providers/operators.'
+          echo 'GitHub artifact relay != authenticated peer-to-peer hybrid TLS.'
+          echo 'Three real ML-DSA PREVOTEs != safe PRECOMMIT nor executed BFT finality.'
+          echo 'The roster is self-assembled from CI receipts, NOT independently authenticated genesis.'
+          echo 'No remote antirollback custody, transport partition/restart proof, mint, or mainnet GO.'
