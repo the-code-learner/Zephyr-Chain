@@ -28,6 +28,22 @@ application framing only, not a second TLS/HTTP handshake or a
 general-purpose internet HTTP server. The child rejects non-hybrid,
 non-POST, incomplete, unbounded and multi-request sessions.
 
+The frame parser now hard-limits **all raw bytes** on the TLS connection
+to **1 MiB JSON body + 16 KiB HTTP headers**, including a separate
+4 KiB maximum header line. Its previous `maxLabRequestBytes+16<<10`
+expression was evaluated as `(maxLabRequestBytes+16)<<10` in Go,
+making the raw byte limit approximately **1 GiB** rather than 1 MiB
+plus 16 KiB. It also refuses request bodies with missing/zero
+`Content-Length`, oversized declared lengths, chunked transfer
+encoding, non-POST methods, non-HTTP/1.1 versions, and missing
+`Connection: close`. Malformed or oversized frames are closed before
+being dispatched to the disposable signer. A real client test additionally negotiates genuine hybrid TLS, sends a
+rejected PREVOTE followed by a pipelined one-shot signer configuration
+in one connection, proves the connection closes after the first response,
+and configures the signer successfully only on a fresh TLS connection.
+These strict restrictions are **lab-only** hardening, not a general
+HTTPS parser or proof of independent operator authorization.
+
 The exact test sequence is:
 
 1. Generate and locally pin a four-identity validator roster and a
