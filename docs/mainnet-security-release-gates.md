@@ -78,6 +78,17 @@ A subsequent opt-in V3 research-only `ZTA3` ML-DSA-65 signed checkpoint authorit
 
 A later `ZGM3/ZGC3` experimental V3 genesis candidate provides strict ML-DSA-65 only, source-only 4..16-member distinct authority council, `>2/3` separately indexed signatures, recomputed zero-height initial account/validator commitments and externally provisioned immutable network/chain/release/policy/council pins. This neither distributes genuinely trusted authority keys nor proves real independent operators, a reproducible binary, key revocation, antirollback floor, actual BFT finality or production readiness. See [threshold genesis boundary](v3-pq-threshold-genesis-boundary.md), [#298](https://github.com/the-code-learner/Zephyr-Chain/issues/298). **NO-GO**.
 
+A new **read-only, offline** `cmd/zephyr-v3-verify` executable enforces exact
+separately supplied `ZGM3/ZGC3` trust pins, authenticated real
+ML-DSA-65 3-of-4 genesis signatures and independently recomputed
+accounts/validator roots; its success JSON unconditionally states
+`mainnet_authorized: false`. It has no V2 fallback, signing, network,
+asset issuing, production activation or independent pin-provisioning
+mechanism. This is a useful operator preflight, **not an authorization
+to run two chains or a proof V3 production is ready**. See
+[genesis CLI threat boundary](v3-readonly-genesis-cli-boundary.md)
+and single-active V3 replacement P0 #302. **NO-GO**.
+
 The V3 standalone module additionally contains a source-only
 `ZSJ3` canonical hash-chained PREVOTE/PRECOMMIT signing journal,
 an `ExperimentalMonotonicJournal` **interface** for atomic remote
