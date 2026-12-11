@@ -20,6 +20,24 @@ operator network. This is an explicit P0 release blocker [#302](https://github.c
 not a claim that the cutover has happened. **NO-GO.**
 
 
+**Additional parsed Go AST V3 gate (11 December 2026):** A new
+Go-standard-library `go/parser` sourceguard runs inside the existing
+branch-protected `V3 PQ mandatory checks` job. It checks every non-test
+`.go` file of the isolated Go 1.27 V3 module, refusing forbidden
+`crypto/ecdsa`, `crypto/ed25519`, `crypto/elliptic` and `crypto/rsa`
+imports regardless of aliases, multiline syntax, comments or raw string
+imports; it also rejects explicit `crypto/ecdh.P256()`, TLS 1.0/1.1/1.2
+version references and `InsecureSkipVerify` field uses. Symlinked,
+unreadable, unparsable, oversized and missing source trees fail closed.
+Its targeted negative tests run with the race detector. Deliberate
+negative `*_test.go` cases and Go `testdata/` fixtures are excluded.
+The AST guard is **a source-level conservative prohibition**, not
+interprocedural call-graph, transitive dependency, KEM/TLS quantum-safety,
+third-party binary, real network or independent custody certification.
+Together with the lexical all-tracked-path SHA-256 inventory, CodeQL,
+fuzz tests and mandatory ML-DSA race tests this closes additional easy
+source-syntax bypasses, but **mainnet remains NO-GO** (#284/#292/#302).
+
 **Mandatory V3 source-boundary audit (11 December 2026):** The
 already-required aggregate `CI` Go job additionally executes the entire
 tracked-checkout SHA-256 source-boundary inventory and its adversarial
