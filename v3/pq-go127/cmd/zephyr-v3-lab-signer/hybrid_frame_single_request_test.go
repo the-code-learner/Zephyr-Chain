@@ -3,8 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -43,25 +41,10 @@ func TestV3HybridTLSFrameClosesBeforePipelinedSecondRequest(t *testing.T) {
 		makeFrame("/prevote", first), makeFrame("/configure", second),
 	}, nil)
 
-	cert, err := x509.ParseCertificate(child.id.TestCertDER)
-	if err != nil {
-		t.Fatal(err)
-	}
-	roots := x509.NewCertPool()
-	roots.AddCert(cert)
-	cfg, err := pqwire.NewExperimentalV3HybridTLSClientConfig("localhost", roots)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 7 * time.Second},
-		"tcp", child.id.Addr, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// First authenticate both FIPS204 roles on the real TLS exporter;
+	// then prove ONLY one HTTP vote frame can be dispatched.
+	conn := openAuthorizedHybridQuorumSession(t, child)
 	defer conn.Close()
-	if err := pqwire.ValidateExperimentalV3HybridTLSClientSession(conn.ConnectionState()); err != nil {
-		t.Fatalf("test did not negotiate actual verified hybrid TLS: %v", err)
-	}
 	if err := conn.SetDeadline(time.Now().Add(8 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
