@@ -42,15 +42,28 @@ func Check(mode, chainID, enableMainnet string) error {
 	if normalized == "" {
 		return ErrUnrecognizedNetworkMode
 	}
-	if strings.Contains(normalized, "mainnet") || strings.Contains(normalized, "production") {
+	// Network identifiers may be dotted or underscored as well as dashed.
+	// Treat separators as insignificant for mainnet/production guard words:
+	// "main_net", "main.net" and "pro_duction" are NOT V2 devnets.
+	compact := strings.NewReplacer("-", "", "_", "", ".", "", "/", "", ":", "").Replace(normalized)
+	if strings.Contains(compact, "mainnet") || strings.Contains(compact, "production") {
 		return ErrMainnetRequiresPQC
 	}
-	// A V3-shaped devnet ID must also not be interpreted by the classical
-	// V2 transaction/QC handlers. Prevent accidental signature downgrade,
-	// even when neither "mainnet" nor "production" appears in the ID.
-	if normalized == "v3" || strings.HasPrefix(normalized, "v3-") ||
-		strings.HasSuffix(normalized, "-v3") || strings.Contains(normalized, "-v3-") {
-		return ErrV3CannotUseV2
+	// A V3-shaped chain ID must never fall back to P-256 V2 handlers.
+	// The previous "-" only check accidentally accepted "zephyr_v3_lab"
+	// and "zephyr.v3.test". Require an entire version token separated
+	// by any supported identifier separator, with no case-sensitive path.
+	for _, token := range strings.FieldsFunc(normalized, func(r rune) bool {
+		switch r {
+		case '-', '_', '.', '/', ':':
+			return true
+		default:
+			return false
+		}
+	}) {
+		if token == "v3" {
+			return ErrV3CannotUseV2
+		}
 	}
 	return nil
 }
