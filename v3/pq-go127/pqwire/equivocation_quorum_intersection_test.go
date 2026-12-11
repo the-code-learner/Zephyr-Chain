@@ -30,17 +30,23 @@ func TestV3EquivocationConflictingRealThreeOfFourQuorumsExposeBothDoubleSigners(
 	signedA := make([]Evidence, 4)
 	signedB := make([]Evidence, 4)
 	for i, key := range keys {
-		signedA[i], err = SignExperimental(
-			key, PurposePrecommit, network, epoch, height, round, targetA,
-		)
-		if err != nil {
-			t.Fatal(err)
+		// Exactly the two intersecting validators (0,1) equivocate.
+		// Validators 2 and 3 sign ONE target each, not both.
+		if i != 3 {
+			signedA[i], err = SignExperimental(
+				key, PurposePrecommit, network, epoch, height, round, targetA,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
-		signedB[i], err = SignExperimental(
-			key, PurposePrecommit, network, epoch, height, round, targetB,
-		)
-		if err != nil {
-			t.Fatal(err)
+		if i != 2 {
+			signedB[i], err = SignExperimental(
+				key, PurposePrecommit, network, epoch, height, round, targetB,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	// The adversary deliberately obtains two signed 3/4 certificate
