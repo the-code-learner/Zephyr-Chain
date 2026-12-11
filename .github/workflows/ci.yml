@@ -132,12 +132,49 @@ jobs:
       - name: Type-check and build
         run: npm run build
 
+  # This is part of the existing branch-protected "CI" gate. The optional
+  # path-filtered V3 workflow alone is NOT a required status on protected main.
+  # Fail closed if V3 source, verify CLI or real ML-DSA regression fails.
+  v3-pq:
+    name: V3 PQ mandatory checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: v3/pq-go127
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout without persisted write credentials
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up tested FIPS204 Go 1.27.4 toolchain
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - name: Require canonical formatting for all V3 source
+        run: test -z "$(gofmt -l ./pqwire ./cmd)"
+
+      - name: Vet V3 peer, consensus and genesis source
+        run: go vet ./...
+
+      - name: Race-test all V3 ML-DSA cryptographic and CLI packages
+        run: go test -race -count=1 ./... -timeout=8m
+
+      - name: Build standalone V3 read-only genesis verification utility
+        run: go build ./cmd/zephyr-v3-verify
+
   required-status:
     name: CI
     needs:
       - go
       - consensus-lab
       - wallet
+      - v3-pq
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -146,7 +183,9 @@ jobs:
           GO_RESULT: ${{ needs.go.result }}
           CONSENSUS_RESULT: ${{ needs.consensus-lab.result }}
           WALLET_RESULT: ${{ needs.wallet.result }}
+          V3_RESULT: ${{ needs.v3-pq.result }}
         run: |
           test "$GO_RESULT" = "success"
           test "$CONSENSUS_RESULT" = "success"
           test "$WALLET_RESULT" = "success"
+          test "$V3_RESULT" = "success"
