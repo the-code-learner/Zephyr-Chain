@@ -35,13 +35,13 @@ func newHybridQuorumTestCertificate(t *testing.T) tls.Certificate {
 		t.Fatal(err)
 	}
 	template := &x509.Certificate{
-		SerialNumber: big.NewInt(int64(os.Getpid())),
-		Subject: pkix.Name{CommonName: "zephyr-v3-lab-localhost"},
-		DNSNames: []string{"localhost"},
-		NotBefore: time.Now().Add(-time.Hour),
-		NotAfter: time.Now().Add(time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		SerialNumber:          big.NewInt(int64(os.Getpid())),
+		Subject:               pkix.Name{CommonName: "zephyr-v3-lab-localhost"},
+		DNSNames:              []string{"localhost"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true, IsCA: true,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, pub, priv)
@@ -61,8 +61,8 @@ type hybridQuorumIdentity struct {
 }
 
 type hybridQuorumProcess struct {
-	id hybridQuorumIdentity
-	cmd *exec.Cmd
+	id     hybridQuorumIdentity
+	cmd    *exec.Cmd
 	cancel context.CancelFunc
 }
 
@@ -80,9 +80,9 @@ func TestV3HybridQuorumTLSChild(t *testing.T) {
 	cert := newHybridQuorumTestCertificate(t)
 	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{cert},
-		MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
+		MinVersion:   tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
 		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
-		NextProtos: []string{pqwire.ExperimentalV3HybridALPN},
+		NextProtos:       []string{pqwire.ExperimentalV3HybridALPN},
 	}
 	listener, err := tls.Listen("tcp", "127.0.0.1:0", tlsCfg)
 	if err != nil {
@@ -299,9 +299,9 @@ func TestV3FourRealHybridTLSProcessesThreeOfFourExecutedTwoPhaseQCAndSIGKILL(t *
 	}
 	pin := pqwire.ExperimentalGenesisPin{
 		ChainID: chain, Network: network,
-		ManifestCommitment: manifestHash,
+		ManifestCommitment:   manifestHash,
 		AuthorityCouncilRoot: manifest.AuthorityCouncilRoot,
-		ReleaseDigest: manifest.ReleaseDigest,
+		ReleaseDigest:        manifest.ReleaseDigest,
 		ProtocolPolicyDigest: manifest.ProtocolPolicyDigest,
 	}
 	genesisCert := pqwire.ExperimentalGenesisCertificate{Manifest: manifest}
@@ -326,7 +326,7 @@ func TestV3FourRealHybridTLSProcessesThreeOfFourExecutedTwoPhaseQCAndSIGKILL(t *
 		})
 		var got struct {
 			RosterRoot [32]byte `json:"roster_root"`
-			Production bool `json:"production"`
+			Production bool     `json:"production"`
 		}
 		if status != http.StatusOK || json.Unmarshal(raw, &got) != nil ||
 			got.Production || got.RosterRoot != genesis.ActiveRosterRoot {
@@ -340,7 +340,7 @@ func TestV3FourRealHybridTLSProcessesThreeOfFourExecutedTwoPhaseQCAndSIGKILL(t *
 	header := pqwire.ExperimentalBlockHeader{
 		Network: network, Epoch: 0, Height: 1,
 		ParentHash: genesis.BlockHash,
-		StateRoot: genesisState, TransfersRoot: bodyRoot,
+		StateRoot:  genesisState, TransfersRoot: bodyRoot,
 		RosterRoot: genesis.ActiveRosterRoot,
 	}
 	target, err := header.Commitment()
