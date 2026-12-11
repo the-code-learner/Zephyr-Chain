@@ -51,6 +51,9 @@ func (p testPeerPair) verify() error {
 
 func testClonePeerPair(p testPeerPair) testPeerPair {
 	x := p
+	// Tests modify one expected peer identity adversarially; never
+	// mutate the source fixture's key-slice backing array.
+	x.keys = append([]*mldsa.PrivateKey(nil), p.keys...)
 	x.roster = append([]Validator(nil), p.roster...)
 	for i := range x.roster {
 		x.roster[i].PublicKey = append([]byte(nil), p.roster[i].PublicKey...)
