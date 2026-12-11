@@ -299,6 +299,15 @@ func startHybridQuorumChildMode(t *testing.T, verifiedOnly bool) hybridQuorumPro
 	return hybridQuorumProcess{id: id, cmd: cmd, cancel: cancel, controller: controller}
 }
 
+// isHybridQuorumRefusalDisconnect recognizes only transport closure
+// following a successfully authenticated test session. Its callers return
+// status 0 (NEVER success), and every positive signing call must demand 200.
+// This helper does not retry, skip signature checks, or weaken TLS admission.
+func isHybridQuorumRefusalDisconnect(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE)
+}
+
 // Each call performs a REAL independent TLS1.3/X25519MLKEM768
 // handshake to the pinned numerical loopback address. The exact
 // per-PID classical TEST certificate is pinned via an offline local
@@ -322,6 +331,12 @@ func hybridQuorumPost(t *testing.T, child hybridQuorumProcess, path string, body
 	request.Header.Set("Content-Type", "application/json")
 	request.Close = true
 	if err := request.Write(conn); err != nil {
+		// A rejecting test-only peer may close immediately after mutual
+		// admission, before the client finishes writing its HTTP frame.
+		// Never interpret such a close as an accepted signature/vote.
+		if isHybridQuorumRefusalDisconnect(err) {
+			return 0, nil
+		}
 		t.Fatalf("could not write HTTP frame over verified hybrid TLS: %v", err)
 	}
 	response, err := http.ReadResponse(bufio.NewReader(conn), request)
@@ -330,7 +345,7 @@ func hybridQuorumPost(t *testing.T, child hybridQuorumProcess, path string, body
 		// authenticated one-request TLS session without an HTTP frame.
 		// Report a non-success status, never a successful signature.
 		// Positive callers require StatusOK and will fail closed.
-		if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) {
+		if isHybridQuorumRefusalDisconnect(err) {
 			return 0, nil
 		}
 		t.Fatalf("could not read signed vote over verified hybrid TLS: %v", err)
