@@ -63,17 +63,17 @@ type hybridVerifiedStatus struct {
 // serialized memory journal. After a real 3/4 executed two-phase
 // certificate, H+1 is installed by CAS, not by /configure replay.
 type hybridVerifiedJournal struct {
-	mu         sync.Mutex
-	configured bool
-	signerKey  []byte
-	entry      pqwire.ExperimentalSigningJournalEntry
-	parent     pqwire.ExperimentalCheckpoint
-	parentRoot [32]byte
-	accounts   []pqwire.ExperimentalAccount
-	roster     []pqwire.Validator
-	proposals  map[[2]uint64][32]byte
-	currentRound uint64 // test-only, volatile highwater; never durable custody
-	timeoutSigned bool  // no wall-clock/pacemaker enforcement
+	mu            sync.Mutex
+	configured    bool
+	signerKey     []byte
+	entry         pqwire.ExperimentalSigningJournalEntry
+	parent        pqwire.ExperimentalCheckpoint
+	parentRoot    [32]byte
+	accounts      []pqwire.ExperimentalAccount
+	roster        []pqwire.Validator
+	proposals     map[[2]uint64][32]byte
+	currentRound  uint64 // test-only, volatile highwater; never durable custody
+	timeoutSigned bool   // no wall-clock/pacemaker enforcement
 }
 
 func cloneHybridAccounts(src []pqwire.ExperimentalAccount) []pqwire.ExperimentalAccount {
@@ -318,7 +318,6 @@ func (j *hybridVerifiedJournal) signProposed(
 	)
 }
 
-
 // signTimeout allows a local disposable validator to attest its
 // currently active round WITHOUT pretending to prove a real timer,
 // a safe unlock or an actual Byzantine pacemaker. All requests
@@ -369,7 +368,7 @@ func (j *hybridVerifiedJournal) snapshot() hybridVerifiedStatus {
 	defer j.mu.Unlock()
 	return hybridVerifiedStatus{
 		Height: j.entry.State.Height, Revision: j.entry.Revision,
-		Round: j.currentRound,
+		Round:           j.currentRound,
 		ParentBlockHash: j.parent.BlockHash, ParentStateRoot: j.parentRoot,
 		ActiveRosterRoot: j.parent.ActiveRosterRoot, Production: false,
 	}
@@ -432,7 +431,7 @@ func newHybridVerifiedHandler(s *signer) http.Handler {
 		j.configured = true
 		labJSON(w, hybridVerifiedStatus{
 			Height: genesis.State.Height, Revision: genesis.Revision,
-			Round: 0,
+			Round:           0,
 			ParentBlockHash: req.Parent.BlockHash, ParentStateRoot: stateRoot,
 			ActiveRosterRoot: root, Production: false,
 		})
