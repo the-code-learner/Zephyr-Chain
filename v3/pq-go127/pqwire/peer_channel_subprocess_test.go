@@ -25,19 +25,19 @@ const experimentalChannelLabMaxWireBytes = 256 << 10
 // All types in this file are test-only. Never expose a production service.
 // The self-signed TLS test certificate is deliberately CLASSICAL.
 type experimentalChannelLabStartup struct {
-	Addr         string
-	PID          int
-	PublicKey    []byte
-	CertDER      []byte
-	Production   bool
+	Addr       string
+	PID        int
+	PublicKey  []byte
+	CertDER    []byte
+	Production bool
 }
 
 type experimentalChannelLabFrame struct {
-	Kind            string
-	Request         []byte
-	Answer          []byte
-	RequesterProof  []byte
-	ResponderProof  []byte
+	Kind           string
+	Request        []byte
+	Answer         []byte
+	RequesterProof []byte
+	ResponderProof []byte
 }
 
 func experimentalChannelLabNetwork() [32]byte {
