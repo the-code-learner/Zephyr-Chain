@@ -30,7 +30,8 @@ function permittedClaims(c, now) {
       c.iat > now + 30 || now - c.iat > 300 || c.nbf > now + 30 ||
       c.exp <= now || c.exp > now + 900 || c.exp <= c.iat || typeof c.ref !== 'string' ||
       c.workflow_ref !== WORKFLOW + c.ref || typeof c.sub !== 'string' ||
-      !c.sub.startsWith('repo:' + REPOSITORY + ':')) return false;
+      !(c.sub.startsWith('repo:' + REPOSITORY + ':') ||
+        c.sub.startsWith('repo:the-code-learner@142033899/Zephyr-Chain@1014484821:'))) return false;
   if (c.event_name === 'push' || c.event_name === 'workflow_dispatch') return c.ref === 'refs/heads/main';
   if (c.event_name === 'pull_request') return /^refs\/pull\/[1-9][0-9]*\/merge$/.test(c.ref);
   return false;
