@@ -45,7 +45,7 @@ func TestV3FourHybridPIDsVerifyExecutedProposalAndFenceTwoHeights(t *testing.T) 
 		}
 		users[i] = key
 		accounts[i] = pqwire.ExperimentalAccount{
-			PublicKey: key.PublicKey().Bytes(), Balance: uint64(80+i*20),
+			PublicKey: key.PublicKey().Bytes(), Balance: uint64(80 + i*20),
 		}
 	}
 	authorities := make([]*mldsa.PrivateKey, 4)
@@ -77,9 +77,9 @@ func TestV3FourHybridPIDsVerifyExecutedProposalAndFenceTwoHeights(t *testing.T) 
 	}
 	pin := pqwire.ExperimentalGenesisPin{
 		ChainID: chain, Network: network,
-		ManifestCommitment: digest,
+		ManifestCommitment:   digest,
 		AuthorityCouncilRoot: manifest.AuthorityCouncilRoot,
-		ReleaseDigest: manifest.ReleaseDigest,
+		ReleaseDigest:        manifest.ReleaseDigest,
 		ProtocolPolicyDigest: manifest.ProtocolPolicyDigest,
 	}
 	cert := pqwire.ExperimentalGenesisCertificate{Manifest: manifest}
