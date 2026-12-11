@@ -181,4 +181,3 @@ func TestV3PeerSessionRejectsWrongExpectedRosterAndNilCache(t *testing.T) {
 		t.Fatalf("failed session was not burned: %v", err)
 	}
 }
-
