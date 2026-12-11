@@ -41,6 +41,10 @@ jobs:
         run: |
           gofmt -d ./pqwire ./cmd
           test -z "$(gofmt -l ./pqwire ./cmd)"
+      - name: Enforce V3-only AST policy (reject P-256, classical signatures and TLS downgrade)
+        run: go run ./cmd/zephyr-v3-sourceguard -root .
+      - name: Regression-test fail-closed V3 source policy
+        run: go test -race -count=2 ./cmd/zephyr-v3-sourceguard -timeout=4m
       - name: Vet post-quantum source
         run: go vet ./...
       - name: Race-test real ML-DSA signatures, weighted quorum and P-256 downgrade refusal
