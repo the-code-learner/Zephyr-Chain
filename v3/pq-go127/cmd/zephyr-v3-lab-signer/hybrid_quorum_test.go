@@ -308,6 +308,31 @@ func isHybridQuorumRefusalDisconnect(err error) bool {
 		errors.Is(err, syscall.EPIPE)
 }
 
+// hybridQuorumReadSignedResponse never consumes an error response body.
+// A rejecting, single-shot test server can reset TLS while closing an
+// intentionally forbidden endpoint; only the HTTP status is relevant there.
+// A purported successful (200) signing response MUST have a complete,
+// bounded, readable body. Transport error and oversize stay fail-closed.
+func hybridQuorumReadSignedResponse(response *http.Response) (int, []byte, error) {
+	if response == nil {
+		return 0, nil, errLabRefusal
+	}
+	if response.StatusCode != http.StatusOK {
+		return response.StatusCode, nil, nil
+	}
+	if response.Body == nil {
+		return 0, nil, errLabRefusal
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxLabRequestBytes+1))
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(raw) > maxLabRequestBytes {
+		return 0, nil, errLabRefusal
+	}
+	return http.StatusOK, raw, nil
+}
+
 // Each call performs a REAL independent TLS1.3/X25519MLKEM768
 // handshake to the pinned numerical loopback address. The exact
 // per-PID classical TEST certificate is pinned via an offline local
@@ -351,11 +376,11 @@ func hybridQuorumPost(t *testing.T, child hybridQuorumProcess, path string, body
 		t.Fatalf("could not read signed vote over verified hybrid TLS: %v", err)
 	}
 	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxLabRequestBytes+1))
-	if err != nil || len(raw) > maxLabRequestBytes {
-		t.Fatalf("hybrid TLS signer sent oversized or unreadable response: %v", err)
+	status, raw, err := hybridQuorumReadSignedResponse(response)
+	if err != nil {
+		t.Fatalf("hybrid TLS signer sent oversized or unreadable successful response: %v", err)
 	}
-	return response.StatusCode, raw
+	return status, raw
 }
 
 func hybridQuorumPhase(t *testing.T, child hybridQuorumProcess, endpoint string, req phaseRequest) pqwire.Evidence {

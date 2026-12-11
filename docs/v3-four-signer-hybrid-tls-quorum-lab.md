@@ -1,4 +1,24 @@
 # Source-only V3 four-process hybrid TLS PREVOTE/PRECOMMIT QC lab
+## 11 December 2026 — rejection-body reset regression (source-only)
+
+Post-merge `main` V3 Go1.27 race run
+[48865284101](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/48865284101)
+failed at the **intentionally forbidden** `/configure` endpoint when a
+properly refused hybrid-TLS HTTP response header was followed by an early
+connection reset during the test client's error-body read. This is a
+**test-only response-framing race**, not evidence that the endpoint
+accepted a vote or that post-quantum signatures failed.
+
+The strict one-shot client must not read the body of a **non-200** response;
+it returns the real refusal code, never a successful signature. A `200`
+response still MUST provide a complete, bounded body: a reset, truncated
+body or oversized reply fails the test. A deterministic test constructs
+both real refusal status + reset-on-read body and forged successful 200
++ reset-on-read/oversized cases. This does **not** retry requests or
+weaken TLS, ZPH3/ZPA3 mutual authentication, FIPS204, scheduled proposer,
+executed-state QC verification or mainnet release criteria.
+
+
 
 **11 December 2026 — research-only; mainnet NO-GO.**
 
