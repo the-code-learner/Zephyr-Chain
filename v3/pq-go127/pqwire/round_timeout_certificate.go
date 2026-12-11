@@ -13,8 +13,8 @@ var ErrExperimentalRoundTimeout = errors.New("invalid or unpinned experimental V
 
 const (
 	experimentalRoundTimeoutDomain = "zephyr/v3/experimental/round-timeout-parent/1"
-	roundTimeoutHeaderSize        = 4 + 32 + 8 + 8 + 8 + 32 + 32 + 2
-	MaxRoundTimeoutBytes          = roundTimeoutHeaderSize + MaxQuorumValidators*certificateEntrySize
+	roundTimeoutHeaderSize         = 4 + 32 + 8 + 8 + 8 + 32 + 32 + 2
+	MaxRoundTimeoutBytes           = roundTimeoutHeaderSize + MaxQuorumValidators*certificateEntrySize
 )
 
 var roundTimeoutMagic = [4]byte{'Z', 'T', 'C', '3'}
@@ -119,9 +119,9 @@ func ParseExperimentalRoundTimeoutCertificate(raw []byte) (ExperimentalRoundTime
 		return ExperimentalRoundTimeoutCertificate{}, ErrExperimentalRoundTimeout
 	}
 	c := ExperimentalRoundTimeoutCertificate{
-		Epoch: binary.BigEndian.Uint64(raw[36:44]),
-		Height: binary.BigEndian.Uint64(raw[44:52]),
-		Round: binary.BigEndian.Uint64(raw[52:60]),
+		Epoch:   binary.BigEndian.Uint64(raw[36:44]),
+		Height:  binary.BigEndian.Uint64(raw[44:52]),
+		Round:  binary.BigEndian.Uint64(raw[52:60]),
 		Signers: make([]IndexedVote, count),
 	}
 	copy(c.Network[:], raw[4:36])
@@ -225,9 +225,9 @@ func BuildExperimentalRoundTimeoutCertificate(
 	}
 	out := ExperimentalRoundTimeoutCertificate{
 		Network: parent.Network, Epoch: parent.ActiveEpoch,
-		Height: parent.Height+1, Round: round, Target: target,
+		Height: parent.Height + 1, Round: round, Target: target,
 		RosterRoot: parent.ActiveRosterRoot,
-		Signers: make([]IndexedVote, 0, len(votes)),
+		Signers:    make([]IndexedVote, 0, len(votes)),
 	}
 	for _, v := range votes {
 		index, ok := indices[string(v.PublicKey)]
