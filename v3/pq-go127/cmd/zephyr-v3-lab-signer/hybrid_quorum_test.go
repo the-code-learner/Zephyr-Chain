@@ -132,7 +132,7 @@ func TestV3HybridQuorumTLSChild(t *testing.T) {
 const (
 	// The TLS research frame is intentionally NOT a general HTTP server.
 	// Keep the headers separate from the bounded JSON request body.
-	maxHybridQuorumHeaderBytes = 16 << 10
+	maxHybridQuorumHeaderBytes     = 16 << 10
 	maxHybridQuorumHeaderLineBytes = 4 << 10
 )
 
