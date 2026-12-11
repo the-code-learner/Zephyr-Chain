@@ -169,6 +169,16 @@ jobs:
       - name: Vet V3 peer, consensus and genesis source
         run: go vet ./...
 
+      - name: Parse all V3 non-test Go source AST and reject classical signer P-256 or unsafe TLS
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -race -count=1 ./cmd/zephyr-v3-sourceguard -timeout=2m
+          go run ./cmd/zephyr-v3-sourceguard --root .
+
+      - name: V3 experimental TLS1.3 X25519 ML-KEM hybrid KEM and no-classical-fallback regression
+        run: go test -race -count=1 ./pqwire -run '^TestV3HybridTLS' -timeout=4m
+
       - name: Race-test all V3 ML-DSA cryptographic and CLI packages
         run: go test -race -count=1 ./... -timeout=8m
 
