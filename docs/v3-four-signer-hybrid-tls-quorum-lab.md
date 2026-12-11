@@ -37,9 +37,12 @@ plus 16 KiB. It also refuses request bodies with missing/zero
 `Content-Length`, oversized declared lengths, chunked transfer
 encoding, non-POST methods, non-HTTP/1.1 versions, and missing
 `Connection: close`. Malformed or oversized frames are closed before
-being dispatched to the disposable signer. These strict restrictions
-are **lab-only** hardening, not a general HTTPS parser or proof of
-independent operator authorization.
+being dispatched to the disposable signer. A real client test additionally negotiates genuine hybrid TLS, sends a
+rejected PREVOTE followed by a pipelined one-shot signer configuration
+in one connection, proves the connection closes after the first response,
+and configures the signer successfully only on a fresh TLS connection.
+These strict restrictions are **lab-only** hardening, not a general
+HTTPS parser or proof of independent operator authorization.
 
 The exact test sequence is:
 
