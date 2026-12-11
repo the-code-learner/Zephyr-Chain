@@ -66,6 +66,13 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_check_pr_release_closers.py' -v
           python3 scripts/check_pr_release_closers.py
 
+      - name: Require whole-tree V3 PQ no-classical signing and mainnet NO-GO source boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest -v scripts.test_audit_repo_security
+          python3 scripts/audit_repo_security.py --json-out "$RUNNER_TEMP/zephyr-source-policy-ci.json"
+
       - name: Validate Kaggle CPU workflow structure and exact test identities
         run: |
           ruby -e 'require "yaml"; YAML.parse_file(".github/workflows/kaggle-real-go-cpu.yml")'
