@@ -1,7 +1,6 @@
 package pqwire
 
 import (
-	"crypto/mldsa"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -183,6 +182,3 @@ func TestV3PeerSessionRejectsWrongExpectedRosterAndNilCache(t *testing.T) {
 	}
 }
 
-// Compile-time check that callers only need the FIPS204 Go standard library;
-// no V2 ECDSA private key, classical libp2p Noise signature, or fallbacks.
-var _ *mldsa.PrivateKey
