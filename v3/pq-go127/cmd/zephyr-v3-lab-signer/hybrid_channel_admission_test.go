@@ -18,6 +18,7 @@ import (
 // environment, NOT a trusted production genesis or independent operator.
 // The controller never possesses any validator's private voting key.
 var hybridQuorumAdmissionNetwork = [32]byte{0x76, 0x33, 0xa9, 0x51}
+
 const hybridQuorumAdmissionEpoch uint64 = 19
 const hybridQuorumAdmissionAck byte = 0xa1
 
@@ -175,7 +176,7 @@ func startHybridQuorumAdmission(t *testing.T, child hybridQuorumProcess, conn *t
 		t.Fatalf("responder signed an unknown or reused challenge: %v", err)
 	}
 	proofB := pqwire.ExperimentalPeerChannelAttestation{
-		Role: pqwire.ExperimentalPeerChannelResponder,
+		Role:      pqwire.ExperimentalPeerChannelResponder,
 		Signature: append([]byte(nil), wire[pqwire.ExperimentalPeerAnswerSize:]...),
 	}
 	proofA, err := pqwire.SignExperimentalPeerChannelOnVerifiedTLSClient(
@@ -193,8 +194,8 @@ func startHybridQuorumAdmission(t *testing.T, child hybridQuorumProcess, conn *t
 		t.Fatalf("mutual independent ML-DSA TLS role binding failed: %v", err)
 	}
 	transcript := hybridQuorumAdmissionTranscript{
-		request: append([]byte(nil), requestWire...),
-		answer: append([]byte(nil), wire[:pqwire.ExperimentalPeerAnswerSize]...),
+		request:        append([]byte(nil), requestWire...),
+		answer:         append([]byte(nil), wire[:pqwire.ExperimentalPeerAnswerSize]...),
 		requesterProof: append([]byte(nil), proofA.Signature...),
 		responderProof: append([]byte(nil), proofB.Signature...),
 	}
