@@ -1,0 +1,449 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"errors"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"sort"
+	"testing"
+	"time"
+
+	"github.com/zephyr-chain/zephyr-chain/v3/pq-go127/pqwire"
+)
+
+// ONLY a disposable classical x509 test server identity. The real peer
+// voting key in every independently launched child is FIPS204 ML-DSA65.
+// This classical signer may NEVER be moved to a production V3 .go file.
+func newHybridQuorumTestCertificate(t *testing.T) tls.Certificate {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(int64(os.Getpid())),
+		Subject: pkix.Name{CommonName: "zephyr-v3-lab-localhost"},
+		DNSNames: []string{"localhost"},
+		NotBefore: time.Now().Add(-time.Hour),
+		NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true, IsCA: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, pub, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: priv, Leaf: cert}
+}
+
+type hybridQuorumIdentity struct {
+	signerIdentity
+	TestCertDER []byte `json:"classical_test_cert_der"`
+}
+
+type hybridQuorumProcess struct {
+	id hybridQuorumIdentity
+	cmd *exec.Cmd
+	cancel context.CancelFunc
+}
+
+// A real FOURTH operating-system binary instance runs this test-child mode.
+// The child creates its OWN ML-DSA signing secret and TLS x509 TEST secret,
+// never sends either secret to the parent and refuses public/WAN listeners.
+func TestV3HybridQuorumTLSChild(t *testing.T) {
+	if os.Getenv("ZEPHYR_V3_HYBRID_QUORUM_CHILD") != "1" {
+		return
+	}
+	s, err := newLabSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := newHybridQuorumTestCertificate(t)
+	tlsCfg := &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		NextProtos: []string{pqwire.ExperimentalV3HybridALPN},
+	}
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", tlsCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	tcp, ok := listener.Addr().(*net.TCPAddr)
+	if !ok || !tcp.IP.IsLoopback() {
+		t.Fatal("lab signer attempted non-loopback TLS")
+	}
+	// A TLS downgrade must be refused by the server before ANY
+	// voting/signing HTTP handler becomes reachable.
+	existing := s.handlers()
+	h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.TLS == nil {
+			labFail(w)
+			return
+		}
+		if _, err := pqwire.ExperimentalV3HybridTLSExporter(*req.TLS); err != nil {
+			labFail(w)
+			return
+		}
+		existing.ServeHTTP(w, req)
+	})
+	srv := &http.Server{
+		Handler: h, ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout: 12 * time.Second, WriteTimeout: 12 * time.Second,
+		MaxHeaderBytes: 16 << 10,
+	}
+	hello := hybridQuorumIdentity{
+		signerIdentity: signerIdentity{
+			Addr: listener.Addr().String(), PublicKey: s.key.PublicKey().Bytes(),
+			PID: os.Getpid(), Production: false,
+		},
+		TestCertDER: cert.Certificate[0],
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(hello); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		t.Fatal(err)
+	}
+}
+
+func startHybridQuorumChild(t *testing.T) hybridQuorumProcess {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 135*time.Second)
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestV3HybridQuorumTLSChild$")
+	cmd.Env = append(os.Environ(), "ZEPHYR_V3_HYBRID_QUORUM_CHILD=1")
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	line, err := bufio.NewReader(io.LimitReader(pipe, 64<<10)).ReadBytes('\n')
+	var id hybridQuorumIdentity
+	if err != nil || json.Unmarshal(line, &id) != nil ||
+		id.PID <= 0 || id.PID == os.Getpid() || id.Production ||
+		len(id.PublicKey) != pqwire.PublicKeySize ||
+		len(id.TestCertDER) == 0 {
+		t.Fatalf("failed child signer bootstrap: %v %q stderr=%q", err, line, stderr.String())
+	}
+	host, _, err := net.SplitHostPort(id.Addr)
+	ip := net.ParseIP(host)
+	if err != nil || ip == nil || !ip.IsLoopback() ||
+		host != "127.0.0.1" {
+		t.Fatalf("hybrid signer child escaped numeric loopback: %s", id.Addr)
+	}
+	if _, err := x509.ParseCertificate(id.TestCertDER); err != nil {
+		t.Fatalf("child did not provide parseable disposable x509 test cert: %v", err)
+	}
+	return hybridQuorumProcess{id: id, cmd: cmd, cancel: cancel}
+}
+
+// Each call performs a REAL independent TLS1.3/X25519MLKEM768
+// handshake to the pinned numerical loopback address. The exact
+// per-PID classical TEST certificate is pinned via an offline local
+// parent/child startup pipe, NOT fetched from untrusted network HTTP.
+// HTTP/1.1 framing is written explicitly because the research-only
+// Zephyr ALPN is intentionally NOT "http/1.1" or "h2".
+func hybridQuorumPost(t *testing.T, child hybridQuorumProcess, path string, body any) (int, []byte) {
+	t.Helper()
+	cert, err := x509.ParseCertificate(child.id.TestCertDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(cert)
+	cfg, err := pqwire.NewExperimentalV3HybridTLSClientConfig("localhost", roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 7 * time.Second},
+		"tcp", child.id.Addr, cfg)
+	if err != nil {
+		t.Fatalf("hybrid TLS to independent signer PID %d failed: %v", child.id.PID, err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(13 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := pqwire.ValidateExperimentalV3HybridTLSClientSession(conn.ConnectionState()); err != nil {
+		t.Fatalf("signer PID %d accepted unpinned TLS or key-exchange downgrade: %v", child.id.PID, err)
+	}
+	payload, err := json.Marshal(body)
+	if err != nil || len(payload) > maxLabRequestBytes {
+		t.Fatalf("outbound hybrid quorum request exceeds test bounds: %v", err)
+	}
+	request, err := http.NewRequest(http.MethodPost,
+		"https://localhost"+path, bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Host = "localhost"
+	request.Header.Set("Content-Type", "application/json")
+	request.Close = true
+	if err := request.Write(conn); err != nil {
+		t.Fatalf("could not write HTTP frame over verified hybrid TLS: %v", err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), request)
+	if err != nil {
+		t.Fatalf("could not read signed vote over verified hybrid TLS: %v", err)
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxLabRequestBytes+1))
+	if err != nil || len(raw) > maxLabRequestBytes {
+		t.Fatalf("hybrid TLS signer sent oversized or unreadable response: %v", err)
+	}
+	return response.StatusCode, raw
+}
+
+func hybridQuorumPhase(t *testing.T, child hybridQuorumProcess, endpoint string, req phaseRequest) pqwire.Evidence {
+	t.Helper()
+	status, raw := hybridQuorumPost(t, child, endpoint, req)
+	if status != http.StatusOK {
+		t.Fatalf("hybrid signer PID %d refused expected %s at H1: %d %q",
+			child.id.PID, endpoint, status, raw)
+	}
+	var reply signedReply
+	if json.Unmarshal(raw, &reply) != nil {
+		t.Fatal("invalid TLS framed signed evidence")
+	}
+	evidence, err := pqwire.ParseBinary(reply.Evidence)
+	if err != nil || !bytes.Equal(evidence.PublicKey, child.id.PublicKey) {
+		t.Fatalf("hybrid signer PID %d did not use independently pinned FIPS204 key: %v", child.id.PID, err)
+	}
+	return evidence
+}
+
+func TestV3FourRealHybridTLSProcessesThreeOfFourExecutedTwoPhaseQCAndSIGKILL(t *testing.T) {
+	// Source-only experiment, NOT distributed physical hosts. Four OS PIDs
+	// own four DIFFERENT genuine FIPS204 ML-DSA private signing keys.
+	var children [4]hybridQuorumProcess
+	var roster [4]pqwire.Validator
+	pids := make(map[int]bool, 4)
+	keys := make(map[string]bool, 4)
+	for i := range children {
+		children[i] = startHybridQuorumChild(t)
+		c := children[i]
+		if pids[c.id.PID] || keys[string(c.id.PublicKey)] {
+			t.Fatal("two TLS signer identities reused a PID or ML-DSA private key")
+		}
+		pids[c.id.PID] = true
+		keys[string(c.id.PublicKey)] = true
+		roster[i] = pqwire.Validator{PublicKey: append([]byte(nil), c.id.PublicKey...), Power: 1}
+	}
+	network, chain := [32]byte{0x73, 0x33, 0xa1}, [32]byte{0x76, 0x53, 0x17}
+	accounts := make([]pqwire.ExperimentalAccount, 2)
+	for i := range accounts {
+		key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			t.Fatal(err)
+		}
+		accounts[i] = pqwire.ExperimentalAccount{
+			PublicKey: key.PublicKey().Bytes(), Balance: uint64(40 + i*20),
+		}
+	}
+	authorityKeys := make([]*mldsa.PrivateKey, 4)
+	for i := range authorityKeys {
+		var err error
+		authorityKeys[i], err = mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sort.Slice(authorityKeys, func(i, j int) bool {
+		return bytes.Compare(authorityKeys[i].PublicKey().Bytes(),
+			authorityKeys[j].PublicKey().Bytes()) < 0
+	})
+	council := make([][]byte, len(authorityKeys))
+	for i := range council {
+		council[i] = authorityKeys[i].PublicKey().Bytes()
+	}
+	manifest, err := pqwire.NewExperimentalGenesisManifest(
+		chain, network, [32]byte{0x21}, [32]byte{0x93}, accounts, roster[:], council,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestHash, err := manifest.Commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := pqwire.ExperimentalGenesisPin{
+		ChainID: chain, Network: network,
+		ManifestCommitment: manifestHash,
+		AuthorityCouncilRoot: manifest.AuthorityCouncilRoot,
+		ReleaseDigest: manifest.ReleaseDigest,
+		ProtocolPolicyDigest: manifest.ProtocolPolicyDigest,
+	}
+	genesisCert := pqwire.ExperimentalGenesisCertificate{Manifest: manifest}
+	for i := 0; i < 3; i++ {
+		a, err := pqwire.SignExperimentalGenesisApproval(authorityKeys[i], manifest, uint16(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		genesisCert.Approvals = append(genesisCert.Approvals, a)
+	}
+	genesis, genesisState, err := pqwire.VerifyPinnedExperimentalGenesis(
+		genesisCert, pin, council, roster[:], accounts,
+	)
+	if err != nil {
+		t.Fatalf("true ML-DSA 3/4 signed bootstrap fixture rejected: %v", err)
+	}
+	// Each independent PID computes its full pinned roster root ONCE;
+	// this is local test provisioning, NOT independent remote trust.
+	for _, child := range children {
+		status, raw := hybridQuorumPost(t, child, "/configure", signerConfig{
+			Network: network, Epoch: 0, Height: 1, Roster: roster[:],
+		})
+		var got struct {
+			RosterRoot [32]byte `json:"roster_root"`
+			Production bool `json:"production"`
+		}
+		if status != http.StatusOK || json.Unmarshal(raw, &got) != nil ||
+			got.Production || got.RosterRoot != genesis.ActiveRosterRoot {
+			t.Fatalf("hybrid TLS signer PID %d failed exact pinned roster: %d", child.id.PID, status)
+		}
+	}
+	bodyRoot, err := pqwire.ExperimentalTransfersRoot(network, 0, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := pqwire.ExperimentalBlockHeader{
+		Network: network, Epoch: 0, Height: 1,
+		ParentHash: genesis.BlockHash,
+		StateRoot: genesisState, TransfersRoot: bodyRoot,
+		RosterRoot: genesis.ActiveRosterRoot,
+	}
+	target, err := header.Commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := phaseRequest{Round: 2, Target: target}
+	if status, _ := hybridQuorumPost(t, children[0], "/precommit", intent); status == http.StatusOK {
+		t.Fatal("independent hybrid TLS signer PRECOMMITTED without any pinned PREVOTE QC")
+	}
+	// A genuine SIGKILL removes the 4th OS process; it cannot vote.
+	killed := children[3]
+	if err := killed.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = killed.cmd.Wait()
+	killed.cancel()
+	if conn, err := net.DialTimeout("tcp", killed.id.Addr, 200*time.Millisecond); err == nil {
+		conn.Close()
+		t.Fatal("SIGKILLed validator still accepted inbound TCP")
+	}
+	var prevotes []pqwire.Evidence
+	for _, child := range children[:3] {
+		e := hybridQuorumPhase(t, child, "/prevote", intent)
+		if e.VerifyCryptographic(network, 0, pqwire.PurposePrevote) != nil ||
+			e.Height != 1 || e.Round != 2 || e.Target != target {
+			t.Fatal("real hybrid TLS FIPS204 PREVOTE was not pinned to H1/R2")
+		}
+		prevotes = append(prevotes, e)
+	}
+	if _, err := pqwire.BuildExperimentalPhaseCertificate(
+		pqwire.PurposePrevote, network, 0, 1, 2, target,
+		genesis.ActiveRosterRoot, roster[:], prevotes[:2],
+	); err == nil {
+		t.Fatal("only 2/4 real hybrid TLS PREVOTEs produced falsely valid QC")
+	}
+	prevoteQC, err := pqwire.BuildExperimentalPhaseCertificate(
+		pqwire.PurposePrevote, network, 0, 1, 2, target,
+		genesis.ActiveRosterRoot, roster[:], prevotes,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qcBytes, err := prevoteQC.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := hybridQuorumPost(t, children[0], "/prevote",
+		phaseRequest{Round: 2, Target: [32]byte{0xff}}); status == http.StatusOK {
+		t.Fatal("live TLS signer double-signed competing H1/R2 PREVOTEs")
+	}
+	var precommits []pqwire.Evidence
+	for _, child := range children[:3] {
+		commitReq := intent
+		commitReq.PrevoteQC = qcBytes
+		e := hybridQuorumPhase(t, child, "/precommit", commitReq)
+		if e.VerifyCryptographic(network, 0, pqwire.PurposePrecommit) != nil {
+			t.Fatal("live hybrid TLS PRECOMMIT did not use distinct FIPS204 signature domain")
+		}
+		precommits = append(precommits, e)
+	}
+	if _, err := pqwire.BuildExperimentalPhaseCertificate(
+		pqwire.PurposePrecommit, network, 0, 1, 2, target,
+		genesis.ActiveRosterRoot, roster[:], precommits[:2],
+	); err == nil {
+		t.Fatal("only 2/4 real hybrid TLS PRECOMMIT signatures finalized")
+	}
+	commitQC, err := pqwire.BuildExperimentalPhaseCertificate(
+		pqwire.PurposePrecommit, network, 0, 1, 2, target,
+		genesis.ActiveRosterRoot, roster[:], precommits,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tip := genesis
+	tip.Height = 1
+	tip.BlockHash = target
+	proof := pqwire.ExperimentalPhaseOnlyExecutedBlock{
+		Header: header,
+		Phases: pqwire.ExperimentalTwoPhaseCommit{
+			PrevoteQC: prevoteQC, PrecommitQC: commitQC,
+		},
+	}
+	if err := pqwire.VerifyPinnedExperimentalPhaseOnlyExecutedChain(
+		genesis, genesisState, accounts, roster[:],
+		[]pqwire.ExperimentalPhaseOnlyExecutedBlock{proof},
+		tip, genesisState,
+	); err != nil {
+		t.Fatalf("genuine hybrid TLS 3/4 signed V3 executed H1 ancestry failed: %v", err)
+	}
+	// Deliberate hostile phase reflection and post-PRECOMMIT unlock.
+	bad := proof
+	bad.Phases.PrecommitQC = prevoteQC
+	if err := pqwire.VerifyPinnedExperimentalPhaseOnlyExecutedChain(
+		genesis, genesisState, accounts, roster[:],
+		[]pqwire.ExperimentalPhaseOnlyExecutedBlock{bad},
+		tip, genesisState,
+	); err == nil {
+		t.Fatal("authenticated TLS PREVOTE was reflected as a PRECOMMIT")
+	}
+	if status, _ := hybridQuorumPost(t, children[0], "/prevote",
+		phaseRequest{Round: 3, Target: [32]byte{0x44}}); status == http.StatusOK {
+		t.Fatal("live hybrid TLS signer unlocked conflicting precommitted H1")
+	}
+	t.Logf("V3 LOCAL TEST ONLY: 4 distinct PIDs / independent FIPS204 voting keys, TLS1.3 hybrid X25519MLKEM768, three real PREVOTE and PRECOMMIT signatures, H1 genesis-pinned executed QC, fourth SIGKILL, NO-GO")
+}
