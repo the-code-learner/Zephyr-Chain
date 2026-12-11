@@ -19,6 +19,20 @@ STOP+REVOKE all V2 signers/state mutations and demonstrate no dual-active
 operator network. This is an explicit P0 release blocker [#302](https://github.com/the-code-learner/Zephyr-Chain/issues/302);
 not a claim that the cutover has happened. **NO-GO.**
 
+
+**Protected-CI V3 gate (11 December 2026):** The repository's existing
+branch rule requires the aggregate `CI` check, but the previously separate
+path-filtered `V3 PQ ML-DSA-65 cryptographic core tests` workflow was *not*
+a required branch status. The `CI` aggregator now explicitly depends on a
+Go 1.27.4 V3-only `v3-pq` job (gofmt, vet, real ML-DSA race tests for all
+V3 packages, read-only verifier build). This fails closed on every PR,
+including changes outside `v3/`. The standalone bounded V3 fuzz and extended
+CodeQL workflows remain independently run and must still be inspected before
+merging security-critical V3 changes. CI success is *not* deployment, trusted
+remote signing, independently operated BFT or a mainnet GO. #284/#290/#302
+remain open.
+
+
 An additional research-only V3 verifier binds real ML-DSA signed
 scheduled-proposer identity to every phase-only executed ancestry block,
 starting from an independently pinned 3/4-council genesis, and enforces
