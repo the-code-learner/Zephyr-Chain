@@ -17,6 +17,22 @@ mainnet GO follows. [Evidence boundary](v3-pq-equivocation-evidence-boundary.md)
 · [#290](https://github.com/the-code-learner/Zephyr-Chain/issues/290)
 · [#327](https://github.com/the-code-learner/Zephyr-Chain/issues/327).
 
+## 11 December 2026 — distinct GitHub runner VMs: bounded signed V3 evidence
+
+P0 #327 Stage 1 partial implementation adds an opt-in V3-only workflow
+with FOUR distinct GitHub-hosted VM jobs that generate separate throwaway
+ML-DSA-65 keys, sign a shared PREVOTE and each reported Linux boot ID,
+then pass only PUBLIC signatures via Actions artifacts to a fifth
+verification job. The verifier checks 4 distinct keys/boot identifiers,
+exact source/run/attempt scope, real signed 3/4 ZPC3 PREVOTE quorum,
+2/4 refusal and hostile malformed/forged/replayed evidence. This proves
+**cryptographic interjob test evidence only**; no direct peer TLS,
+independently authenticated genesis, legitimate PRECOMMIT, full BFT
+execution, hardware-attested host/operator provenance, same-key
+antirollback restart or multi-provider network. Read
+[distinct-runner trust boundary](v3-github-four-runner-evidence-boundary.md).
+Mainnet remains **NO-GO**. V3 alone replaces V2 in future production.
+
 ## Critical-path update — 10 December 2026: post-quantum V3 before mainnet
 
 **Priority P0, release blocked:** V2 currently signs consensus/QCs, transactions,
