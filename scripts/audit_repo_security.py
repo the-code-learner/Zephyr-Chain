@@ -20,11 +20,11 @@ CLASSICAL_GO_IMPORT = re.compile(
     r'''(?m)^\s*(?:import\s+)?(?:(?:[A-Za-z_][A-Za-z_0-9]*|\.)\s+)?["'`]crypto/(?:ecdsa|elliptic|ed25519|rsa)["'`]'''
 )
 CLASSICAL_GO_USAGE = re.compile(
-    r'\b(?:ecdsa\.(?:Sign|Verify|GenerateKey)|elliptic\.P256\(|ed25519\.(?:Sign|Verify|GenerateKey))'
+    r'\b(?:ecdsa\.(?:Sign|Verify|GenerateKey)|elliptic\.P256\(|ecdh\.P256\(|ed25519\.(?:Sign|Verify|GenerateKey))'
 )
 UNVERIFIED_TLS = re.compile(r'\bInsecureSkipVerify\s*:\s*true\b')
 RISK_PATTERNS = {
-    "p256_mentions": re.compile(r'(?:\bP-256\b|\belliptic\.P256\(|namedCurve\s*:\s*["\x27]P-256)'),
+    "p256_mentions": re.compile(r'(?:\bP-256\b|\belliptic\.P256\(|\becdh\.P256\(|namedCurve\s*:\s*["\x27]P-256)'),
     "ed25519_mentions": re.compile(r'\bed25519\b'),
     "insecure_tls": re.compile(r'\bInsecureSkipVerify\s*:\s*true\b'),
     "http_url_literals": re.compile(r'http://'),

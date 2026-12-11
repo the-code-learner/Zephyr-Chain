@@ -25,7 +25,8 @@ already-required aggregate `CI` Go job additionally executes the entire
 tracked-checkout SHA-256 source-boundary inventory and its adversarial
 Python unit tests on **every PR**, not only the optional V2 Security
 Regression workflow. It fails closed if production V3 Go directly imports
-or invokes ECDSA/P-256, Ed25519 or RSA signing, turns off TLS verification,
+or invokes ECDSA/P-256, Ed25519 or RSA signing, uses explicit
+`ecdh.P256()` classical-only key exchange, turns off TLS verification,
 or removes required mainnet NO-GO / V2 launchgate markers. This is a
 repeatable *lexical* policy + inventory, **not** a semantic source audit,
 supply-chain proof, transitive dependency analysis, independent operator

@@ -73,6 +73,15 @@ class RepositoryBoundaryAuditTests(unittest.TestCase):
         self.write_files()
         self.assertTrue(any("classical signing" in v for v in self.scan()["policy_violations"]))
 
+    def test_explicit_classical_p256_ecdh_key_agreement_is_rejected_in_v3(self) -> None:
+        self.files["v3/pq-go127/pqwire/evidence.go"] += (
+            "func classicalHandshake() { _ = ecdh.P256() }\n"
+        )
+        self.write_files()
+        self.assertTrue(
+            any("classical signing" in v for v in self.scan()["policy_violations"])
+        )
+
     def test_v3_unverified_tls_is_rejected(self) -> None:
         self.files["v3/pq-go127/pqwire/evidence.go"] += "var unsafe = tls.Config{InsecureSkipVerify: true}\n"
         self.write_files()
