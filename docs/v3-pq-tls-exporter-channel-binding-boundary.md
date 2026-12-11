@@ -73,6 +73,13 @@ freshly negotiated second connection TLS exporter. Neither test
 success nor the challenge cache is a durable remote anti-rollback
 guarantee. This experiment runs only on localhost on ONE GitHub VM.
 
+A separate **real TLS1.3 negative handshake** uses a correctly
+validated classical X.509 test certificate but negotiates pure
+`X25519`, not `X25519MLKEM768`. The client-side live-`*tls.Conn`
+adapter MUST refuse both ML-DSA signing and dual-proof verification:
+successfully validating a classical certificate cannot waive the
+actual post-quantum key-agreement group.
+
 The mandatory branch-protected `CI` runs this separate-PID
 test twice with the Go1.27 race detector, in addition to the full
 Go1.27 V3 test suite. This closes a source-level gap between
