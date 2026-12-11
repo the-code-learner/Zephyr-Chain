@@ -107,13 +107,13 @@ func testHeightAdvanceSigner(t *testing.T, f testExecutedChainFixture) (
 		Parent: f.parent, ParentStateRoot: f.parentRoot,
 		ParentAccounts: f.accounts, ActiveRoster: f.rosterA,
 		Block: ExperimentalPhaseOnlyExecutedBlock{Header: b10.Signed.Header},
-		Tip: tip10, TipStateRoot: root10,
+		Tip:   tip10, TipStateRoot: root10,
 	}
 	p11 := ExperimentalFencedHeightEvidence{
 		Parent: tip10, ParentStateRoot: root10,
 		ParentAccounts: a10, ActiveRoster: f.rosterA,
 		Block: ExperimentalPhaseOnlyExecutedBlock{Header: b11.Signed.Header},
-		Tip: tip11, TipStateRoot: root11,
+		Tip:   tip11, TipStateRoot: root11,
 	}
 	j := &testHeightAdvanceJournal{
 		testFencedJournal: newTestFencedJournal(),
