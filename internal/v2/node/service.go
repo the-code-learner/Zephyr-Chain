@@ -55,7 +55,7 @@ type Service struct {
 	// This is NOT a durable journal or protection against key reuse/restart.
 	lastSignedHeight uint64
 	lastSignedHash   types.Hash
-	latest        *lightapi.Snapshot
+	latest           *lightapi.Snapshot
 }
 
 func NewService(runtime *Runtime, validators v2consensus.ValidatorSet, key *ecdsa.PrivateKey, transport *p2p.Node) (*Service, error) {
