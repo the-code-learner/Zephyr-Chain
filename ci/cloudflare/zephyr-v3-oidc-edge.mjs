@@ -47,17 +47,19 @@ async function verifyGithubOIDC(value) {
   if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' ||
       header.kid.length > 160 || !/^[A-Za-z0-9._-]+$/.test(header.kid) || !permittedClaims(claims, now)) throw Error('untrusted github claims');
   let response;
-  try { response = await fetch(JWKS_URL, { redirect: 'error', headers: { accept: 'application/json' } }); }
+  try { response = await fetch(JWKS_URL, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(6000), headers: { Accept: 'application/json' } }); }
   catch { throw Error('github jwks network-runtime'); }
-  if (!response.ok) throw Error('github jwks unavailable');
+  if (response.status !== 200 || response.redirected) throw Error('github jwks unavailable');
   let keys;
-  try { keys = (await response.json()).keys; }
+  try { const raw = await response.text();
+    if (!raw || raw.length > 65536) throw Error('jwks oversized');
+    keys = JSON.parse(raw).keys; }
   catch { throw Error('github jwks invalid-json-runtime'); }
   if (!Array.isArray(keys) || keys.length > 50) throw Error('invalid github jwks');
   const jwk = keys.find(k => k.kid === header.kid && k.kty === 'RSA' && (!k.use || k.use === 'sig') && (!k.alg || k.alg === 'RS256'));
   if (!jwk || typeof jwk.n !== 'string' || typeof jwk.e !== 'string') throw Error('no trusted github key');
   let key;
-  try { key = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: jwk.n, e: jwk.e, alg: 'RS256', ext: true },
+  try { key = await crypto.subtle.importKey('jwk', jwk,
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']); }
   catch { throw Error('github jwks key-import-runtime'); }
   const signedInput = new TextEncoder().encode(parts[0] + '.' + parts[1]);
