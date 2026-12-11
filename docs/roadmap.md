@@ -1,5 +1,22 @@
 # Zephyr Chain Roadmap
 
+## 11 December 2026 — V3 Byzantine evidence precursor (PR #328, CI pending)
+
+The V3-only `ZEV3` source-level FIPS204 ML-DSA-65 proof now detects
+**two conflicting targets signed by the same active validator** in one
+exact network/epoch/height/round and PROPOSAL/PREVOTE/PRECOMMIT role.
+The canonical fixed-width verifier refuses foreign keys and self-provided
+roster roots, requires independent roster trust, and rejects same-target,
+cross-round, cross-purpose and classical signature substitutions. A hostile
+4-validator fixture constructs two genuine but contradictory 3-of-4
+PRECOMMIT QCs with exactly two overlapping double-signers, then proves
+both cryptographic conflicts; removing one vote causes no-quorum refusal.
+These are malicious software-key fixtures, **not two finalized blocks**.
+No live safe BFT, slashing authority, custody, independent host proof or
+mainnet GO follows. [Evidence boundary](v3-pq-equivocation-evidence-boundary.md)
+· [#290](https://github.com/the-code-learner/Zephyr-Chain/issues/290)
+· [#327](https://github.com/the-code-learner/Zephyr-Chain/issues/327).
+
 ## Critical-path update — 10 December 2026: post-quantum V3 before mainnet
 
 **Priority P0, release blocked:** V2 currently signs consensus/QCs, transactions,

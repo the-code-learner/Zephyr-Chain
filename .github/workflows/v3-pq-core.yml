@@ -45,6 +45,8 @@ jobs:
         run: go vet ./...
       - name: Race-test real ML-DSA signatures, weighted quorum and P-256 downgrade refusal
         run: go test -race -count=2 ./... -timeout=8m
+      - name: V3 pinned real ML-DSA ZEV3 equivocation and cross-purpose refusal
+        run: go test -race -count=2 ./pqwire -run '^TestV3Equivocation' -timeout=4m
       - name: V3 mutual ML-DSA peer challenge (real signatures, replay/reflection/downgrade)
         run: go test -race -count=2 ./pqwire -run '^TestV3PeerIdentity' -timeout=4m
       - name: Bounded ZPH3/ZPA3 canonical post-quantum peer wire fuzz
