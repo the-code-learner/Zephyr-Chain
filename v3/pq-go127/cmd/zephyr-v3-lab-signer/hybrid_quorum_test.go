@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/mldsa"
+	"encoding/base64"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -61,9 +62,10 @@ type hybridQuorumIdentity struct {
 }
 
 type hybridQuorumProcess struct {
-	id     hybridQuorumIdentity
-	cmd    *exec.Cmd
-	cancel context.CancelFunc
+	id         hybridQuorumIdentity
+	cmd        *exec.Cmd
+	cancel     context.CancelFunc
+	controller *mldsa.PrivateKey // parent-owned, LAB-ONLY authorization key
 }
 
 // A real FOURTH operating-system binary instance runs this test-child mode.
@@ -77,6 +79,17 @@ func TestV3HybridQuorumTLSChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The separate admission key is pre-pinned at process creation, not
+	// accepted from untrusted TLS requests or a late /configure body.
+	controllerPub, err := base64.StdEncoding.DecodeString(
+		os.Getenv("ZEPHYR_V3_HYBRID_CONTROLLER_PUB_B64"))
+	if err != nil || len(controllerPub) != pqwire.PublicKeySize {
+		t.Fatal("invalid source-only admission controller public key")
+	}
+	if _, err := mldsa.NewPublicKey(mldsa.MLDSA65(), controllerPub); err != nil {
+		t.Fatal(err)
+	}
+	journal := pqwire.NewExperimentalPeerResponderMemoryJournal()
 	cert := newHybridQuorumTestCertificate(t)
 	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{cert},
@@ -125,7 +138,7 @@ func TestV3HybridQuorumTLSChild(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		go serveHybridQuorumTestFrame(conn, h)
+		go serveHybridQuorumTestFrame(conn, h, s, controllerPub, journal)
 	}
 }
 
@@ -178,7 +191,10 @@ func readHybridQuorumTestFrame(input io.Reader) (*http.Request, error) {
 // This never negotiates HTTP/1.1 ALPN as a cryptographic fallback;
 // it merely decodes ONE bounded HTTP/1.1-formatted frame inside the
 // already authenticated TLS1.3 hybrid transport, then closes it.
-func serveHybridQuorumTestFrame(raw net.Conn, handler http.Handler) {
+func serveHybridQuorumTestFrame(
+	raw net.Conn, handler http.Handler, s *signer, controllerPub []byte,
+	journal *pqwire.ExperimentalPeerResponderMemoryJournal,
+) {
 	defer raw.Close()
 	conn, ok := raw.(*tls.Conn)
 	if !ok {
@@ -192,6 +208,12 @@ func serveHybridQuorumTestFrame(raw net.Conn, handler http.Handler) {
 	}
 	state := conn.ConnectionState()
 	if _, err := pqwire.ExperimentalV3HybridTLSExporter(state); err != nil {
+		return
+	}
+	// Complete both independently signed FIPS204 peer-role attestations
+	// against THIS connection's hybrid TLS exporter BEFORE dispatching a
+	// single voting/configuration HTTP frame. No classical fallback path.
+	if hybridQuorumAuthorizeServer(conn, s, controllerPub, journal) != nil {
 		return
 	}
 	// This is an exact byte budget (body + headers), never
@@ -212,9 +234,16 @@ func serveHybridQuorumTestFrame(raw net.Conn, handler http.Handler) {
 
 func startHybridQuorumChild(t *testing.T) hybridQuorumProcess {
 	t.Helper()
+	controller, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 135*time.Second)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestV3HybridQuorumTLSChild$")
-	cmd.Env = append(os.Environ(), "ZEPHYR_V3_HYBRID_QUORUM_CHILD=1")
+	cmd.Env = append(os.Environ(),
+		"ZEPHYR_V3_HYBRID_QUORUM_CHILD=1",
+		"ZEPHYR_V3_HYBRID_CONTROLLER_PUB_B64="+base64.StdEncoding.EncodeToString(controller.PublicKey().Bytes()),
+	)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
@@ -248,7 +277,7 @@ func startHybridQuorumChild(t *testing.T) hybridQuorumProcess {
 	if _, err := x509.ParseCertificate(id.TestCertDER); err != nil {
 		t.Fatalf("child did not provide parseable disposable x509 test cert: %v", err)
 	}
-	return hybridQuorumProcess{id: id, cmd: cmd, cancel: cancel}
+	return hybridQuorumProcess{id: id, cmd: cmd, cancel: cancel, controller: controller}
 }
 
 // Each call performs a REAL independent TLS1.3/X25519MLKEM768
@@ -259,28 +288,8 @@ func startHybridQuorumChild(t *testing.T) hybridQuorumProcess {
 // Zephyr ALPN is intentionally NOT "http/1.1" or "h2".
 func hybridQuorumPost(t *testing.T, child hybridQuorumProcess, path string, body any) (int, []byte) {
 	t.Helper()
-	cert, err := x509.ParseCertificate(child.id.TestCertDER)
-	if err != nil {
-		t.Fatal(err)
-	}
-	roots := x509.NewCertPool()
-	roots.AddCert(cert)
-	cfg, err := pqwire.NewExperimentalV3HybridTLSClientConfig("localhost", roots)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 7 * time.Second},
-		"tcp", child.id.Addr, cfg)
-	if err != nil {
-		t.Fatalf("hybrid TLS to independent signer PID %d failed: %v", child.id.PID, err)
-	}
+	conn := openAuthorizedHybridQuorumSession(t, child)
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(13 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if err := pqwire.ValidateExperimentalV3HybridTLSClientSession(conn.ConnectionState()); err != nil {
-		t.Fatalf("signer PID %d accepted unpinned TLS or key-exchange downgrade: %v", child.id.PID, err)
-	}
 	payload, err := json.Marshal(body)
 	if err != nil || len(payload) > maxLabRequestBytes {
 		t.Fatalf("outbound hybrid quorum request exceeds test bounds: %v", err)
