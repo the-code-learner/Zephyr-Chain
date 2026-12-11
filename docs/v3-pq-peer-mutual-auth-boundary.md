@@ -43,6 +43,24 @@ Canonical parse→marshal is guaranteed. Full verification
 with pinned roster and real signature checks is mandatory
 after parsing, before any networking decision.
 
+## Additional bounded, race-safe in-process nonce consumption
+
+`NewExperimentalPeerSessionCache` is an optional **lab-only**
+request issuer and single-use answer verifier. It creates a signed
+random requester challenge locally, retains a **deep copy** of the
+exact signed bytes under a mutex (at most **32** outstanding challenges,
+TTL **up to two minutes**) and removes the expected signed challenge
+**atomically BEFORE performing response cryptographic verification**.
+Exactly **one** of multiple concurrent replayed responses can pass;
+a forged or wrong-roster answer consumes the challenge too, forcing
+an entirely fresh re-challenge. Expired challenges are rejected and
+pruned when new challenges are issued. The plaintext process heap is
+NOT a trusted permanent journal. A process restart, restored VM
+snapshot or malicious operator can reset the whole cache. Production
+must replace this with a globally nonrollbackable operator-identity
+session floor, authenticated TLS channel binding and correct incident
+handling. This improves local replay tests but does NOT satisfy #211.
+
 ## Integration test coverage
 
 Go 1.27.4 tests create four real, separate FIPS204 signing keys,
