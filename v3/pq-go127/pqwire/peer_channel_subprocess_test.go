@@ -413,3 +413,76 @@ func TestV3PeerChannelLiveTLSWrappersRejectMissingConn(t *testing.T) {
 		t.Fatalf("nil TLS server passed dual proof verification: %v", err)
 	}
 }
+
+// A fully verified x509 certificate is NOT enough: a caller may
+// accidentally negotiate pure/classical X25519. The live-connection
+// wrappers must inspect the ACTUAL negotiated key agreement and
+// refuse to produce even a valid ML-DSA channel signature in that case.
+// This is an intentionally classical-only NEGATIVE TLS test fixture.
+func TestV3PeerChannelTLSConnWrapperRejectsActualClassicalX25519Session(t *testing.T) {
+	cert, roots := v3HybridTLSLabCert(t)
+	listener, err := tls.Listen("tcp", "127.0.0.1:0",
+		v3HybridTLSServerConfig(cert, tls.X25519))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			done <- err
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		server, ok := conn.(*tls.Conn)
+		if !ok {
+			done <- ErrExperimentalPeerChannelBinding
+			return
+		}
+		done <- server.Handshake()
+	}()
+	classical := &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		ServerName:       "localhost",
+		RootCAs:          roots,
+		CurvePreferences: []tls.CurveID{tls.X25519},
+		NextProtos:       []string{ExperimentalV3HybridALPN},
+	}
+	client, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second},
+		"tcp", listener.Addr().String(), classical)
+	if err != nil {
+		t.Fatalf("classical TLS test fixture could not handshake: %v", err)
+	}
+	defer client.Close()
+	if state := client.ConnectionState(); state.Version != tls.VersionTLS13 ||
+		state.CurveID != tls.X25519 || len(state.VerifiedChains) == 0 {
+		t.Fatal("negative test did not establish the intended verified x509 classical-only TLS session")
+	}
+	p := testMakeExperimentalPeerPair(t)
+	peer := p.keys[1].PublicKey().Bytes()
+	if _, err := SignExperimentalPeerChannelOnVerifiedTLSClient(
+		client, p.keys[0], p.request, p.answer,
+		p.network, p.epoch, p.root, p.roster, peer,
+	); !errors.Is(err, ErrExperimentalPeerChannelBinding) {
+		t.Fatalf("signed an ML-DSA attestation on a classical-only TLS session: %v", err)
+	}
+	a := ExperimentalPeerChannelAttestation{Role: ExperimentalPeerChannelRequester}
+	b := ExperimentalPeerChannelAttestation{Role: ExperimentalPeerChannelResponder}
+	if err := VerifyPinnedExperimentalPeerChannelOnVerifiedTLSClient(
+		client, p.request, p.answer,
+		p.network, p.epoch, p.root, p.roster, peer, a, b,
+	); !errors.Is(err, ErrExperimentalPeerChannelBinding) {
+		t.Fatalf("accepted classical-only TLS as post-quantum channel: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("classical-only negative TLS server handshake: %v", err)
+		}
+	case <-time.After(7 * time.Second):
+		t.Fatal("classical-only negative TLS server timed out")
+	}
+}
