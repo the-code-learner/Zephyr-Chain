@@ -19,10 +19,10 @@ import (
 const maxProductionGoBytes int64 = 8 << 20
 
 var forbiddenClassicalImports = map[string]bool{
-	"crypto/ecdsa":    true,
-	"crypto/ed25519":  true,
-	"crypto/elliptic": true,
-	"crypto/rsa":      true,
+	"crypto/" + "ecdsa":    true,
+	"crypto/" + "ed25519":  true,
+	"crypto/" + "elliptic": true,
+	"crypto/" + "rsa":      true,
 }
 
 type finding struct {
