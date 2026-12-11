@@ -1,0 +1,133 @@
+name: V3 isolated Cloudflare WAN ingress with GitHub OIDC and public ML-DSA receipts
+
+on:
+  pull_request:
+    paths:
+      - 'ci/cloudflare/zephyr-v3-oidc-edge*'
+      - 'scripts/v3-gh-cloudflare-edge-receipt.sh'
+      - '.github/workflows/v3-cloudflare-edge-wan.yml'
+      - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
+      - 'docs/v3-cloudflare-runner-edge-boundary.md'
+  push:
+    branches: [main]
+    paths:
+      - 'ci/cloudflare/zephyr-v3-oidc-edge*'
+      - 'scripts/v3-gh-cloudflare-edge-receipt.sh'
+      - '.github/workflows/v3-cloudflare-edge-wan.yml'
+      - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: v3-cloudflare-oidc-edge${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local-worker-security:
+    name: Cloudflare V3-only isolated Worker OIDC adversarial unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Node built-in harness; real locally signed RSA JWT, no account credentials
+        run: node --test ci/cloudflare/zephyr-v3-oidc-edge.test.mjs
+      - name: Bash syntax
+        run: bash -n scripts/v3-gh-cloudflare-edge-receipt.sh
+
+  four-gh-to-cloudflare:
+    name: Real GitHub VM ${{ matrix.slot }} OIDC-authenticated WAN ML-DSA receipt
+    needs: local-worker-security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [0, 1, 2, 3]
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Sign on this VM with ephemeral local FIPS204 ML-DSA-65 key
+        working-directory: v3/pq-go127
+        env:
+          GH_SLOT: ${{ matrix.slot }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/evidence"
+          go run ./cmd/zephyr-v3-runner-evidence emit \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -slot "$GH_SLOT" -out "$GITHUB_WORKSPACE/evidence/validator-$GH_SLOT.json"
+      - name: Send only public signed receipt over real WAN to dedicated Cloudflare Worker
+        env:
+          GH_SLOT: ${{ matrix.slot }}
+        run: |
+          bash scripts/v3-gh-cloudflare-edge-receipt.sh \
+            "evidence/validator-$GH_SLOT.json" "evidence/edge-ack-$GH_SLOT.json"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v3-cloudflare-slot-${{ matrix.slot }}
+          path: evidence/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  independent-receipt-verification:
+    name: Fifth GH VM verifies four real ML-DSA receipts and four Cloudflare SHA256 acks
+    needs: four-gh-to-cloudflare
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: v3-cloudflare-slot-*
+          merge-multiple: true
+          path: evidence
+      - name: Cryptographically verify four source/run-bound authentic FIPS204 receipts and 3-of-4 prevote
+        working-directory: v3/pq-go127
+        run: |
+          go run ./cmd/zephyr-v3-runner-evidence verify \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -dir "$GITHUB_WORKSPACE/evidence" -out "$RUNNER_TEMP/v3-wan-source-report.json"
+      - name: Independently match each Cloudflare WAN receipt digest with its ML-DSA signed bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in 0 1 2 3; do
+            hash="$(sha256sum "evidence/validator-$i.json" | awk '{print $1}')"
+            jq -e --arg h "$hash" --arg sha "$GITHUB_SHA" \
+              --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --argjson slot "$i" '
+                .state=="ZEPHYR_V3_GITHUB_SIGNED_RECEIPT_TRANSPORTED" and
+                .receipt_sha256_hex==$h and .commit_sha==$sha and
+                .github_run_id==$run and .github_attempt==$attempt and .slot==$slot and
+                .mainnet_authorized==false and .executed_bft_finality_verified==false and
+                .verified_ml_dsa_by_worker==false and .direct_peer_hybrid_tls_verified==false and
+                .independent_provider_operators_verified==false and .durable_relay==false and .fly_enabled==false
+              ' "evidence/edge-ack-$i.json" >/dev/null
+          done
+          echo 'PASS: four separate GH runner VM ML-DSA receipts reached Cloudflare WAN via signed GH OIDC.'
+          echo 'NO direct peer-to-peer hybrid TLS, executed BFT finality, independent operators or trusted genesis.'
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-cloudflare-public-wan-evidence-report
+          path: ${{ runner.temp }}/v3-wan-source-report.json
+          if-no-files-found: error
+          retention-days: 7
