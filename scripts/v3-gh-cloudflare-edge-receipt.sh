@@ -57,7 +57,11 @@ status="$(curl --proto '=https' --max-time 35 -sS -o "$work/ack.json" -w '%{http
   -X POST -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' \
   --data-binary "@$input" "$endpoint")"
 unset jwt
-[[ "$status" == 200 ]] || { echo "Cloudflare V3 OIDC edge refused HTTP $status" >&2; exit 1; }
+[[ "$status" == 200 ]] || {
+  diagnostic="$(jq -r '.diagnostic_class // "UNCLASSIFIED"' "$work/ack.json" 2>/dev/null || echo "UNCLASSIFIED")"
+  echo "Cloudflare V3 OIDC edge refused HTTP $status; coarse reason $diagnostic" >&2
+  exit 1
+}
 digest="$(sha256sum "$input" | awk '{print $1}')"
 slot="$(jq -er '.slot' "$input")"
 jq -e --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
