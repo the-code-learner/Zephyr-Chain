@@ -50,7 +50,13 @@ exporter is sent through the pipe or network.
 The parent and child establish an actual TLS1.3
 `X25519MLKEM768` connection, verify the expected hybrid key exchange
 and research ALPN and independently compute their **own** TLS
-exporters. Over that live encrypted connection the child validates
+exporters. Dedicated source-level client/server wrappers take the
+actual `*tls.Conn` rather than a peer-supplied exporter, check the
+completed locally negotiated TLS1.3 hybrid session and derive the
+exporter internally. Client-role signing and verification also require
+a verified classical test x509 chain and expected DNS identity; server
+role verification authenticates the remote requester via pinned ML-DSA
+proofs, not an assumed client x509 certificate. Over that live encrypted connection the child validates
 the parent-signed canonical `ZPH3` request, atomically reserves its
 digest before signing `ZPA3`, and signs a responder-only FIPS204
 attestation over the full transcript and the CHILD'S TLS exporter.
@@ -82,10 +88,13 @@ The disposable test TLS certificate is short-lived, self-signed and
 CLASSICALLY authenticated using Ed25519. The public Cloudflare
 workers.dev HTTPS leaf/issuing CA were observed to rely on classical
 P-256; no provider-side WebPKI identity replacement is proven or
-deployed. The code accepts an exporter argument supplied by its caller;
-a real runtime must *enforce* that it was obtained locally from the
-correct verified TLS connection and that the verifier owns valid
-independently provisioned ML-DSA root/peer trust. Trusting pins
+deployed. The lower-level pure cryptographic source helper still accepts
+exporter bytes for unit testing, but the new role-specific TLS adapter
+requires a real local completed `*tls.Conn` and derives the exporter
+itself. A future runtime MUST guarantee all ZPH3/ZPA3 wire frames and
+both attestations travel on THAT connection, and MUST independently
+provision trusted genesis and ML-DSA roster pins. The classical test
+x509 chain is not a PQ WebPKI replacement. Trusting pins
 downloaded from an unauthenticated peer invalidates all claims.
 
 The two attestations are not a persistent nonce-use-once journal:

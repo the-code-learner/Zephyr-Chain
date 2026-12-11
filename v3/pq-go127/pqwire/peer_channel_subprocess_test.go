@@ -131,10 +131,6 @@ func experimentalChannelLabServeOne(
 	if validateExperimentalV3HybridKeyExchange(state) != nil {
 		return ErrExperimentalPeerChannelBinding
 	}
-	exporter, err := ExperimentalV3HybridTLSExporter(state)
-	if err != nil {
-		return err
-	}
 	dec := json.NewDecoder(io.LimitReader(conn, experimentalChannelLabMaxWireBytes))
 	dec.DisallowUnknownFields()
 	enc := json.NewEncoder(conn)
@@ -160,9 +156,9 @@ func experimentalChannelLabServeOne(
 		oldB := ExperimentalPeerChannelAttestation{
 			Role: ExperimentalPeerChannelResponder, Signature: in.ResponderProof,
 		}
-		if VerifyPinnedExperimentalPeerChannelAttestations(
-			request, answer, experimentalChannelLabNetwork(), experimentalChannelLabEpoch,
-			root, roster, responder.PublicKey().Bytes(), exporter, oldA, oldB,
+		if VerifyPinnedExperimentalPeerChannelOnHybridTLSServer(
+			conn, request, answer, experimentalChannelLabNetwork(), experimentalChannelLabEpoch,
+			root, roster, responder.PublicKey().Bytes(), oldA, oldB,
 		) == nil {
 			return errors.New("genuine previous ML-DSA channel signatures replayed on different TLS channel")
 		}
@@ -186,10 +182,10 @@ func experimentalChannelLabServeOne(
 	if err != nil {
 		return err
 	}
-	proofB, err := SignExperimentalPeerChannelAttestation(
-		responder, ExperimentalPeerChannelResponder, request, answer,
+	proofB, err := SignExperimentalPeerChannelOnHybridTLSServer(
+		conn, responder, request, answer,
 		experimentalChannelLabNetwork(), experimentalChannelLabEpoch, root,
-		roster, responder.PublicKey().Bytes(), exporter,
+		roster, responder.PublicKey().Bytes(),
 	)
 	if err != nil {
 		return err
@@ -213,9 +209,9 @@ func experimentalChannelLabServeOne(
 	proofA := ExperimentalPeerChannelAttestation{
 		Role: ExperimentalPeerChannelRequester, Signature: next.RequesterProof,
 	}
-	if err := VerifyPinnedExperimentalPeerChannelAttestations(
-		request, answer, experimentalChannelLabNetwork(), experimentalChannelLabEpoch,
-		root, roster, responder.PublicKey().Bytes(), exporter, proofA, proofB,
+	if err := VerifyPinnedExperimentalPeerChannelOnHybridTLSServer(
+		conn, request, answer, experimentalChannelLabNetwork(), experimentalChannelLabEpoch,
+		root, roster, responder.PublicKey().Bytes(), proofA, proofB,
 	); err != nil {
 		return err
 	}
@@ -331,10 +327,10 @@ func TestV3PeerChannelLiveTwoPIDTLS13HybridMLDSAAndCrossConnectionRelayRefusal(t
 	) != nil {
 		t.Fatal("live responder failed exact signed ZPH3/ZPA3 and nonce replay gate")
 	}
-	proofA, err := SignExperimentalPeerChannelAttestation(
-		requester, ExperimentalPeerChannelRequester, request, answer,
+	proofA, err := SignExperimentalPeerChannelOnVerifiedTLSClient(
+		first, requester, request, answer,
 		experimentalChannelLabNetwork(), experimentalChannelLabEpoch,
-		root, roster, child.PublicKey, firstExporter,
+		root, roster, child.PublicKey,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -342,9 +338,9 @@ func TestV3PeerChannelLiveTwoPIDTLS13HybridMLDSAAndCrossConnectionRelayRefusal(t
 	proofB := ExperimentalPeerChannelAttestation{
 		Role: ExperimentalPeerChannelResponder, Signature: response.ResponderProof,
 	}
-	if err := VerifyPinnedExperimentalPeerChannelAttestations(
-		request, answer, experimentalChannelLabNetwork(), experimentalChannelLabEpoch,
-		root, roster, child.PublicKey, firstExporter, proofA, proofB,
+	if err := VerifyPinnedExperimentalPeerChannelOnVerifiedTLSClient(
+		first, request, answer, experimentalChannelLabNetwork(), experimentalChannelLabEpoch,
+		root, roster, child.PublicKey, proofA, proofB,
 	); err != nil {
 		t.Fatalf("separate OS PID TLS exporter and ML-DSA responder proof mismatched: %v", err)
 	}
@@ -365,9 +361,9 @@ func TestV3PeerChannelLiveTwoPIDTLS13HybridMLDSAAndCrossConnectionRelayRefusal(t
 	if secondExporter == firstExporter {
 		t.Fatal("separate real TLS connections exported identical channel secrets")
 	}
-	if err := VerifyPinnedExperimentalPeerChannelAttestations(
-		request, answer, experimentalChannelLabNetwork(), experimentalChannelLabEpoch,
-		root, roster, child.PublicKey, secondExporter, proofA, proofB,
+	if err := VerifyPinnedExperimentalPeerChannelOnVerifiedTLSClient(
+		second, request, answer, experimentalChannelLabNetwork(), experimentalChannelLabEpoch,
+		root, roster, child.PublicKey, proofA, proofB,
 	); !errors.Is(err, ErrExperimentalPeerChannelBinding) {
 		t.Fatalf("cross-session relay accepted in requester PID: %v", err)
 	}
@@ -385,4 +381,35 @@ func TestV3PeerChannelLiveTwoPIDTLS13HybridMLDSAAndCrossConnectionRelayRefusal(t
 		t.Fatalf("responder PID did not refuse previous session's ML-DSA proofs: %v", err)
 	}
 	t.Logf("V3 research only: two genuine OS PIDs, different ML-DSA keys, live TLS1.3 X25519MLKEM768, BOTH distinct ML-DSA exporter proofs, real second TLS connection rejects old signatures; classical X509 TEST cert, no mainnet GO")
+}
+
+func TestV3PeerChannelLiveTLSWrappersRejectMissingConn(t *testing.T) {
+	p := testMakeExperimentalPeerPair(t)
+	peer := p.keys[1].PublicKey().Bytes()
+	if _, err := SignExperimentalPeerChannelOnVerifiedTLSClient(
+		nil, p.keys[0], p.request, p.answer,
+		p.network, p.epoch, p.root, p.roster, peer,
+	); !errors.Is(err, ErrExperimentalPeerChannelBinding) {
+		t.Fatalf("nil TLS client bypassed channel binding: %v", err)
+	}
+	if _, err := SignExperimentalPeerChannelOnHybridTLSServer(
+		nil, p.keys[1], p.request, p.answer,
+		p.network, p.epoch, p.root, p.roster, peer,
+	); !errors.Is(err, ErrExperimentalPeerChannelBinding) {
+		t.Fatalf("nil TLS server bypassed channel binding: %v", err)
+	}
+	a := ExperimentalPeerChannelAttestation{Role: ExperimentalPeerChannelRequester}
+	b := ExperimentalPeerChannelAttestation{Role: ExperimentalPeerChannelResponder}
+	if err := VerifyPinnedExperimentalPeerChannelOnVerifiedTLSClient(
+		nil, p.request, p.answer,
+		p.network, p.epoch, p.root, p.roster, peer, a, b,
+	); !errors.Is(err, ErrExperimentalPeerChannelBinding) {
+		t.Fatalf("nil TLS client passed dual proof verification: %v", err)
+	}
+	if err := VerifyPinnedExperimentalPeerChannelOnHybridTLSServer(
+		nil, p.request, p.answer,
+		p.network, p.epoch, p.root, p.roster, peer, a, b,
+	); !errors.Is(err, ErrExperimentalPeerChannelBinding) {
+		t.Fatalf("nil TLS server passed dual proof verification: %v", err)
+	}
 }
