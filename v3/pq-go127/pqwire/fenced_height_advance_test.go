@@ -6,7 +6,6 @@ import (
 	"crypto/mldsa"
 	"errors"
 	"math"
-	"sync"
 	"testing"
 )
 
