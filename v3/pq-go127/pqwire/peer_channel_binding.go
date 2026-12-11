@@ -14,20 +14,18 @@ var ErrExperimentalPeerChannelBinding = errors.New("unverified experimental V3 M
 // A requester's and responder's signatures use DIFFERENT ML-DSA contexts.
 type ExperimentalPeerChannelRole uint8
 
-const (
-	ExperimentalPeerChannelRequester ExperimentalPeerChannelRole = 1
-	ExperimentalPeerChannelResponder ExperimentalPeerChannelRole = 2
-	experimentalPeerChannelDomain = "zephyr/v3/peer-channel-binding-transcript/1"
-	experimentalPeerChannelRequesterContext = "zephyr/v3/peer-channel/requester/1"
-	experimentalPeerChannelResponderContext = "zephyr/v3/peer-channel/responder/1"
-)
+const ExperimentalPeerChannelRequester ExperimentalPeerChannelRole = 1
+const ExperimentalPeerChannelResponder ExperimentalPeerChannelRole = 2
+const experimentalPeerChannelDomain = "zephyr/v3/peer-channel-binding-transcript/1"
+const experimentalPeerChannelRequesterContext = "zephyr/v3/peer-channel/requester/1"
+const experimentalPeerChannelResponderContext = "zephyr/v3/peer-channel/responder/1"
 
 // ExperimentalPeerChannelAttestation contains one role-separated ML-DSA-65
 // signature on a digest binding both canonical ZPH3/ZPA3 signed messages
 // and the LOCAL TLS exporter. The secret exporter is NEVER serialized.
 // There is no network framing, nonce table, custody or deployed TLS here.
 type ExperimentalPeerChannelAttestation struct {
-	Role ExperimentalPeerChannelRole
+	Role      ExperimentalPeerChannelRole
 	Signature []byte
 }
 
