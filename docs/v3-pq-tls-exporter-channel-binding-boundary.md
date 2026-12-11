@@ -36,6 +36,45 @@ transcript with two genuine ML-DSA65 private keys and verifies the
 two role-separated attestations. It rejects a deliberately changed
 exporter, simulating a MITM relay to a different TLS session.
 
+## Real TLS-protected cross-process signed identity (independent OS key ownership)
+
+The additional `TestV3PeerChannelLiveTwoPIDTLS13HybridMLDSAAndCrossConnectionRelayRefusal`
+launches a **genuine separate Linux OS child PID** with a distinct
+ephemeral ML-DSA-65 private key held only in that PID; the parent test
+owns a separately generated ML-DSA-65 requester key. The only test
+bootstrap material crossing the inherited local process pipe is the
+child's PUBLIC ML-DSA key, its self-signed classical TEST TLS
+certificate and an IPv4 loopback endpoint. No ML-DSA private key or TLS
+exporter is sent through the pipe or network.
+
+The parent and child establish an actual TLS1.3
+`X25519MLKEM768` connection, verify the expected hybrid key exchange
+and research ALPN and independently compute their **own** TLS
+exporters. Over that live encrypted connection the child validates
+the parent-signed canonical `ZPH3` request, atomically reserves its
+digest before signing `ZPA3`, and signs a responder-only FIPS204
+attestation over the full transcript and the CHILD'S TLS exporter.
+The parent consumes its exact issued challenge, verifies the responder
+and channel attestation against its independently obtained TLS
+exporter, signs the requester role and sends that signature back.
+The child verifies BOTH signatures against its own exporter before
+acknowledging the mutual peer identity.
+
+A **second real TLS1.3 connection** is then established. Both the
+parent and the child must reject replay of the FIRST connection's
+otherwise valid signed transcript and dual attestation, using the
+freshly negotiated second connection TLS exporter. Neither test
+success nor the challenge cache is a durable remote anti-rollback
+guarantee. This experiment runs only on localhost on ONE GitHub VM.
+
+The mandatory branch-protected `CI` runs this separate-PID
+test twice with the Go1.27 race detector, in addition to the full
+Go1.27 V3 test suite. This closes a source-level gap between
+"in-memory post-handshake proof" and real child-to-parent socket
+interoperability. It is not a deployed secure WAN transport,
+independently authenticated genesis ceremony, physical operator
+decentralization or production WebPKI PQ identity. **NO-GO.**
+
 ## Limits
 
 **This is NOT quantum-safe public HTTPS server authentication.**

@@ -182,6 +182,35 @@ jobs:
       - name: V3 experimental dual-MLDSA peer transcript bound to genuine hybrid TLS exporter
         run: go test -race -count=1 ./pqwire -run '^TestV3PeerChannelBinding' -timeout=4m
 
+      - name: V3 two independent OS PIDs live hybrid TLS and dual ML-DSA exporter signatures
+        run: go test -race -count=2 ./pqwire -run '^TestV3PeerChannelLiveTwoPIDTLS13HybridMLDSAAndCrossConnectionRelayRefusal        run: go test -race -count=1 ./... -timeout=8m
+
+      - name: Build standalone V3 read-only genesis verification utility
+        run: go build ./cmd/zephyr-v3-verify
+
+  required-status:
+    name: CI
+    needs:
+      - go
+      - consensus-lab
+      - wallet
+      - v3-pq
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require CI jobs
+        env:
+          GO_RESULT: ${{ needs.go.result }}
+          CONSENSUS_RESULT: ${{ needs.consensus-lab.result }}
+          WALLET_RESULT: ${{ needs.wallet.result }}
+          V3_RESULT: ${{ needs.v3-pq.result }}
+        run: |
+          test "$GO_RESULT" = "success"
+          test "$CONSENSUS_RESULT" = "success"
+          test "$WALLET_RESULT" = "success"
+          test "$V3_RESULT" = "success"
+ -timeout=4m
+
       - name: Race-test all V3 ML-DSA cryptographic and CLI packages
         run: go test -race -count=1 ./... -timeout=8m
 
