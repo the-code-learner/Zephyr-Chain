@@ -49,6 +49,8 @@ jobs:
         run: go test -race -count=2 ./pqwire -run '^TestV3PeerIdentity' -timeout=4m
       - name: Bounded ZPH3/ZPA3 canonical post-quantum peer wire fuzz
         run: go test ./pqwire -run '^$' -fuzz '^FuzzV3PeerAuthWireCanonical$' -fuzztime=15s -parallel=2 -timeout=90s
+      - name: V3 race-safe use-once peer challenge consumption under concurrent replay
+        run: go test -race -count=2 ./pqwire -run '^TestV3PeerSession' -timeout=4m
       - name: Bounded canonical V3 wire fuzz corpus
         run: go test ./pqwire -run '^$' -fuzz '^FuzzV3WireCanonicalRoundTrip$' -fuzztime=15s -parallel=2 -timeout=90s
       - name: Bounded canonical indexed PQ certificate fuzz corpus
