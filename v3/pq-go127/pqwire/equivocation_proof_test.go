@@ -147,8 +147,8 @@ func TestV3EquivocationRefusesForeignRosterWrongSlotAndClassicalDowngrade(t *tes
 		t.Fatalf("two signatures of SAME target falsely classified as equivocation: %v", err)
 	}
 	for _, tc := range []struct {
-		name string
-		phase Purpose
+		name                 string
+		phase                Purpose
 		epoch, height, round uint64
 	}{
 		{"other phase", PurposePrevote, 7, 11, 3},
