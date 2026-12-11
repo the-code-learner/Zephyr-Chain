@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -20,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"syscall"
 	"testing"
 	"time"
 
@@ -324,6 +326,13 @@ func hybridQuorumPost(t *testing.T, child hybridQuorumProcess, path string, body
 	}
 	response, err := http.ReadResponse(bufio.NewReader(conn), request)
 	if err != nil {
+		// An intentionally REFUSED test-only endpoint may close the
+		// authenticated one-request TLS session without an HTTP frame.
+		// Report a non-success status, never a successful signature.
+		// Positive callers require StatusOK and will fail closed.
+		if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) {
+			return 0, nil
+		}
 		t.Fatalf("could not read signed vote over verified hybrid TLS: %v", err)
 	}
 	defer response.Body.Close()
