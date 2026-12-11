@@ -44,6 +44,24 @@ activation**. Even on cryptographic success its JSON output states
 `mainnet_authorized: false`. See [read-only CLI trust boundary](../../docs/v3-readonly-genesis-cli-boundary.md)
 and V2→V3 exclusive one-chain cutover P0 [#302](https://github.com/the-code-learner/Zephyr-Chain/issues/302).
 
+## Real multi-process experimental V3 TCP quorum (NOT production)
+
+`cmd/zephyr-v3-lab-signer` is a disposable standalone loopback-only
+V3 ML-DSA-65 signing daemon. The new Go1.27 race-tested integration
+launches FOUR distinct OS PIDs with four separate real software keys,
+configures a single H0 threshold-signed roster, kills one process,
+collects real TCP PREVOTE/PRECOMMIT signatures from the surviving 3/4,
+rejects fake/undersigned quorums, same-height equivocation and precommit
+without prevote QC, then verifies a genuine executed H1 ancestry.
+No V2 fallback, no production listening, no minting.
+**One GitHub runner is not four independent physical providers.**
+The localhost HTTP transport is unencrypted and bootstrapped by the
+same CI coordinator, NOT public trusted PQ TLS and NOT real BFT
+liveness or globally nonrollbackable custody. See [four-process V3
+lab security boundary](../../docs/v3-real-fourprocess-phase-lab-boundary.md)
+and P0 [#290](https://github.com/the-code-learner/Zephyr-Chain/issues/290).
+**MAINNET NO-GO.**
+
 ## Experimental indexed ML-DSA vote certificate
 
 `pqwire.VoteCertificate` now provides a deterministic, versioned `ZQC3`
