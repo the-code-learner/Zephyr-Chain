@@ -11,11 +11,11 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
-	"errors"
 	"io"
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"sort"
@@ -107,11 +107,6 @@ func TestV3HybridQuorumTLSChild(t *testing.T) {
 		}
 		existing.ServeHTTP(w, req)
 	})
-	srv := &http.Server{
-		Handler: h, ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 12 * time.Second, WriteTimeout: 12 * time.Second,
-		MaxHeaderBytes: 16 << 10,
-	}
 	hello := hybridQuorumIdentity{
 		signerIdentity: signerIdentity{
 			Addr: listener.Addr().String(), PublicKey: s.key.PublicKey().Bytes(),
@@ -122,9 +117,58 @@ func TestV3HybridQuorumTLSChild(t *testing.T) {
 	if err := json.NewEncoder(os.Stdout).Encode(hello); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		t.Fatal(err)
+	// net/http.Server deliberately does not implement a custom Zephyr ALPN.
+	// Use a single bounded HTTP/1.1 frame only AFTER accepting and checking
+	// the actual hybrid TLS connection; never disable/replace the ALPN.
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		go serveHybridQuorumTestFrame(conn, h)
 	}
+}
+
+// Research-only single-request adapter for Zephyr's nonstandard ALPN.
+// Go's normal net/http.Server does not serve arbitrary custom ALPNs.
+// This never negotiates HTTP/1.1 ALPN as a cryptographic fallback;
+// it merely decodes ONE bounded HTTP/1.1-formatted frame inside the
+// already authenticated TLS1.3 hybrid transport, then closes it.
+func serveHybridQuorumTestFrame(raw net.Conn, handler http.Handler) {
+	defer raw.Close()
+	conn, ok := raw.(*tls.Conn)
+	if !ok {
+		return
+	}
+	if err := conn.SetDeadline(time.Now().Add(13 * time.Second)); err != nil {
+		return
+	}
+	if err := conn.Handshake(); err != nil {
+		return
+	}
+	state := conn.ConnectionState()
+	if _, err := pqwire.ExperimentalV3HybridTLSExporter(state); err != nil {
+		return
+	}
+	// A malicious connection cannot hold arbitrary buffer/memory,
+	// trigger a second request or keep the frame open indefinitely.
+	reader := bufio.NewReader(io.LimitReader(conn, maxLabRequestBytes+16<<10))
+	request, err := http.ReadRequest(reader)
+	if err != nil {
+		return
+	}
+	defer request.Body.Close()
+	if request.ProtoMajor != 1 || request.ProtoMinor != 1 ||
+		request.Method != http.MethodPost || request.Close == false {
+		return
+	}
+	request.TLS = &state
+	responseRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(responseRecorder, request)
+	response := responseRecorder.Result()
+	defer response.Body.Close()
+	response.Close = true
+	_ = response.Write(conn)
 }
 
 func startHybridQuorumChild(t *testing.T) hybridQuorumProcess {
