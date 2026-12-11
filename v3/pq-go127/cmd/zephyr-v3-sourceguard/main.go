@@ -25,6 +25,21 @@ var forbiddenClassicalImports = map[string]bool{
 	"crypto/" + "rsa":      true,
 }
 
+// TLS groups outside the single explicitly approved V3 hybrid KEM are
+// source-policy violations. This is a conservative known-symbol ban,
+// NOT a full type/dataflow checker: the independently checked LIVE TLS
+// handshake must still insist on tls.X25519MLKEM768 with no fallback.
+var forbiddenTLSGroups = map[string]bool{
+	"CurveP256":          true,
+	"CurveP384":          true,
+	"CurveP521":          true,
+	"X25519":             true,
+	"SecP256r1MLKEM768":  true,
+	"SecP384r1MLKEM1024": true,
+	"MLKEM768":           true,
+	"MLKEM1024":          true,
+}
+
 type finding struct {
 	path   string
 	reason string
@@ -145,6 +160,9 @@ func inspectGo(name string, data []byte) []finding {
 			if pkg == "crypto/tls" && (n.Sel.Name == "VersionTLS10" || n.Sel.Name == "VersionTLS11" || n.Sel.Name == "VersionTLS12") {
 				out = append(out, finding{name, "explicit legacy TLS version reference"})
 			}
+			if pkg == "crypto/tls" && forbiddenTLSGroups[n.Sel.Name] {
+				out = append(out, finding{name, "classical or unapproved TLS key exchange group: " + n.Sel.Name})
+			}
 		case *ast.CallExpr:
 			switch fn := n.Fun.(type) {
 			case *ast.SelectorExpr:
@@ -166,6 +184,9 @@ func inspectGo(name string, data []byte) []finding {
 			}
 			if dotTLS && (n.Name == "VersionTLS10" || n.Name == "VersionTLS11" || n.Name == "VersionTLS12") {
 				out = append(out, finding{name, "dot-imported legacy TLS version"})
+			}
+			if dotTLS && forbiddenTLSGroups[n.Name] {
+				out = append(out, finding{name, "dot-imported classical or unapproved TLS key exchange group: " + n.Name})
 			}
 		}
 		return true
@@ -191,5 +212,5 @@ func main() {
 	if len(violations) > 0 {
 		os.Exit(1)
 	}
-	fmt.Println("V3 AST source policy PASS: non-test Go imported no classical signer/P-256, did not explicitly weaken TLS; mainnet NO-GO")
+	fmt.Println("V3 AST source policy PASS: no explicit classical signer, P-256, nonapproved TLS group or TLS downgrade in non-test Go; mainnet NO-GO")
 }

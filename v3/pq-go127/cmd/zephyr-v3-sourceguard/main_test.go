@@ -71,6 +71,22 @@ func TestV3ASTAllowsMLDSAAndX25519AndSafeTLS(t *testing.T) {
 	checkCase(t, "package x\n// import \"crypto/ecdsa\" and InsecureSkipVerify:true are COMMENTS\nconst example = `ecdsa.Sign and ecdh.P256()`\n", "")
 }
 
+func TestV3ASTRejectsClassicalOrUnapprovedTLSGroups(t *testing.T) {
+	cases := []string{
+		"package x\nimport t \"crypto/tls\"\nvar _=t.CurveP256\n",
+		"package x\nimport (\n hybrid /* comment */ `crypto/tls`\n)\nvar _=hybrid.SecP256r1MLKEM768\n",
+		"package x\nimport . \"crypto/tls\"\nvar _=CurveP384\n",
+		"package x\nimport t \"crypto/tls\"\nvar _=t.X25519\n",
+		"package x\nimport t \"crypto/tls\"\nvar _=t.MLKEM768\n",
+		"package x\nimport t \"crypto/tls\"\nvar _=t.SecP384r1MLKEM1024\n",
+	}
+	for _, src := range cases {
+		checkCase(t, src, "unapproved TLS key exchange group")
+	}
+	checkCase(t, "package x\nimport t \"crypto/tls\"\nvar _=t.X25519MLKEM768\n", "")
+	checkCase(t, "package x\n// t.CurveP256 and t.SecP256r1MLKEM768 appear in a COMMENT\nconst example=`tls.X25519`\n", "")
+}
+
 func TestV3ASTInvalidGoAndMissingSourceFailClosed(t *testing.T) {
 	checkCase(t, "package x\nfunc (\n", "invalid Go syntax")
 	_, err := scan(t.TempDir())

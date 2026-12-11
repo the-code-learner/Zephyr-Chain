@@ -65,6 +65,22 @@ deployment. TLS exporter binding and verified PQ server identity
 remain blocking #292/#284/#302; **NO-GO**.
 See [strict hybrid TLS research boundary](v3-hybrid-tls-research-boundary.md).
 
+**Additional explicit TLS group downgrade refusal (11 December 2026):**
+The protected Go AST sourceguard also rejects explicit
+`crypto/tls` selectors for **classical-only groups**
+(`CurveP256`, `CurveP384`, `CurveP521`, `X25519`), P-256
+or P-384 hybrid groups (`SecP256r1MLKEM768`,
+`SecP384r1MLKEM1024`) and currently unapproved standalone
+`MLKEM768`/`MLKEM1024`, whether reached through named aliases,
+raw-string imports or dot imports. The one tested research-only
+TLS group is `X25519MLKEM768`; additional negative fixture tests
+run under mandatory Go1.27 protected CI. This lexical/AST policy
+is NOT a complete dynamic group analysis, so each actual TLS
+connection must still enforce the exactly negotiated group in
+`ConnectionState.CurveID` (#313). It does not replace public P-256
+server certificates, trust anchors or production release gates.
+All mainnet release controls remain **NO-GO**.
+
 **Additional parsed Go AST V3 gate (11 December 2026):** A new
 Go-standard-library `go/parser` sourceguard runs inside the existing
 branch-protected `V3 PQ mandatory checks` job. It checks every non-test
