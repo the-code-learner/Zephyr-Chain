@@ -16,8 +16,8 @@ import (
 func testGHEvidence(t *testing.T) (challenge, []runnerReceipt) {
 	t.Helper()
 	c := challenge{
-		Commit: strings.Repeat("a1", 20),
-		RunID: "123456789",
+		Commit:  strings.Repeat("a1", 20),
+		RunID:   "123456789",
 		Attempt: "2",
 	}
 	receipts := make([]runnerReceipt, 4)
