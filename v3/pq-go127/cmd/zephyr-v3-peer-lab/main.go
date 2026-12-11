@@ -135,7 +135,6 @@ func labMember(roster []pqwire.Validator, pub []byte) bool {
 	return false
 }
 
-
 // validatePeerLabPinnedEndpoints refuses a destination that was not
 // preprovisioned against an exact enrolled ML-DSA key. Only canonical
 // numeric loopback TCP addresses are accepted. This one-host test
@@ -220,7 +219,7 @@ func (n *peerLabNode) routes() http.Handler {
 		n.pins = c
 		n.peerAddrs = endpoints
 		clear(n.configToken[:]) // Cannot replay the privileged local bootstrap token.
-		n.configured = true // No rollback, reconfigure or peer-pinned trust at runtime.
+		n.configured = true     // No rollback, reconfigure or peer-pinned trust at runtime.
 		peerLabReply(w, peerLabAccepted{Accepted: true, Production: false})
 	})
 	mux.HandleFunc("/challenge", func(w http.ResponseWriter, r *http.Request) {
@@ -470,7 +469,7 @@ func servePeerLab(l net.Listener, ready io.Writer) error {
 	}
 	if err := json.NewEncoder(ready).Encode(peerLabIdentity{
 		Addr: l.Addr().String(), PID: os.Getpid(),
-		PublicKey: n.key.PublicKey().Bytes(),
+		PublicKey:   n.key.PublicKey().Bytes(),
 		ConfigToken: append([]byte(nil), n.configToken[:]...), Production: false,
 	}); err != nil {
 		return err
