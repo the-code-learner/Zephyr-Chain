@@ -215,30 +215,12 @@ func TestV3PeerIdentityRejectsReplayReflectionAndClassicalDowngrade(t *testing.T
 			}
 			x.answer.ResponderSignature = vote.Signature
 		},
-		"genuine wrong validator signs answer": func(x *testPeerPair) {
-			forged, err := SignExperimentalPeerAnswer(
-				x.keys[2], x.request, x.network, x.epoch, x.root, x.roster,
-			)
-			if err == nil {
-				x.answer = forged
-			} else if !errors.Is(err, ErrExperimentalPeerAuth) {
-				t.Fatalf("unexpected wrong-peer response signing result: %v", err)
-			}
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			x := testClonePeerPair(prior)
 			modify(&x)
 			if err := x.verify(); !errors.Is(err, ErrExperimentalPeerAuth) {
-				if name != "genuine wrong validator signs answer" {
-					t.Fatalf("signer domain confusion accepted: %v", err)
-				}
-				// For wrong responder, SignExperimentalPeerAnswer must
-				// refuse BEFORE producing a signature. The original
-				// valid response must stay unchanged.
-				if err != nil {
-					t.Fatal(err)
-				}
+				t.Fatalf("cross-context signature accepted: %v", err)
 			}
 		})
 	}
@@ -280,6 +262,11 @@ func TestV3PeerIdentityRefusesUnsignedUnpinnedAndUnauthorizedRequests(t *testing
 		outsider, p.request, p.network, p.epoch, p.root, p.roster,
 	); !errors.Is(err, ErrExperimentalPeerAuth) {
 		t.Fatalf("unauthorized responder created a false peer proof: %v", err)
+	}
+	if _, err := SignExperimentalPeerAnswer(
+		p.keys[2], p.request, p.network, p.epoch, p.root, p.roster,
+	); !errors.Is(err, ErrExperimentalPeerAuth) {
+		t.Fatalf("different but valid committee member forged the specified responder: %v", err)
 	}
 	fake := p.request
 	fake.Signature = append([]byte(nil), p.request.Signature...)
