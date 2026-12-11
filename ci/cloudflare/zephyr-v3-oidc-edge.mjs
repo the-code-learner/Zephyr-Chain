@@ -6,7 +6,7 @@ const AUDIENCE = 'zephyr-v3-cloudflare-edge-receipt-v1';
 const REPOSITORY = 'the-code-learner/Zephyr-Chain';
 const REPO_ID = '1014484821';
 const OWNER_ID = '142033899';
-const WORKFLOW = REPOSITORY + '/.github/workflows/v3-four-runner-pq-evidence.yml@';
+const WORKFLOW = REPOSITORY + '/.github/workflows/v3-cloudflare-edge-wan.yml@';
 const PATH = '/_zephyr/v3/edge/v1/receipt';
 const MAX_RECEIPT_BYTES = 32768;
 const jsonHeaders = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
