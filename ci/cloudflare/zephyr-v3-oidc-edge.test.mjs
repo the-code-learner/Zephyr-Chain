@@ -50,6 +50,15 @@ test('different repo, workflow, audience, SHA, invalid signature and expired JWT
   const wrongKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
   assert.equal((await handle(post(receipt, jwt(claims, wrongKey)))).status, 401);
 });
+test('GitHub immutable repository subject and PR merge ref remain bound to workflow identity', async () => {
+  const ref = 'refs/pull/456/merge';
+  const c = { ...claims, event_name: 'pull_request', ref,
+    workflow_ref: 'the-code-learner/Zephyr-Chain/.github/workflows/v3-cloudflare-edge-wan.yml@' + ref,
+    sub: 'repo:the-code-learner@142033899/Zephyr-Chain@1014484821:pull_request' };
+  const response = await handle(post(receipt, jwt(c)));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).executed_bft_finality_verified, false);
+});
 test('malformed and oversized public receipts fail closed', async () => {
   assert.equal((await handle(post({ ...receipt, slot: 9 }))).status, 400);
   assert.equal((await handle(post({ ...receipt, production: true }))).status, 400);
