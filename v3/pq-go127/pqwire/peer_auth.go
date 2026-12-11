@@ -18,9 +18,9 @@ var ErrExperimentalPeerAuth = errors.New("unverified or replayed experimental V3
 const (
 	experimentalPeerRequestDomain = "zephyr/v3/peer-auth/request/1"
 	experimentalPeerAnswerDomain  = "zephyr/v3/peer-auth/answer/1"
-	ExperimentalPeerNonceSize    = 32
-	ExperimentalPeerRequestSize  = 4 + 32 + 8 + 32 + 2*PublicKeySize + ExperimentalPeerNonceSize + SignatureSize
-	ExperimentalPeerAnswerSize   = 4 + ExperimentalPeerRequestSize + ExperimentalPeerNonceSize + SignatureSize
+	ExperimentalPeerNonceSize     = 32
+	ExperimentalPeerRequestSize   = 4 + 32 + 8 + 32 + 2*PublicKeySize + ExperimentalPeerNonceSize + SignatureSize
+	ExperimentalPeerAnswerSize    = 4 + ExperimentalPeerRequestSize + ExperimentalPeerNonceSize + SignatureSize
 )
 
 var (
@@ -163,7 +163,7 @@ func NewExperimentalPeerRequest(
 		Network: network, Epoch: epoch, RosterRoot: expectedRosterRoot,
 		RequesterKey: append([]byte(nil), requester.PublicKey().Bytes()...),
 		ResponderKey: append([]byte(nil), expectedResponder...),
-		Signature: make([]byte, SignatureSize),
+		Signature:    make([]byte, SignatureSize),
 	}
 	if !experimentalPeerMember(roster, req.RequesterKey) ||
 		bytes.Equal(req.RequesterKey, req.ResponderKey) {
