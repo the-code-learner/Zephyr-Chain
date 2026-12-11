@@ -97,7 +97,14 @@ async function handle(request) {
   if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') return reply(415, 'ZEPHYR_V3_JSON_REQUIRED');
   let claims;
   try { claims = await verifyGithubOIDC(request.headers.get('authorization')); }
-  catch { return reply(401, 'ZEPHYR_V3_GITHUB_OIDC_REQUIRED'); }
+  catch (error) {
+    // Preproduction-only coarse diagnostic, never return claims/JWT/key bytes.
+    const msg = String(error?.message || '');
+    const diagnostic_class = msg.includes('claims') ? 'CLAIMS' :
+      msg.includes('jwks') || msg.includes('trusted github key') ? 'JWKS' :
+      msg.includes('signature') ? 'SIGNATURE' : 'AUTH_OR_RUNTIME';
+    return reply(401, 'ZEPHYR_V3_GITHUB_OIDC_REQUIRED', { diagnostic_class });
+  }
   let bytes, evidence;
   try { bytes = await boundedBody(request); evidence = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
   catch { return reply(400, 'ZEPHYR_V3_RECEIPT_REFUSED'); }
