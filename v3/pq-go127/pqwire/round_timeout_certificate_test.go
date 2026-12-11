@@ -2,7 +2,6 @@ package pqwire
 
 import (
 	"bytes"
-	"crypto/mldsa"
 	"errors"
 	"math"
 	"testing"
@@ -179,7 +178,6 @@ func TestV3TimeoutRejectsWrongParentKeysPowerRoleReplayAndMalformedWire(t *testi
 	); !errors.Is(err, ErrExperimentalRoundTimeout) {
 		t.Fatalf("genuine PREVOTE masqueraded as TIMEOUT: %v", err)
 	}
-	var _ *mldsa.PrivateKey
 	if _, err := ExperimentalRoundTimeoutTarget(f.parent, f.parentRoot, math.MaxUint64); !errors.Is(err, ErrExperimentalRoundTimeout) {
 		t.Fatal("unbounded timeout round accepted")
 	}
