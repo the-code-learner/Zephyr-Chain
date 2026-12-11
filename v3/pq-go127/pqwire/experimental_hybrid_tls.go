@@ -12,7 +12,7 @@ import (
 var ErrExperimentalV3HybridTLS = errors.New("V3 research-only TLS1.3 hybrid ML-KEM policy or identity verification failed")
 
 const (
-	ExperimentalV3HybridALPN     = "zephyr-v3-pq-peer-research/1"
+	ExperimentalV3HybridALPN       = "zephyr-v3-pq-peer-research/1"
 	experimentalV3TLSExporterLabel = "EXPORTER-zephyr-v3-mlkem768-peer-research-v1"
 )
 
