@@ -7,6 +7,25 @@ decentralized production network.
 
 ## Non-negotiable invariants
 
+## P0 exclusively active V3: V2 is decommissioned, not parallel
+
+Future Zephyr public production has **exactly one active protocol: V3**. V2
+P-256 node, wallet, consensus and old lab work remain **nonproduction only**
+until shut down or archived. Do not start a second V2 mainnet, enable
+concurrent V2/V3 block production/minting, reuse classical V2 signatures,
+automatically import unverified legacy state or negotiate a V2 fallback.
+Before V3 activation, independently verify ONE-WAY genesis/state semantics,
+STOP+REVOKE all V2 signers/state mutations and demonstrate no dual-active
+operator network. This is an explicit P0 release blocker [#302](https://github.com/the-code-learner/Zephyr-Chain/issues/302);
+not a claim that the cutover has happened. **NO-GO.**
+
+An additional research-only V3 verifier binds real ML-DSA signed
+scheduled-proposer identity to every phase-only executed ancestry block,
+starting from an independently pinned 3/4-council genesis, and enforces
+old→new committee proposer selection and council-key separation at H+1.
+It neither implements real BFT, independent custody, V3 runtime nor
+production cutover. See [V3 proposer/genesis boundary](v3-single-protocol-proposer-boundary.md).
+
 ## P0 cryptographic release block — V3 clean break
 
 **V2 classical-signature software is not an approved production cryptographic

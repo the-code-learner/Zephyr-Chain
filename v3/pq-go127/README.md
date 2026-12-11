@@ -12,6 +12,24 @@ verification, validator roster commitment and >2/3 weighted signer checks.
 Negative cases include unauthorized keys, corruption, threshold failure,
 round or network change and classical ECDSA P-256 length/downgrade attempts.
 
+## Single V3 production target and source-only proposer lineage
+
+**V3 will REPLACE V2; there is no plan for two active mainnets.**
+V2 P-256 is temporary, nonproduction lab/reference code only. A new
+opt-in `VerifyPinnedExperimentalV3OnlyChain` composes real 3/4 council
+ML-DSA-65-signed, independently pinned `ZGM3/ZGC3` genesis with
+executed old-roster→new-roster H+1 PREVOTE/PRECOMMIT QCs and separately
+verifies the `PurposeProposal` ML-DSA signature of the deterministic
+power-weighted, active-roster proposer at each round. It requires the
+externally pinned terminal block and executed account root, rejects
+old-committee proposal at the next epoch and forbids genesis authority
+key reuse by later validator rosters. **This is only offline signature
+and execution proof**: no live multi-host BFT runtime, fair/verified
+VRF, durable remote signer, public genesis, PQ wallet/TLS or production
+activation. See [V3-only proposer boundary](../../docs/v3-single-protocol-proposer-boundary.md)
+and cutover P0 [#302](https://github.com/the-code-learner/Zephyr-Chain/issues/302).
+**Mainnet NO-GO.**
+
 ## Experimental indexed ML-DSA vote certificate
 
 `pqwire.VoteCertificate` now provides a deterministic, versioned `ZQC3`
