@@ -41,8 +41,17 @@ type hybridVerifiedAdvanceRequest struct {
 	Proof pqwire.ExperimentalFencedHeightEvidence `json:"proof"`
 }
 
+type hybridVerifiedTimeoutRequest struct {
+	Round uint64 `json:"round"`
+}
+
+type hybridVerifiedEnterRoundRequest struct {
+	TimeoutQC []byte `json:"timeout_qc"`
+}
+
 type hybridVerifiedStatus struct {
 	Height           uint64   `json:"height"`
+	Round            uint64   `json:"round"`
 	Revision         uint64   `json:"revision"`
 	ParentBlockHash  [32]byte `json:"parent_block_hash"`
 	ParentStateRoot  [32]byte `json:"parent_state_root"`
@@ -63,6 +72,8 @@ type hybridVerifiedJournal struct {
 	accounts   []pqwire.ExperimentalAccount
 	roster     []pqwire.Validator
 	proposals  map[[2]uint64][32]byte
+	currentRound uint64 // test-only, volatile highwater; never durable custody
+	timeoutSigned bool  // no wall-clock/pacemaker enforcement
 }
 
 func cloneHybridAccounts(src []pqwire.ExperimentalAccount) []pqwire.ExperimentalAccount {
@@ -145,7 +156,8 @@ func (j *hybridVerifiedJournal) CompareAndSwapVerifiedCandidatePhase(
 		return errHybridVerified
 	}
 	current := j.entry
-	if !bytes.Equal(key, j.signerKey) ||
+	if candidate.Proposal.Round != j.currentRound ||
+		!bytes.Equal(key, j.signerKey) ||
 		current.Validate() != nil || next.Validate() != nil ||
 		!bytes.Equal(next.ValidatorPublicKey, j.signerKey) ||
 		current.Revision != revision || current.Digest != digest ||
@@ -247,6 +259,8 @@ func (j *hybridVerifiedJournal) CompareAndSwapVerifiedHeight(
 	j.parent, j.parentRoot = proof.Tip, root
 	j.accounts = cloneHybridAccounts(accounts)
 	j.proposals = make(map[[2]uint64][32]byte)
+	j.currentRound = 0
+	j.timeoutSigned = false
 	return nil
 }
 
@@ -256,7 +270,8 @@ func (j *hybridVerifiedJournal) signProposed(
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	h := req.Header
-	if !j.configured || req.Parent != j.parent ||
+	if !j.configured || req.Round != j.currentRound ||
+		req.Parent != j.parent ||
 		req.ParentStateRoot != j.parentRoot ||
 		h.Network != j.parent.Network ||
 		h.Epoch != j.parent.ActiveEpoch ||
@@ -303,11 +318,58 @@ func (j *hybridVerifiedJournal) signProposed(
 	)
 }
 
+
+// signTimeout allows a local disposable validator to attest its
+// currently active round WITHOUT pretending to prove a real timer,
+// a safe unlock or an actual Byzantine pacemaker. All requests
+// already passed mutual session-bound ML-DSA authorization.
+func (j *hybridVerifiedJournal) signTimeout(s *signer, round uint64) (pqwire.Evidence, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if !j.configured || j.currentRound != round ||
+		round == math.MaxUint64 || j.entry.State.Height != j.parent.Height+1 ||
+		j.parent.Height == math.MaxUint64 {
+		return pqwire.Evidence{}, errHybridVerified
+	}
+	target, err := pqwire.ExperimentalRoundTimeoutTarget(
+		j.parent, j.parentRoot, round,
+	)
+	if err != nil {
+		return pqwire.Evidence{}, errHybridVerified
+	}
+	// Mark the one local timeout intent before any signature.
+	j.timeoutSigned = true
+	return pqwire.SignExperimental(
+		s.key, pqwire.PurposeRoundTimeout, j.parent.Network,
+		j.parent.ActiveEpoch, j.parent.Height+1, round, target,
+	)
+}
+
+func (j *hybridVerifiedJournal) enterRound(qc pqwire.ExperimentalRoundTimeoutCertificate) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if !j.configured || j.currentRound == math.MaxUint64 ||
+		qc.Round != j.currentRound || qc.Height != j.entry.State.Height {
+		return errHybridVerified
+	}
+	// The signer checks its OWN parent, account root and roster, not
+	// any peer supplied trust pins, before adopting next round.
+	if pqwire.VerifyPinnedExperimentalRoundTimeoutCertificate(
+		qc, j.parent, j.parentRoot, j.roster,
+	) != nil {
+		return errHybridVerified
+	}
+	j.currentRound++
+	j.timeoutSigned = false
+	return nil
+}
+
 func (j *hybridVerifiedJournal) snapshot() hybridVerifiedStatus {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return hybridVerifiedStatus{
 		Height: j.entry.State.Height, Revision: j.entry.Revision,
+		Round: j.currentRound,
 		ParentBlockHash: j.parent.BlockHash, ParentStateRoot: j.parentRoot,
 		ActiveRosterRoot: j.parent.ActiveRosterRoot, Production: false,
 	}
@@ -370,9 +432,41 @@ func newHybridVerifiedHandler(s *signer) http.Handler {
 		j.configured = true
 		labJSON(w, hybridVerifiedStatus{
 			Height: genesis.State.Height, Revision: genesis.Revision,
+			Round: 0,
 			ParentBlockHash: req.Parent.BlockHash, ParentStateRoot: stateRoot,
 			ActiveRosterRoot: root, Production: false,
 		})
+	})
+	mux.HandleFunc("/verified/timeout", func(w http.ResponseWriter, r *http.Request) {
+		var req hybridVerifiedTimeoutRequest
+		if decodeLabRequest(w, r, &req) != nil {
+			labFail(w)
+			return
+		}
+		e, err := j.signTimeout(s, req.Round)
+		if err != nil {
+			labFail(w)
+			return
+		}
+		raw, err := e.MarshalBinary()
+		if err != nil {
+			labFail(w)
+			return
+		}
+		labJSON(w, signedReply{Evidence: raw})
+	})
+	mux.HandleFunc("/verified/enter-round", func(w http.ResponseWriter, r *http.Request) {
+		var req hybridVerifiedEnterRoundRequest
+		if decodeLabRequest(w, r, &req) != nil {
+			labFail(w)
+			return
+		}
+		qc, err := pqwire.ParseExperimentalRoundTimeoutCertificate(req.TimeoutQC)
+		if err != nil || j.enterRound(qc) != nil {
+			labFail(w)
+			return
+		}
+		labJSON(w, j.snapshot())
 	})
 	mux.HandleFunc("/verified/propose", func(w http.ResponseWriter, r *http.Request) {
 		var req hybridVerifiedProposalRequest
