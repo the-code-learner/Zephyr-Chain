@@ -90,6 +90,27 @@ never evicts within one PID and is **test-only**: it cannot prevent rollback,
 replicated signing or network relays. No remotely trusted monotonic backend,
 TLS channel binding, production identity or mainnet authorization exists.
 
+## Real local V3 FIPS204 peer identity wire experiment (NOT production)
+
+The disposable `cmd/zephyr-v3-peer-lab` launches two **genuinely
+distinct OS processes**, each holding its own ephemeral ML-DSA-65 key.
+Their real localhost TCP/HTTP exchanges carry canonical signed
+`ZPH3` challenges and independently signed `ZPA3` answers in both
+directions. The requesting PID consumes only its own outstanding nonce;
+the responding PID must atomically reserve the signed request digest
+**before signing**, and refuses repeated requests. Negative cases
+reject forged request/answer bytes, replayed legitimate messages,
+unconfigured peers, classical-length keys and any public listener.
+
+This is NOT mutually authenticated TLS or a secured WAN channel. Both
+processes run on **one GitHub VM**; a test coordinator supplies the
+research-only roster with no independently authenticated genesis.
+The plaintext loopback HTTP exchange is intentionally unsuitable for
+remote deployment. A network relay, VM rollback, replay across other
+PIDs, TLS leaf P-256 trust chain and absent remote key custody remain
+unresolved. See [peer-wire limits](../../docs/v3-real-peer-identity-wire-lab-boundary.md).
+**Mainnet NO-GO; V3 replaces V2, never a second production chain.**
+
 ## Experimental indexed ML-DSA vote certificate
 
 `pqwire.VoteCertificate` now provides a deterministic, versioned `ZQC3`
