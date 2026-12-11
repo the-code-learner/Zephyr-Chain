@@ -53,6 +53,16 @@ signer custody or public authenticated genesis exists yet. The evidence
 may be used by a **future** read-only watcher only after authenticated
 trust distribution and policy review.
 
+A separate hostile four-key test deliberately constructs TWO distinct
+cryptographically genuine 3-of-4 PRECOMMIT certificates over conflicting
+candidate hashes. Exactly two keys sign both targets; the remaining two
+keys each sign only one. The unavoidable certificate intersection yields
+TWO independently verifiable `ZEV3` proofs. Reducing either certificate
+to 2-of-4 signatures fails the quorum gate. These are malicious
+source-fixture signatures **without** a live protected validator signer:
+the test demonstrates quorum-intersection accountability, not that a
+correct BFT runtime can finalize both histories.
+
 The required GitHub Go 1.27 V3 CI runs real ML-DSA regression tests,
 including valid same-slot conflicts, independently pinned roster
 refusal, same-target non-conflicts, cross-role, cross-round and
