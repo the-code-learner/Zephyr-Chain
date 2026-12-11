@@ -30,6 +30,20 @@ activation. See [V3-only proposer boundary](../../docs/v3-single-protocol-propos
 and cutover P0 [#302](https://github.com/the-code-learner/Zephyr-Chain/issues/302).
 **Mainnet NO-GO.**
 
+## V3-only read-only genesis verification utility (no V2 runtime)
+
+The first executable V3-only cryptographic preflight now lives at
+`cmd/zephyr-v3-verify`: it reads an **out-of-band separately trusted**
+root-pin JSON, a public initial account/validator/council inventory and
+a canonical binary `ZGC3` certificate from **separate files**; it checks
+real ML-DSA-65 >2/3 council signatures, complete state/committee roots,
+exact chain/network/release/policy pins and strict bounded unique JSON.
+It has **no private key loading, network listener, consensus signer,
+transaction execution, V2/P-256 compatibility, minting or mainnet
+activation**. Even on cryptographic success its JSON output states
+`mainnet_authorized: false`. See [read-only CLI trust boundary](../../docs/v3-readonly-genesis-cli-boundary.md)
+and V2→V3 exclusive one-chain cutover P0 [#302](https://github.com/the-code-learner/Zephyr-Chain/issues/302).
+
 ## Experimental indexed ML-DSA vote certificate
 
 `pqwire.VoteCertificate` now provides a deterministic, versioned `ZQC3`
