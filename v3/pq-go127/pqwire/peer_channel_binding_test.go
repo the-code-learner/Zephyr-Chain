@@ -68,7 +68,7 @@ func TestV3PeerChannelBindingRejectsImpersonationWrongRosterAndEmptyExporter(t *
 	exporter := [32]byte{0x73, 0x50}
 	for _, attempt := range []struct {
 		index int
-		role ExperimentalPeerChannelRole
+		role  ExperimentalPeerChannelRole
 	}{
 		{1, ExperimentalPeerChannelRequester},
 		{0, ExperimentalPeerChannelResponder},
