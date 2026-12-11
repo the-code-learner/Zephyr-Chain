@@ -184,6 +184,25 @@ func TestV3TwoRealOSProcessMutualPeerIdentityWireAndReplayRefusal(t *testing.T) 
 	if status, _ := v3PeerPost(t, client, a, "/consume", peerLabWire{Wire: validAnswer}); status == http.StatusOK {
 		t.Fatal("valid response reused after uncertain / forged response burned nonce")
 	}
+	// A stale but GENUINELY signed B response for an older challenge
+	// MUST NOT be accepted under a newer active challenge, even when the
+	// older nonce still exists in the issuer's bounded in-memory cache.
+	abandoned := v3PeerWire(t, client, a, "/challenge", peerLabChallenge{ExpectedResponder: b.PublicKey})
+	abandonedAnswer := v3PeerWire(t, client, b, "/answer", peerLabWire{Wire: abandoned})
+	if status, _ := v3PeerPost(t, client, a, "/consume", peerLabWire{Wire: []byte{1, 2}}); status == http.StatusOK {
+		t.Fatal("malformed response was accepted for abandoned signed challenge")
+	}
+	active := v3PeerWire(t, client, a, "/challenge", peerLabChallenge{ExpectedResponder: b.PublicKey})
+	if bytes.Equal(active, abandoned) {
+		t.Fatal("new active challenge was not freshly signed")
+	}
+	activeAnswer := v3PeerWire(t, client, b, "/answer", peerLabWire{Wire: active})
+	if status, _ := v3PeerPost(t, client, a, "/consume", peerLabWire{Wire: abandonedAnswer}); status == http.StatusOK {
+		t.Fatal("old valid B signature consumed the newer locally active A challenge")
+	}
+	if status, _ := v3PeerPost(t, client, a, "/consume", peerLabWire{Wire: activeAnswer}); status == http.StatusOK {
+		t.Fatal("disputed current challenge was not burned after stale-response injection")
+	}
 	// Prove opposite direction, too: B holds its own ML-DSA challenger
 	// identity and A only signs when exact enrolled requester is genuine.
 	reverse := v3PeerWire(t, client, b, "/challenge", peerLabChallenge{ExpectedResponder: a.PublicKey})

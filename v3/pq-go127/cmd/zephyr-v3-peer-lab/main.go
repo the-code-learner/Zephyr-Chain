@@ -66,6 +66,7 @@ type peerLabNode struct {
 	pending         bool
 	dialing         bool
 	pendingExpected []byte
+	pendingWire     []byte // exact ONLY ACTIVE locally signed ZPH3, not any cache entry
 }
 
 func newPeerLabNode() (*peerLabNode, error) {
@@ -178,6 +179,7 @@ func (n *peerLabNode) routes() http.Handler {
 		}
 		n.pending = true
 		n.pendingExpected = append([]byte(nil), input.ExpectedResponder...)
+		n.pendingWire = append([]byte(nil), wire...)
 		peerLabReply(w, peerLabWire{Wire: wire})
 	})
 	// Unlike the coordinator-relayed /challenge and /answer test, /dial
@@ -223,6 +225,7 @@ func (n *peerLabNode) routes() http.Handler {
 		n.pending = true
 		n.dialing = true
 		n.pendingExpected = append([]byte(nil), input.ExpectedResponder...)
+		n.pendingWire = append([]byte(nil), wire...)
 		n.mu.Unlock()
 		// ALL uncertain network, parse or signing outcomes burn local
 		// challenge ownership. Never silently retry a signed nonce.
@@ -230,6 +233,7 @@ func (n *peerLabNode) routes() http.Handler {
 			n.mu.Lock()
 			n.pending, n.dialing = false, false
 			n.pendingExpected = nil
+			n.pendingWire = nil
 			n.mu.Unlock()
 		}()
 		body, err := json.Marshal(peerLabWire{Wire: wire})
@@ -277,7 +281,9 @@ func (n *peerLabNode) routes() http.Handler {
 		n.mu.Lock()
 		// Expected peer comes exclusively from our issued local request
 		// and saved network/roster pins, never from untrusted answer JSON.
-		valid := n.pending && n.dialing &&
+		returnedRequest, marshalErr := answer.Request.MarshalBinary()
+		valid := marshalErr == nil && bytes.Equal(returnedRequest, n.pendingWire) &&
+			n.pending && n.dialing &&
 			bytes.Equal(n.pendingExpected, input.ExpectedResponder) &&
 			n.cache.VerifyAndConsumeExperimentalPeerAnswer(
 				answer, n.pins.Network, n.pins.Epoch, n.pins.Root,
@@ -337,13 +343,23 @@ func (n *peerLabNode) routes() http.Handler {
 			return
 		}
 		expected := append([]byte(nil), n.pendingExpected...)
+		activeWire := append([]byte(nil), n.pendingWire...)
 		n.pending = false // Burn even if response decoding or verifying fails.
 		n.pendingExpected = nil
+		n.pendingWire = nil
 		answer, err := pqwire.ParseExperimentalPeerAnswer(input.Wire)
-		if err != nil || n.cache.VerifyAndConsumeExperimentalPeerAnswer(
-			answer, n.pins.Network, n.pins.Epoch, n.pins.Root,
-			n.pins.Roster, expected,
-		) != nil {
+		var signedRequest []byte
+		if err == nil {
+			signedRequest, err = answer.Request.MarshalBinary()
+		}
+		// The cache can still contain older locally issued signed requests:
+		// accept ONLY the exact currently active one, never an old nonce
+		// with the same otherwise-authorized responder key.
+		if err != nil || !bytes.Equal(signedRequest, activeWire) ||
+			n.cache.VerifyAndConsumeExperimentalPeerAnswer(
+				answer, n.pins.Network, n.pins.Epoch, n.pins.Root,
+				n.pins.Roster, expected,
+			) != nil {
 			peerLabRefuse(w)
 			return
 		}

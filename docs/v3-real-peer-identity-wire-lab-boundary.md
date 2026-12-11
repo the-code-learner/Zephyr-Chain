@@ -35,7 +35,7 @@ confidentiality or independently authenticated peer discovery:
   **memory-only** responder journal BEFORE signing the ZPA3 answer.
 - PID A verifies the exact **locally outstanding** challenge and both
   real ML-DSA signatures, consuming its issued nonce once.
-- A repeated signed ZPH3 request to B is refused; a replayed signed
+- The requesting PID additionally stores the **exact currently active signed request bytes** rather than accepting a response to any older, unexpired challenge in its bounded nonce cache. A valid stale signed response injected during a newer challenge is refused and burns the disputed current session. A repeated signed ZPH3 request to B is refused; a replayed signed
   ZPA3 response to A is refused. Rejected forged signed requests cannot
   burn a legitimate B-side reservation. A corrupted ZPA3 answer burns
   the A-side outstanding request, so subsequent legitimate replies to
