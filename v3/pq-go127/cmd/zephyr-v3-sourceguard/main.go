@@ -166,16 +166,28 @@ func inspectGo(name string, data []byte) []finding {
 		case *ast.CallExpr:
 			switch fn := n.Fun.(type) {
 			case *ast.SelectorExpr:
-				if fn.Sel.Name != "P256" {
+				id, ok := fn.X.(*ast.Ident)
+				if !ok {
 					break
 				}
-				id, ok := fn.X.(*ast.Ident)
-				if ok && imports[id.Name] == "crypto/ecdh" {
+				pkg := imports[id.Name]
+				if pkg == "crypto/ecdh" && fn.Sel.Name == "P256" {
 					out = append(out, finding{name, "explicit ECDH P-256 key agreement"})
+				}
+				// Even when a developer avoids banned symbolic constants,
+				// tls.CurveID(23), tls.CurveID(0x001d) or a dynamic
+				// CurveID conversion can reintroduce an unapproved group.
+				// Ban explicit TLS curve-id type conversions, not the
+				// CurveID TYPE used to declare a fixed approved allowlist.
+				if pkg == "crypto/tls" && fn.Sel.Name == "CurveID" {
+					out = append(out, finding{name, "explicit TLS CurveID conversion could bypass approved hybrid KEM"})
 				}
 			case *ast.Ident:
 				if fn.Name == "P256" && dotECDH {
 					out = append(out, finding{name, "dot-imported ECDH P-256 key agreement"})
+				}
+				if fn.Name == "CurveID" && dotTLS {
+					out = append(out, finding{name, "dot-imported TLS CurveID conversion could bypass approved hybrid KEM"})
 				}
 			}
 		case *ast.Ident:
@@ -212,5 +224,5 @@ func main() {
 	if len(violations) > 0 {
 		os.Exit(1)
 	}
-	fmt.Println("V3 AST source policy PASS: no explicit classical signer, P-256, nonapproved TLS group or TLS downgrade in non-test Go; mainnet NO-GO")
+	fmt.Println("V3 AST source policy PASS: no classical signer/P-256, explicit unapproved TLS group, dynamic CurveID conversion or TLS downgrade in non-test Go; mainnet NO-GO")
 }
