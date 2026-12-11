@@ -52,6 +52,22 @@ class RepositoryBoundaryAuditTests(unittest.TestCase):
         self.write_files()
         self.assertTrue(any("classical signing" in v for v in self.scan()["policy_violations"]))
 
+    def test_aliased_dot_blank_and_raw_classical_go_imports_are_rejected(self) -> None:
+        declarations = (
+            'import alias "crypto/ecdsa"',
+            'import _ "crypto/ed25519"',
+            'import . "crypto/elliptic"',
+            'import check `crypto/rsa`',
+        )
+        for declaration in declarations:
+            with self.subTest(declaration=declaration):
+                self.files["v3/pq-go127/pqwire/evidence.go"] = "package pqwire\n" + declaration + "\n"
+                self.write_files()
+                self.assertTrue(
+                    any("classical signing" in v for v in self.scan()["policy_violations"]),
+                    declaration,
+                )
+
     def test_classical_signer_function_in_v3_production_is_rejected(self) -> None:
         self.files["v3/pq-go127/pqwire/evidence.go"] += "func unsafe() { elliptic.P256() }\n"
         self.write_files()

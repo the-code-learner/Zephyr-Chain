@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 CLASSICAL_GO_IMPORT = re.compile(
-    r'(?m)^\s*(?:import\s+)?["\x27]crypto/(?:ecdsa|elliptic|ed25519|rsa)["\x27]'
+    r'''(?m)^\s*(?:import\s+)?(?:(?:[A-Za-z_][A-Za-z_0-9]*|\.)\s+)?["'`]crypto/(?:ecdsa|elliptic|ed25519|rsa)["'`]'''
 )
 CLASSICAL_GO_USAGE = re.compile(
     r'\b(?:ecdsa\.(?:Sign|Verify|GenerateKey)|elliptic\.P256\(|ed25519\.(?:Sign|Verify|GenerateKey))'
