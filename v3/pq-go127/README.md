@@ -19,6 +19,11 @@ provide strict bounded `ZPH3`/`ZPA3` source-only FIPS204 ML-DSA-65
 mutual challenge-response signatures, **two distinct signing contexts**,
 separately fresh 256-bit requester/responder nonces, exact network/epoch,
 independently pinned roster root and **both expected public keys**.
+An opt-in `ExperimentalPeerSessionCache` also tracks at most 32 locally
+issued signed challenges for up to two minutes and atomically burns
+one nonce before checking a response, so concurrent replays cannot pass
+twice **within one process**. This is ephemeral; VM rollback or restart
+still breaks replay safety. It is not a remote signing floor or HSM.
 The responder verifies the requester signature and identity BEFORE signing;
 the caller verifies the exact **outstanding** request and responder identity,
 rejecting stale nonce, old epoch, wrong committee, unexpected peer, forged
