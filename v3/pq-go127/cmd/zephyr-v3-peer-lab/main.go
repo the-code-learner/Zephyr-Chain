@@ -4,7 +4,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -23,17 +27,25 @@ var errUnsafePeerLab = errors.New("V3 disposable peer identity lab refused unsaf
 const peerLabMaxRequestBytes = 256 << 10
 
 type peerLabIdentity struct {
-	Addr       string
-	PID        int
-	PublicKey  []byte
-	Production bool
+	Addr        string
+	PID         int
+	PublicKey   []byte
+	ConfigToken []byte `json:"config_token,omitempty"` // Sent via child STDOUT, NEVER the HTTP /identity endpoint.
+	Production  bool
 }
 
 type peerLabConfig struct {
-	Network [32]byte
-	Epoch   uint64
-	Root    [32]byte
-	Roster  []pqwire.Validator
+	Network     [32]byte
+	Epoch       uint64
+	Root        [32]byte
+	Roster      []pqwire.Validator
+	PeerAddrs   []peerLabPinnedEndpoint
+	ConfigToken []byte // Lab parent's per-child one-time bearer, NOT a production trust store.
+}
+
+type peerLabPinnedEndpoint struct {
+	PublicKey []byte
+	Addr      string
 }
 
 type peerLabWire struct {
@@ -44,10 +56,10 @@ type peerLabChallenge struct {
 	ExpectedResponder []byte
 }
 
-// An explicitly addressed LOCAL peer connection: the initiator process
-// itself dials the responder's loopback TCP listener, never a public host.
+// Direct TCP destinations are NEVER accepted from an HTTP /dial caller.
+// Only a previously pinned, exact ML-DSA key can select an installed
+// endpoint. The caller cannot provide an address or URL.
 type peerLabDirectDial struct {
-	Addr              string
 	ExpectedResponder []byte
 }
 
@@ -59,6 +71,9 @@ type peerLabAccepted struct {
 type peerLabNode struct {
 	mu              sync.Mutex
 	key             *mldsa.PrivateKey
+	configToken     [32]byte
+	ownAddr         string
+	peerAddrs       map[string]string
 	pins            peerLabConfig
 	configured      bool
 	cache           *pqwire.ExperimentalPeerSessionCache
@@ -74,10 +89,14 @@ func newPeerLabNode() (*peerLabNode, error) {
 	if err != nil {
 		return nil, errUnsafePeerLab
 	}
-	return &peerLabNode{
+	n := &peerLabNode{
 		key: key, cache: pqwire.NewExperimentalPeerSessionCache(),
 		responder: pqwire.NewExperimentalPeerResponderMemoryJournal(),
-	}, nil
+	}
+	if _, err := rand.Read(n.configToken[:]); err != nil {
+		return nil, errUnsafePeerLab
+	}
+	return n, nil
 }
 
 func peerLabParse(w http.ResponseWriter, r *http.Request, dst any) error {
@@ -116,6 +135,46 @@ func labMember(roster []pqwire.Validator, pub []byte) bool {
 	return false
 }
 
+// validatePeerLabPinnedEndpoints refuses a destination that was not
+// preprovisioned against an exact enrolled ML-DSA key. Only canonical
+// numeric loopback TCP addresses are accepted. This one-host test
+// bootstrap is NOT an independent authenticated genesis.
+func validatePeerLabPinnedEndpoints(
+	c peerLabConfig, ownKey []byte, ownAddr string,
+) (map[string]string, error) {
+	if len(c.PeerAddrs) != len(c.Roster) {
+		return nil, errUnsafePeerLab
+	}
+	endpoints := make(map[string]string, len(c.PeerAddrs))
+	usedAddresses := make(map[string]struct{}, len(c.PeerAddrs))
+	for _, e := range c.PeerAddrs {
+		if !labMember(c.Roster, e.PublicKey) || len(e.PublicKey) != pqwire.PublicKeySize {
+			return nil, errUnsafePeerLab
+		}
+		host, portText, err := net.SplitHostPort(e.Addr)
+		ip := net.ParseIP(host)
+		port, portErr := strconv.Atoi(portText)
+		if err != nil || portErr != nil || ip == nil || !ip.IsLoopback() ||
+			port < 1 || port > 65535 ||
+			e.Addr != net.JoinHostPort(ip.String(), strconv.Itoa(port)) {
+			return nil, errUnsafePeerLab
+		}
+		key := string(e.PublicKey)
+		if _, ok := endpoints[key]; ok {
+			return nil, errUnsafePeerLab
+		}
+		if _, ok := usedAddresses[e.Addr]; ok {
+			return nil, errUnsafePeerLab
+		}
+		endpoints[key] = e.Addr
+		usedAddresses[e.Addr] = struct{}{}
+	}
+	if endpoints[string(ownKey)] != ownAddr {
+		return nil, errUnsafePeerLab
+	}
+	return endpoints, nil
+}
+
 // The locally installed pins come from a SINGLE UNTRUSTED TEST COORDINATOR.
 // Production must instead authenticate immutable genesis and roster ancestry.
 func (n *peerLabNode) routes() http.Handler {
@@ -135,7 +194,9 @@ func (n *peerLabNode) routes() http.Handler {
 		}
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		if n.configured || c.Network == ([32]byte{}) || c.Root == ([32]byte{}) {
+		if n.configured || c.Network == ([32]byte{}) || c.Root == ([32]byte{}) ||
+			len(c.ConfigToken) != len(n.configToken) ||
+			subtle.ConstantTimeCompare(c.ConfigToken, n.configToken[:]) != 1 {
 			peerLabRefuse(w)
 			return
 		}
@@ -144,11 +205,21 @@ func (n *peerLabNode) routes() http.Handler {
 			peerLabRefuse(w)
 			return
 		}
+		endpoints, err := validatePeerLabPinnedEndpoints(
+			c, n.key.PublicKey().Bytes(), n.ownAddr,
+		)
+		if err != nil {
+			peerLabRefuse(w)
+			return
+		}
 		for i := range c.Roster {
 			c.Roster[i].PublicKey = append([]byte(nil), c.Roster[i].PublicKey...)
 		}
+		c.ConfigToken = nil
 		n.pins = c
-		n.configured = true // No rollback, reconfigure or peer-pinned trust at runtime.
+		n.peerAddrs = endpoints
+		clear(n.configToken[:]) // Cannot replay the privileged local bootstrap token.
+		n.configured = true     // No rollback, reconfigure or peer-pinned trust at runtime.
 		peerLabReply(w, peerLabAccepted{Accepted: true, Production: false})
 	})
 	mux.HandleFunc("/challenge", func(w http.ResponseWriter, r *http.Request) {
@@ -193,14 +264,9 @@ func (n *peerLabNode) routes() http.Handler {
 			peerLabRefuse(w)
 			return
 		}
-		host, port, err := net.SplitHostPort(input.Addr)
-		ip := net.ParseIP(host)
-		if err != nil || ip == nil || !ip.IsLoopback() || port == "" {
-			peerLabRefuse(w)
-			return
-		}
 		n.mu.Lock()
-		if !n.configured || n.pending || n.dialing ||
+		targetAddr, pinned := n.peerAddrs[string(input.ExpectedResponder)]
+		if !n.configured || n.pending || n.dialing || !pinned ||
 			!labMember(n.pins.Roster, input.ExpectedResponder) ||
 			bytes.Equal(input.ExpectedResponder, n.key.PublicKey().Bytes()) {
 			n.mu.Unlock()
@@ -242,7 +308,7 @@ func (n *peerLabNode) routes() http.Handler {
 			return
 		}
 		outbound, err := http.NewRequestWithContext(
-			r.Context(), http.MethodPost, "http://"+input.Addr+"/answer",
+			r.Context(), http.MethodPost, "http://"+targetAddr+"/answer",
 			bytes.NewReader(body),
 		)
 		if err != nil {
@@ -250,9 +316,25 @@ func (n *peerLabNode) routes() http.Handler {
 			return
 		}
 		outbound.Header.Set("Content-Type", "application/json")
-		transport := &http.Transport{Proxy: nil} // No proxy or DNS resolution.
+		// Defense in depth: no proxy, redirect, alternate hostname, DNS
+		// lookup or second destination can leave the exact pre-pinned
+		// numeric loopback endpoint, even if a peer returns a 3xx.
+		transport := &http.Transport{
+			Proxy: nil,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if network != "tcp" || addr != targetAddr {
+					return nil, errUnsafePeerLab
+				}
+				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", targetAddr)
+			},
+		}
 		defer transport.CloseIdleConnections()
-		client := &http.Client{Timeout: 5 * time.Second, Transport: transport}
+		client := &http.Client{
+			Timeout: 5 * time.Second, Transport: transport,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 		response, err := client.Do(outbound)
 		if err != nil {
 			peerLabRefuse(w)
@@ -379,6 +461,7 @@ func servePeerLab(l net.Listener, ready io.Writer) error {
 	if err != nil {
 		return err
 	}
+	n.ownAddr = l.Addr().String()
 	s := &http.Server{
 		Handler: n.routes(), ReadHeaderTimeout: 4 * time.Second,
 		ReadTimeout: 7 * time.Second, WriteTimeout: 7 * time.Second,
@@ -386,7 +469,8 @@ func servePeerLab(l net.Listener, ready io.Writer) error {
 	}
 	if err := json.NewEncoder(ready).Encode(peerLabIdentity{
 		Addr: l.Addr().String(), PID: os.Getpid(),
-		PublicKey: n.key.PublicKey().Bytes(), Production: false,
+		PublicKey:   n.key.PublicKey().Bytes(),
+		ConfigToken: append([]byte(nil), n.configToken[:]...), Production: false,
 	}); err != nil {
 		return err
 	}

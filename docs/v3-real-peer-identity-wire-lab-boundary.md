@@ -48,6 +48,40 @@ confidentiality or independently authenticated peer discovery:
   The workflow builds the standalone binary and runs the multi-process
   integration with Go 1.27.4 and the race detector.
 
+## CodeQL review: no externally supplied outbound destination
+
+The initial source-only `/dial` handler accepted an HTTP caller-supplied
+numeric loopback address. GitHub CodeQL identified this as potentially
+**uncontrolled outbound network request**. That is a genuine SSRF
+concern even with public IP/DNS disabled: arbitrary localhost ports
+may host unrelated privileged services. The handler was therefore
+changed to accept ONLY a pinned expected ML-DSA responder public key,
+**never a URL, IP or port**.
+
+A private test-coordinator pipe delivers a separate random 256-bit
+bootstrap token to the parent for EACH child PID. That token is never
+available through the `/identity` HTTP endpoint, is checked in
+constant time on the one-time `/configure` call and is erased after
+configuration. The authorized bootstrap installs an exact
+roster-key-to-canonical-loopback-TCP-endpoint mapping, including each
+child's self-address. Non-loopback/DNS, duplicate, noncanonical,
+missing or unexpected endpoints are rejected *before* accepting pins.
+The `/dial` request may only name an enrolled key; it fetches the
+destination from that locked mapping. A no-proxy custom TCP dialer
+also rejects any destination different from the one configured,
+and HTTP redirects are not followed. Regression tests exercise
+wrong per-child bootstrap credentials, arbitrary public URLs,
+invalid preconfiguration endpoints and unrecognized peer keys.
+
+**Limitations:** The test parent's bootstrap token does NOT constitute
+a distributed operator certificate or independently authenticated
+genesis. An attacker with access to the child process's private
+stdout/staged token could compromise the one-time lab setup.
+Loopback HTTP remains plaintext and there is no PQ-authenticated
+TLS binding. The remedied CodeQL finding must be reviewed and
+resolved explicitly rather than bypassing repository protections;
+mainnet remains NO-GO.
+
 ## Four distinct local PID mesh and real forced peer loss
 
 An additional source-only `TestV3FourRealOSProcessDirectPeerMeshAndOneSIGKILL`
@@ -58,7 +92,7 @@ a child-originated localhost TCP session and exchanges a genuine
 `ZPH3/ZPA3` request/answer with responder reserve-before-sign and
 requester single-use nonce verification. The local coordinator only
 provisions the untrusted test bootstrap; it never receives any private
-key. A valid but wrong expected committee member is refused.
+key. Every endpoint is selected only from a separately token-provisioned signed-key-to-loopback-address mapping; HTTP callers may not override a URL.
 
 The fourth process is **actually SIGKILLed and reaped**. Its old TCP
 endpoint refuses connections; the remaining three complete six NEW

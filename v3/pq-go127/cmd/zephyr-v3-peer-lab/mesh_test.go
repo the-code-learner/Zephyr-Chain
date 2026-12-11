@@ -40,9 +40,16 @@ func TestV3FourRealOSProcessDirectPeerMeshAndOneSIGKILL(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := peerLabConfig{Network: network, Epoch: epoch, Root: root, Roster: roster}
+	for _, node := range nodes {
+		cfg.PeerAddrs = append(cfg.PeerAddrs, peerLabPinnedEndpoint{
+			PublicKey: append([]byte(nil), node.PublicKey...), Addr: node.Addr,
+		})
+	}
 	client := &http.Client{Timeout: 6 * time.Second}
 	for _, node := range nodes {
-		status, raw := v3PeerPost(t, client, node, "/configure", cfg)
+		bootstrap := cfg
+		bootstrap.ConfigToken = append([]byte(nil), node.ConfigToken...)
+		status, raw := v3PeerPost(t, client, node, "/configure", bootstrap)
 		if status != http.StatusOK {
 			t.Fatalf("real V3 PID %d refused expected one-time roster: %s", node.PID, raw)
 		}
@@ -56,19 +63,21 @@ func TestV3FourRealOSProcessDirectPeerMeshAndOneSIGKILL(t *testing.T) {
 				continue
 			}
 			status, raw := v3PeerPost(t, client, nodes[i], "/dial", peerLabDirectDial{
-				Addr: nodes[j].Addr, ExpectedResponder: nodes[j].PublicKey,
+				ExpectedResponder: nodes[j].PublicKey,
 			})
 			if status != http.StatusOK {
 				t.Fatalf("V3 4-process direct peer edge %d->%d rejected: %s", i, j, raw)
 			}
 		}
 	}
-	// A genuine authorized *different* responder cannot substitute itself
-	// for the expected peer at an otherwise valid loopback TCP address.
-	if status, _ := v3PeerPost(t, client, nodes[0], "/dial", peerLabDirectDial{
+	// Unknown fields cannot override a pinned key's authorized destination.
+	if status, _ := v3PeerPost(t, client, nodes[0], "/dial", struct {
+		Addr              string
+		ExpectedResponder []byte
+	}{
 		Addr: nodes[1].Addr, ExpectedResponder: nodes[2].PublicKey,
 	}); status == http.StatusOK {
-		t.Fatal("signed key identity from member B was accepted as member C")
+		t.Fatal("caller-supplied URL overrode authorized ML-DSA peer pin")
 	}
 	// SIGKILL the actual fourth Linux process, and REAP it. Its old
 	// endpoint cannot be impersonated by any surviving member.
@@ -86,7 +95,7 @@ func TestV3FourRealOSProcessDirectPeerMeshAndOneSIGKILL(t *testing.T) {
 				continue
 			}
 			status, raw := v3PeerPost(t, client, nodes[i], "/dial", peerLabDirectDial{
-				Addr: nodes[j].Addr, ExpectedResponder: nodes[j].PublicKey,
+				ExpectedResponder: nodes[j].PublicKey,
 			})
 			if status != http.StatusOK {
 				t.Fatalf("surviving peer %d->%d failed post-SIGKILL identity: %s", i, j, raw)
@@ -96,7 +105,7 @@ func TestV3FourRealOSProcessDirectPeerMeshAndOneSIGKILL(t *testing.T) {
 	// No network peer can magically become the killed identity just by
 	// supplying its old pinned public key: the live peer must sign as D.
 	if status, _ := v3PeerPost(t, client, nodes[0], "/dial", peerLabDirectDial{
-		Addr: nodes[1].Addr, ExpectedResponder: nodes[3].PublicKey,
+		ExpectedResponder: nodes[3].PublicKey,
 	}); status == http.StatusOK {
 		t.Fatal("surviving key impersonated the SIGKILLed V3 validator identity")
 	}
