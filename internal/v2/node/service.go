@@ -26,7 +26,7 @@ var (
 	ErrNotProposer     = errors.New("node is not the scheduled v2 proposer")
 	ErrNoQuorum        = errors.New("v2 proposal did not collect 2/3+ voting power")
 	ErrProposalState   = errors.New("v2 proposal does not match local execution")
-	ErrDoubleVote      = errors.New("refusing conflicting vote for same v2 height/round")
+	ErrDoubleVote      = errors.New("refusing conflicting or stale vote for same v2 height across rounds")
 	ErrMempoolConflict = errors.New("v2 mempool object conflict")
 	ErrNoSnapshot      = errors.New("no finalized v2 snapshot available")
 )
@@ -50,7 +50,12 @@ type Service struct {
 	mempoolInputs map[types.ObjectID]types.Hash
 	imports       map[uint32][]ReceiptImport
 	votes         map[voteSlot]v2consensus.Vote
-	latest        *lightapi.Snapshot
+	// In-memory defence for the ephemeral NewService lab path: never endorse
+	// different header hashes at one height merely because the round changed.
+	// This is NOT a durable journal or protection against key reuse/restart.
+	lastSignedHeight uint64
+	lastSignedHash   types.Hash
+	latest           *lightapi.Snapshot
 }
 
 func NewService(runtime *Runtime, validators v2consensus.ValidatorSet, key *ecdsa.PrivateKey, transport *p2p.Node) (*Service, error) {
@@ -212,11 +217,25 @@ func (s *Service) Propose(ctx context.Context) (lightapi.Snapshot, error) {
 		s.mu.Unlock()
 		return lightapi.Snapshot{}, err
 	}
+	// Reserve even for the unprotected ephemeral lab constructor BEFORE
+	// signing a proposal. A later self-vote check is too late: a
+	// conflicting signed proposal would already have left this key.
+	target := v2consensus.HeaderConsensusHash(candidate.Header)
+	if err := s.checkInMemorySigningTargetLocked(height, target); err != nil {
+		s.mu.Unlock()
+		return lightapi.Snapshot{}, err
+	}
+	// The guarded path authorizes the nonrollbackable (local) journal
+	// first. A rejected conflicting attempt cannot poison the local cache.
 	if s.signingGuard != nil {
-		if err := s.signingGuard.Authorize(s.Runtime.Network, localID, height, round, v2consensus.HeaderConsensusHash(candidate.Header)); err != nil {
+		if err := s.signingGuard.Authorize(s.Runtime.Network, localID, height, round, target); err != nil {
 			s.mu.Unlock()
 			return lightapi.Snapshot{}, err
 		}
+	}
+	if err := s.reserveInMemorySigningTargetLocked(height, target); err != nil {
+		s.mu.Unlock()
+		return lightapi.Snapshot{}, err
 	}
 	proposal, err := v2consensus.SignProposal(s.Key, candidate.Header, round)
 	if err != nil {
@@ -329,12 +348,51 @@ func (s *Service) handleCommitLocked(message ConsensusMessage) ([]byte, error) {
 	return []byte{1}, nil
 }
 
+// reserveInMemorySigningTargetLocked is a conservative in-process
+// reserve-BEFORE-sign barrier shared by proposals and votes. Caller holds
+// s.mu. It deliberately refuses same-height cross-round unlocking because
+// this educational runtime has no proven BFT unlock certificate.
+// It is NOT durable, antirollback, HSM or multi-process key custody.
+// checkInMemorySigningTargetLocked is a non-mutating authorization
+// precondition shared by proposal and vote paths. Caller holds s.mu.
+func (s *Service) checkInMemorySigningTargetLocked(height uint64, target types.Hash) error {
+	if s.Runtime == nil || height == 0 || s.Runtime.Height == ^uint64(0) ||
+		height != s.Runtime.Height+1 || types.IsZero32([32]byte(target)) {
+		return ErrDoubleVote
+	}
+	// Never sign a lower height after a higher locally reserved height,
+	// even if a caller rolls back the in-memory execution height.
+	if s.lastSignedHeight > height ||
+		(s.lastSignedHeight == height && s.lastSignedHash != target) {
+		return ErrDoubleVote
+	}
+	return nil
+}
+
+// reserveInMemorySigningTargetLocked is the final local pre-sign
+// barrier. For a protected signer the durable guard MUST authorize
+// first; for lab-only NewService this is its sole local defence.
+func (s *Service) reserveInMemorySigningTargetLocked(height uint64, target types.Hash) error {
+	if err := s.checkInMemorySigningTargetLocked(height, target); err != nil {
+		return err
+	}
+	s.lastSignedHeight = height
+	s.lastSignedHash = target
+	return nil
+}
+
 func (s *Service) signVoteLocked(proposal v2consensus.Proposal) (v2consensus.Vote, error) {
 	if s.Key == nil {
 		return v2consensus.Vote{}, ErrNotValidator
 	}
 	slot := voteSlot{Height: proposal.Header.Height, Round: proposal.Round}
 	target := v2consensus.HeaderConsensusHash(proposal.Header)
+	// Validate WITHOUT cache mutation before checking the protected
+	// journal, so a refused conflicting attempt never poisons a valid
+	// restart/retry at the original target.
+	if err := s.checkInMemorySigningTargetLocked(slot.Height, target); err != nil {
+		return v2consensus.Vote{}, err
+	}
 	if prior, exists := s.votes[slot]; exists {
 		if prior.HeaderHash != target {
 			return v2consensus.Vote{}, ErrDoubleVote
@@ -349,6 +407,11 @@ func (s *Service) signVoteLocked(proposal v2consensus.Proposal) (v2consensus.Vot
 		if err := s.signingGuard.Authorize(s.Runtime.Network, id, proposal.Header.Height, proposal.Round, target); err != nil {
 			return v2consensus.Vote{}, err
 		}
+	}
+	// The durable guarded CAS/fence (when present) precedes this
+	// update; both precede the generation of a real P-256 lab vote.
+	if err := s.reserveInMemorySigningTargetLocked(slot.Height, target); err != nil {
+		return v2consensus.Vote{}, err
 	}
 	vote, err := v2consensus.SignVote(s.Key, s.Runtime.Network, proposal.Header.Height, proposal.Round, target)
 	if err != nil {
