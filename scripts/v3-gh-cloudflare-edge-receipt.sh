@@ -23,6 +23,36 @@ curl --proto '=https' --max-time 20 -fsS \
   -o "$work/oidc.json"
 jwt="$(jq -er '.value | select(type=="string")' "$work/oidc.json")"
 [[ $(printf %s "$jwt" | wc -c) -ge 300 && $(printf %s "$jwt" | wc -c) -le 14000 ]] || exit 2
+# Publish ONLY boolean admission diagnostics. No JWT, key ID, subject, or raw claims.
+python3 - "$work/oidc.json" <<'PY'
+import base64,json,os,sys,time
+token=json.load(open(sys.argv[1]))["value"]
+parts=token.split(".")
+def unpack(s):
+    return json.loads(base64.urlsafe_b64decode(s + "=" * (-len(s)%4)))
+h=unpack(parts[0]); c=unpack(parts[1]); now=int(time.time())
+ref=c.get("ref",""); repo="the-code-learner/Zephyr-Chain"
+check={
+ "header_rs256":h.get("alg")=="RS256",
+ "issuer":c.get("iss")=="https://token.actions.githubusercontent.com",
+ "audience":c.get("aud")=="zephyr-v3-cloudflare-edge-receipt-v1",
+ "repository":c.get("repository")==repo,
+ "repository_id":str(c.get("repository_id"))=="1014484821",
+ "owner_id":str(c.get("repository_owner_id"))=="142033899",
+ "visibility":c.get("repository_visibility")=="public",
+ "runner_env":c.get("runner_environment")=="github-hosted",
+ "sha":c.get("sha")==os.environ["GITHUB_SHA"],
+ "run":str(c.get("run_id"))==os.environ["GITHUB_RUN_ID"],
+ "attempt":str(c.get("run_attempt"))==os.environ["GITHUB_RUN_ATTEMPT"],
+ "workflow":c.get("workflow_ref")==repo+"/.github/workflows/v3-cloudflare-edge-wan.yml@"+ref,
+ "event":c.get("event_name") in ("push","pull_request","workflow_dispatch"),
+ "ref":ref.startswith("refs/pull/") or ref=="refs/heads/main",
+ "subject":str(c.get("sub","")).startswith("repo:"+repo+":") or str(c.get("sub","")).startswith("repo:the-code-learner@142033899/Zephyr-Chain@1014484821:"),
+ "fresh":isinstance(c.get("iat"),int) and 0<=now-c["iat"]<=300,
+ "expiry":isinstance(c.get("exp"),int) and now<c["exp"]<=now+900,
+}
+print("ZEPHYR_V3_OIDC_BOOLEAN_ADMISSION_DIAGNOSTICS="+json.dumps(check,sort_keys=True))
+PY
 status="$(curl --proto '=https' --max-time 35 -sS -o "$work/ack.json" -w '%{http_code}' \
   -X POST -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' \
   --data-binary "@$input" "$endpoint")"
