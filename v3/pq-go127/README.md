@@ -12,6 +12,22 @@ verification, validator roster commitment and >2/3 weighted signer checks.
 Negative cases include unauthorized keys, corruption, threshold failure,
 round or network change and classical ECDSA P-256 length/downgrade attempts.
 
+## V3-only authentic peer identity proof (NOT authenticated TLS)
+
+`pqwire.ExperimentalPeerRequest` and `ExperimentalPeerAnswer`
+provide strict bounded `ZPH3`/`ZPA3` source-only FIPS204 ML-DSA-65
+mutual challenge-response signatures, **two distinct signing contexts**,
+separately fresh 256-bit requester/responder nonces, exact network/epoch,
+independently pinned roster root and **both expected public keys**.
+The responder verifies the requester signature and identity BEFORE signing;
+the caller verifies the exact **outstanding** request and responder identity,
+rejecting stale nonce, old epoch, wrong committee, unscheduled key, forged
+classical signature or consensus-phase reflection. No P-256/Ed25519 V2
+compatibility path exists. This is NOT a TLS identity, encryption,
+channel binding, durable replay cache or real multi-host BFT; read
+[exact limitations](../../docs/v3-pq-peer-mutual-auth-boundary.md).
+**Mainnet NO-GO.**
+
 ## Experimental indexed ML-DSA vote certificate
 
 `pqwire.VoteCertificate` now provides a deterministic, versioned `ZQC3`
