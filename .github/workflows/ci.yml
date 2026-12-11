@@ -185,6 +185,9 @@ jobs:
       - name: V3 two independent OS PIDs live hybrid TLS and dual ML-DSA exporter signatures
         run: go test -race -count=2 ./pqwire -run '^TestV3PeerChannelLiveTwoPIDTLS13HybridMLDSAAndCrossConnectionRelayRefusal$' -timeout=4m
 
+      - name: V3 four real signer PIDs finalize 3-of-4 two-phase executed H1 over TLS1.3 hybrid ML-KEM after SIGKILL
+        run: go test -race -count=1 ./cmd/zephyr-v3-lab-signer -run '^TestV3FourRealHybridTLSProcessesThreeOfFourExecutedTwoPhaseQCAndSIGKILL$' -timeout=4m
+
       - name: Race-test all V3 ML-DSA cryptographic and CLI packages
         run: go test -race -count=1 ./... -timeout=8m
 
