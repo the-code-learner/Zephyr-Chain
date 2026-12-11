@@ -44,6 +44,13 @@ type peerLabChallenge struct {
 	ExpectedResponder []byte
 }
 
+// An explicitly addressed LOCAL peer connection: the initiator process
+// itself dials the responder's loopback TCP listener, never a public host.
+type peerLabDirectDial struct {
+	Addr              string
+	ExpectedResponder []byte
+}
+
 type peerLabAccepted struct {
 	Accepted   bool
 	Production bool
@@ -57,6 +64,7 @@ type peerLabNode struct {
 	cache           *pqwire.ExperimentalPeerSessionCache
 	responder       *pqwire.ExperimentalPeerResponderMemoryJournal
 	pending         bool
+	dialing         bool
 	pendingExpected []byte
 }
 
@@ -172,6 +180,116 @@ func (n *peerLabNode) routes() http.Handler {
 		n.pendingExpected = append([]byte(nil), input.ExpectedResponder...)
 		peerLabReply(w, peerLabWire{Wire: wire})
 	})
+	// Unlike the coordinator-relayed /challenge and /answer test, /dial
+	// makes THIS peer OS process open an outbound real TCP connection to
+	// the named loopback peer and independently verify the signed answer.
+	// Transport is PLAINTEXT lab-only; signature verification does not
+	// protect traffic confidentiality or bind a TLS exporter.
+	mux.HandleFunc("/dial", func(w http.ResponseWriter, r *http.Request) {
+		var input peerLabDirectDial
+		if peerLabParse(w, r, &input) != nil {
+			peerLabRefuse(w)
+			return
+		}
+		host, port, err := net.SplitHostPort(input.Addr)
+		ip := net.ParseIP(host)
+		if err != nil || ip == nil || !ip.IsLoopback() || port == "" {
+			peerLabRefuse(w)
+			return
+		}
+		n.mu.Lock()
+		if !n.configured || n.pending || n.dialing ||
+			!labMember(n.pins.Roster, input.ExpectedResponder) ||
+			bytes.Equal(input.ExpectedResponder, n.key.PublicKey().Bytes()) {
+			n.mu.Unlock()
+			peerLabRefuse(w)
+			return
+		}
+		req, err := n.cache.IssueExperimentalPeerChallenge(
+			n.key, n.pins.Network, n.pins.Epoch, n.pins.Root,
+			n.pins.Roster, input.ExpectedResponder, time.Minute,
+		)
+		if err != nil {
+			n.mu.Unlock()
+			peerLabRefuse(w)
+			return
+		}
+		wire, err := req.MarshalBinary()
+		if err != nil {
+			n.mu.Unlock()
+			peerLabRefuse(w)
+			return
+		}
+		n.pending = true
+		n.dialing = true
+		n.pendingExpected = append([]byte(nil), input.ExpectedResponder...)
+		n.mu.Unlock()
+		// ALL uncertain network, parse or signing outcomes burn local
+		// challenge ownership. Never silently retry a signed nonce.
+		defer func() {
+			n.mu.Lock()
+			n.pending, n.dialing = false, false
+			n.pendingExpected = nil
+			n.mu.Unlock()
+		}()
+		body, err := json.Marshal(peerLabWire{Wire: wire})
+		if err != nil {
+			peerLabRefuse(w)
+			return
+		}
+		outbound, err := http.NewRequestWithContext(
+			r.Context(), http.MethodPost, "http://"+input.Addr+"/answer",
+			bytes.NewReader(body),
+		)
+		if err != nil {
+			peerLabRefuse(w)
+			return
+		}
+		outbound.Header.Set("Content-Type", "application/json")
+		transport := &http.Transport{Proxy: nil} // No proxy or DNS resolution.
+		defer transport.CloseIdleConnections()
+		client := &http.Client{Timeout: 5 * time.Second, Transport: transport}
+		response, err := client.Do(outbound)
+		if err != nil {
+			peerLabRefuse(w)
+			return
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			peerLabRefuse(w)
+			return
+		}
+		limited, err := io.ReadAll(io.LimitReader(response.Body, peerLabMaxRequestBytes+1))
+		if err != nil || len(limited) > peerLabMaxRequestBytes {
+			peerLabRefuse(w)
+			return
+		}
+		var payload peerLabWire
+		if json.Unmarshal(limited, &payload) != nil {
+			peerLabRefuse(w)
+			return
+		}
+		answer, err := pqwire.ParseExperimentalPeerAnswer(payload.Wire)
+		if err != nil {
+			peerLabRefuse(w)
+			return
+		}
+		n.mu.Lock()
+		// Expected peer comes exclusively from our issued local request
+		// and saved network/roster pins, never from untrusted answer JSON.
+		valid := n.pending && n.dialing &&
+			bytes.Equal(n.pendingExpected, input.ExpectedResponder) &&
+			n.cache.VerifyAndConsumeExperimentalPeerAnswer(
+				answer, n.pins.Network, n.pins.Epoch, n.pins.Root,
+				n.pins.Roster, n.pendingExpected,
+			) == nil
+		n.mu.Unlock()
+		if !valid {
+			peerLabRefuse(w)
+			return
+		}
+		peerLabReply(w, peerLabAccepted{Accepted: true, Production: false})
+	})
 	mux.HandleFunc("/answer", func(w http.ResponseWriter, r *http.Request) {
 		var input peerLabWire
 		if peerLabParse(w, r, &input) != nil {
@@ -214,7 +332,7 @@ func (n *peerLabNode) routes() http.Handler {
 		}
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		if !n.configured || !n.pending {
+		if !n.configured || !n.pending || n.dialing {
 			peerLabRefuse(w)
 			return
 		}

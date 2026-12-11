@@ -194,7 +194,37 @@ func TestV3TwoRealOSProcessMutualPeerIdentityWireAndReplayRefusal(t *testing.T) 
 	if status, _ := v3PeerPost(t, client, a, "/answer", peerLabWire{Wire: reverse}); status == http.StatusOK {
 		t.Fatal("reverse responder did not enforce signed request replay prevention")
 	}
-	t.Logf("V3 LOCAL ONLY: distinct ML-DSA OS PIDs %d and %d; real TCP ZPH3/ZPA3 in BOTH directions, replay and forged responses rejected; mainnet NO-GO", a.PID, b.PID)
+	// Further prove an independent peer itself initiates its own real TCP
+	// outgoing connection to the separately running remote signer PID.
+	// The coordinator only provides the lab's bootstrap address and pins.
+	if status, data := v3PeerPost(t, client, a, "/dial", peerLabDirectDial{
+		Addr: b.Addr, ExpectedResponder: b.PublicKey,
+	}); status != http.StatusOK {
+		t.Fatalf("actual peer A TCP direct dial to B and signed identity check failed: %s", data)
+	}
+	if status, data := v3PeerPost(t, client, b, "/dial", peerLabDirectDial{
+		Addr: a.Addr, ExpectedResponder: a.PublicKey,
+	}); status != http.StatusOK {
+		t.Fatalf("actual peer B TCP direct dial to A and signed identity check failed: %s", data)
+	}
+	// The caller-supplied target is never allowed to trigger public/remote
+	// networking; no DNS name, non-loopback IP or public reverse proxy.
+	if status, _ := v3PeerPost(t, client, a, "/dial", peerLabDirectDial{
+		Addr: "8.8.8.8:443", ExpectedResponder: b.PublicKey,
+	}); status == http.StatusOK {
+		t.Fatal("V3 lab peer dial accidentally allowed public network")
+	}
+	if status, _ := v3PeerPost(t, client, a, "/dial", peerLabDirectDial{
+		Addr: b.Addr, ExpectedResponder: a.PublicKey,
+	}); status == http.StatusOK {
+		t.Fatal("V3 direct dial accepted itself as expected distinct responder")
+	}
+	if status, _ := v3PeerPost(t, client, a, "/dial", peerLabDirectDial{
+		Addr: a.Addr, ExpectedResponder: b.PublicKey,
+	}); status == http.StatusOK {
+		t.Fatal("wrong endpoint accepted a signed identity for a different expected peer")
+	}
+	t.Logf("V3 LOCAL ONLY: distinct ML-DSA OS PIDs %d and %d; coordinator-relayed and direct TCP ZPH3/ZPA3 in BOTH directions, replay and forged responses rejected; mainnet NO-GO", a.PID, b.PID)
 }
 
 func TestV3PeerLabRejectsPublicListeningAndInvalidUnconfiguredRequest(t *testing.T) {

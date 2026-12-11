@@ -17,8 +17,16 @@ test-only full roster and recomputed root once per process.
 
 Using real `127.0.0.1` TCP/HTTP bytes and exact canonical binary wire,
 the central test coordinator deliberately **relays exact signed bytes**
-between the two child servers. The children do NOT independently dial,
-discover or authenticate a direct transport channel to each other:
+between the two child servers. First, a local test coordinator relays exact signed bytes between
+the child servers for the replay and malformed-response cases.
+**Additionally**, the `/dial` integration sends one trusted lab bootstrap
+address to PID A; PID **A itself opens an outbound real localhost TCP
+connection to B**, obtains B's ML-DSA answer, verifies it against A's
+own freshly issued challenge and pinned expected B key, and consumes
+that challenge internally. This runs independently in reverse (B dials A).
+Direct dialing refuses non-loopback/DNS addresses, mismatched responder
+keys and wrong endpoints. Neither mode provides TLS channel binding,
+confidentiality or independently authenticated peer discovery:
 
 - PID A issues a signed ZPH3 random-nonce challenge to **exactly B**.
 - PID B verifies independent installed network, epoch, roster root,
