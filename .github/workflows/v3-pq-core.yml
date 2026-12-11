@@ -39,12 +39,22 @@ jobs:
           cache: false
       - name: Check canonical Go formatting
         run: |
-          gofmt -d ./pqwire
-          test -z "$(gofmt -l ./pqwire)"
+          gofmt -d ./pqwire ./cmd
+          test -z "$(gofmt -l ./pqwire ./cmd)"
       - name: Vet post-quantum source
         run: go vet ./...
       - name: Race-test real ML-DSA signatures, weighted quorum and P-256 downgrade refusal
         run: go test -race -count=2 ./... -timeout=8m
+      - name: V3 ONLY threshold-genesis to scheduled proposer and executed H+1 committee regression
+        run: go test -race -count=2 ./pqwire -run '^TestV3Only' -timeout=4m
+      - name: Build V3-only read-only authenticated genesis utility (NO node/activation)
+        run: go build ./cmd/zephyr-v3-verify
+      - name: V3-only CLI independently pinned real ML-DSA council and V2 downgrade refusal
+        run: go test -race -count=2 ./cmd/zephyr-v3-verify -run '^TestV3ReadOnlyCLI' -timeout=4m
+      - name: Build executable disposable four-process V3 TCP phase signer (NO V2)
+        run: go build ./cmd/zephyr-v3-lab-signer
+      - name: Four REAL separate OS processes on TCP sign 3-of-4 ML-DSA PREVOTE/PRECOMMIT QCs
+        run: go test -race -count=2 ./cmd/zephyr-v3-lab-signer -run '^TestV3' -timeout=6m
       - name: Bounded canonical V3 wire fuzz corpus
         run: go test ./pqwire -run '^$' -fuzz '^FuzzV3WireCanonicalRoundTrip$' -fuzztime=15s -parallel=2 -timeout=90s
       - name: Bounded canonical indexed PQ certificate fuzz corpus

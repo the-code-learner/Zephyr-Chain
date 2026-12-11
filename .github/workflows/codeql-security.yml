@@ -1,0 +1,80 @@
+name: Zephyr CodeQL multi-language security audit
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: '27 3 * * 1'
+
+# This scan adds a semantic/static dataflow review. It is not a full
+# independent audit, safe BFT proof, key-custody proof, or mainnet GO.
+permissions:
+  actions: read
+  contents: read
+  security-events: write
+
+concurrency:
+  group: zephyr-codeql-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: CodeQL ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+            build-mode: manual
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
+          - language: actions
+            build-mode: none
+
+    steps:
+      - name: Checkout exact source (do not preserve GitHub token)
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # Go 1.27 is needed for the isolated FIPS204 ML-DSA V3 module,
+      # while the original V2 go.mod declares Go 1.26.6. Build BOTH
+      # modules under analysis, not only the default root module.
+      - name: Set up Go 1.27.4 for both V2 and isolated PQ V3
+        if: matrix.language == 'go'
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - name: Initialize CodeQL extended security queries
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+
+      - name: Build BOTH Go modules with CodeQL instrumentation
+        if: matrix.language == 'go'
+        env:
+          GOTOOLCHAIN: local
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Scanning root Go 1.26.6 module with Go 1.27.4"
+          go build ./...
+          echo "Scanning independent V3 FIPS204 module with Go 1.27.4"
+          (cd v3/pq-go127 && go build ./...)
+
+      - name: Analyze and publish distinct language SARIF
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: zephyr/${{ matrix.language }}
