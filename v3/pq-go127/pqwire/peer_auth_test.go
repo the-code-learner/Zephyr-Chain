@@ -361,6 +361,44 @@ func FuzzV3PeerAuthWireCanonical(f *testing.F) {
 	f.Add([]byte("ZPH3"))
 	f.Add([]byte("ZPA3"))
 	f.Add([]byte{0, 1, 2, 3})
+	// Valid real ML-DSA-65 seeds are essential: short garbage alone
+	// would only exercise the parser's fast length rejection.
+	keyA, errA := mldsa.GenerateKey(mldsa.MLDSA65())
+	keyB, errB := mldsa.GenerateKey(mldsa.MLDSA65())
+	if errA != nil || errB != nil {
+		f.Fatal("cannot seed authenticated FIPS204 peer-wire fuzz corpus")
+	}
+	network := [32]byte{0x73, 0x33}
+	roster := []Validator{
+		{PublicKey: keyA.PublicKey().Bytes(), Power: 1},
+		{PublicKey: keyB.PublicKey().Bytes(), Power: 1},
+	}
+	root, err := RosterCommitment(network, 1, roster)
+	if err != nil {
+		f.Fatal(err)
+	}
+	request, err := NewExperimentalPeerRequest(
+		keyA, network, 1, root, roster, keyB.PublicKey().Bytes(),
+	)
+	if err != nil {
+		f.Fatal(err)
+	}
+	answer, err := SignExperimentalPeerAnswer(
+		keyB, request, network, 1, root, roster,
+	)
+	if err != nil {
+		f.Fatal(err)
+	}
+	reqWire, err := request.MarshalBinary()
+	if err != nil {
+		f.Fatal(err)
+	}
+	answerWire, err := answer.MarshalBinary()
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(reqWire)
+	f.Add(answerWire)
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		if req, err := ParseExperimentalPeerRequest(raw); err == nil {
 			out, err := req.MarshalBinary()
