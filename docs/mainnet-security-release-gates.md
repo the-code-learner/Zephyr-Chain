@@ -7,6 +7,23 @@ decentralized production network.
 
 ## Non-negotiable invariants
 
+### Source-only Byzantine equivocation evidence — does NOT satisfy P0 (11 December 2026)
+
+Pending [PR #328](https://github.com/the-code-learner/Zephyr-Chain/pull/328)
+adds strict `ZEV3` canonical ML-DSA65 cryptographic evidence of the same
+pinned validator key signing **two different target digests** in an exact
+consensus signing slot. Independent roster/network/epoch/height/round/phase
+pins are required; key self-admission, wrong purpose, stale rounds, equal
+targets, forged or classical-size signatures and malformed wire fail.
+A real-signature 4-key hostile test exhibits the mandatory overlap of
+**two** equivocating keys in two conflicting 3/4 PRECOMMIT certificates.
+This is source-only adversarial evidence, **NOT** a legitimate BFT double
+finalization test, slashable offense adjudication, live operator observer,
+protected key custody, independent physical devnet, authenticated public
+genesis or release GO. All #290/#327/#298/#284/#292/#302/#42 release
+requirements remain OPEN. See
+[explicit ZEV3 boundaries](v3-pq-equivocation-evidence-boundary.md).
+
 ## P0 exclusively active V3: V2 is decommissioned, not parallel
 
 Future Zephyr public production has **exactly one active protocol: V3**. V2
