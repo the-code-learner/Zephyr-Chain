@@ -4,7 +4,7 @@
 
 # Zephyr Chain
 
-> **Security / release (10 December 2026): PUBLIC MAINNET NO-GO.**
+> **Security / release (11 December 2026): PUBLIC MAINNET NO-GO.**
 > The working V2 consensus, wallet and peer authentication still depend on
 > **P-256 ECDSA**, and libp2p/witness identities depend on **Ed25519**.
 > V2 is a development protocol, **not post-quantum**. Explicit V2
@@ -15,11 +15,24 @@
 > · [mainnet release blockers](./docs/mainnet-security-release-gates.md)
 > · [issue #284](https://github.com/the-code-learner/Zephyr-Chain/issues/284).
 > The [Go 1.27 V3 ML-DSA-65 core](./v3/pq-go127/README.md) provides real
-> source-level signing and quorum regressions; it is **not live finality,
-> P2P authentication, or an approved mainnet signer**.
+> source-level signing, executed quorum and locally authenticated hybrid-TLS
+> peer test regressions; it is **not deployed WAN BFT finality, independently
+> operated peer infrastructure, or an approved mainnet signer**.
 >
 
-Zephyr Chain is an open-source blockchain project exploring a clean-break Protocol v2 designed around two equal engineering goals:
+**Single production target: Protocol V3 only.** V3 replaces V2 through a
+one-way, separately authorized cutover; Zephyr will not operate two parallel
+production blockchains, dual-mint assets or downgrade V3 to classical V2.
+The runnable V2 node and wallet in this repository remain **nonproduction
+legacy development/test code**, not a second production network. V3 has
+source-only ML-DSA-65 cryptography and local process labs but **has not
+passed its mainnet gates**. See [the single-protocol release requirement
+#302](https://github.com/the-code-learner/Zephyr-Chain/issues/302) and
+[V3 roadmap](./docs/roadmap.md). Before any public activation, independent
+operator evidence, authenticated genesis and verified V2 sign/mint shutdown
+are mandatory. **MAINNET NO-GO.**
+
+Zephyr Chain is an open-source blockchain project designing V3 around two equal engineering goals, based on the historical V2 engineering research:
 
 1. **scale up** toward extremely high transaction throughput when hardware is abundant;
 2. **scale down** so verification, payments, relay, data-availability participation and useful network activity remain practical on commodity hardware and eventually inside the Zephyr smartphone wallet.
