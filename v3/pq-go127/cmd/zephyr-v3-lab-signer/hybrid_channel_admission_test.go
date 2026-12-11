@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -251,7 +250,13 @@ func TestV3HybridTLSVoteAdmissionRejectsNoAuthCrossChannelAndRoleReflection(t *t
 	// A bare HTTP request on a perfectly valid hybrid TLS connection is
 	// NOT an authorized signing or configuration request.
 	bare := dialHybridQuorumTestTLS(t, child)
-	_, _ = bare.Write([]byte("POST /configure HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}"))
+	// Provide a full fixed-width but invalid ZPH3 frame so the server
+	// can reject immediately without waiting for a slow client's EOF.
+	bareFrame := make([]byte, pqwire.ExperimentalPeerRequestSize)
+	copy(bareFrame, []byte("POST /configure HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+	if _, err := bare.Write(bareFrame); err != nil {
+		t.Fatal(err)
+	}
 	expectHybridQuorumPeerClosed(t, bare)
 	_ = bare.Close()
 
