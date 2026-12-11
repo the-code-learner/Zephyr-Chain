@@ -19,6 +19,15 @@ process's separately pinned ML-DSA roster public key. The server
 handler also fails closed if the actual accepted connection's
 exporter rejects the negotiated hybrid key exchange.
 
+The research TLS ALPN (`zephyr-v3-pq-peer-research/1`) is
+**not** the standard `http/1.1` or `h2` ALPN. To avoid a false
+negotiation fallback, the disposable child uses a bounded,
+single-request HTTP/1.1-formatted payload **inside** the already
+negotiated and revalidated custom-ALPN TLS connection. This is
+application framing only, not a second TLS/HTTP handshake or a
+general-purpose internet HTTP server. The child rejects non-hybrid,
+non-POST, incomplete, unbounded and multi-request sessions.
+
 The exact test sequence is:
 
 1. Generate and locally pin a four-identity validator roster and a
