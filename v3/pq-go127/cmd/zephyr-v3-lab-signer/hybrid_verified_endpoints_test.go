@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/mldsa"
-	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -496,5 +494,3 @@ func newHybridVerifiedHandler(s *signer) http.Handler {
 // protected-by-proof test journal. Real providers must not use it.
 var _ pqwire.ExperimentalVerifiedCandidateJournal = (*hybridVerifiedJournal)(nil)
 var _ pqwire.ExperimentalHeightAdvanceJournal = (*hybridVerifiedJournal)(nil)
-var _ = json.Valid
-var _ *mldsa.PrivateKey
