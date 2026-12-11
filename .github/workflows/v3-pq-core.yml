@@ -45,6 +45,10 @@ jobs:
         run: go vet ./...
       - name: Race-test real ML-DSA signatures, weighted quorum and P-256 downgrade refusal
         run: go test -race -count=2 ./... -timeout=8m
+      - name: V3 mutual ML-DSA peer challenge (real signatures, replay/reflection/downgrade)
+        run: go test -race -count=2 ./pqwire -run '^TestV3PeerIdentity' -timeout=4m
+      - name: Bounded ZPH3/ZPA3 canonical post-quantum peer wire fuzz
+        run: go test ./pqwire -run '^$' -fuzz '^FuzzV3PeerAuthWireCanonical$' -fuzztime=15s -parallel=2 -timeout=90s
       - name: Bounded canonical V3 wire fuzz corpus
         run: go test ./pqwire -run '^$' -fuzz '^FuzzV3WireCanonicalRoundTrip$' -fuzztime=15s -parallel=2 -timeout=90s
       - name: Bounded canonical indexed PQ certificate fuzz corpus
