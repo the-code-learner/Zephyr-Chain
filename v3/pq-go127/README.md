@@ -62,6 +62,27 @@ lab security boundary](../../docs/v3-real-fourprocess-phase-lab-boundary.md)
 and P0 [#290](https://github.com/the-code-learner/Zephyr-Chain/issues/290).
 **MAINNET NO-GO.**
 
+## V3-only authentic peer identity proof (NOT authenticated TLS)
+
+`pqwire.ExperimentalPeerRequest` and `ExperimentalPeerAnswer`
+provide strict bounded `ZPH3`/`ZPA3` source-only FIPS204 ML-DSA-65
+mutual challenge-response signatures, **two distinct signing contexts**,
+separately fresh 256-bit requester/responder nonces, exact network/epoch,
+independently pinned roster root and **both expected public keys**.
+An opt-in `ExperimentalPeerSessionCache` also tracks at most 32 locally
+issued signed challenges for up to two minutes and atomically burns
+one nonce before checking a response, so concurrent replays cannot pass
+twice **within one process**. This is ephemeral; VM rollback or restart
+still breaks replay safety. It is not a remote signing floor or HSM.
+The responder verifies the requester signature and identity BEFORE signing;
+the caller verifies the exact **outstanding** request and responder identity,
+rejecting stale nonce, old epoch, wrong committee, unexpected peer, forged
+classical signature or consensus-phase reflection. No P-256/Ed25519 V2
+compatibility path exists. This is NOT a TLS identity, encryption,
+channel binding, durable replay cache or real multi-host BFT; read
+[exact limitations](../../docs/v3-pq-peer-mutual-auth-boundary.md).
+**Mainnet NO-GO.**
+
 ## Experimental indexed ML-DSA vote certificate
 
 `pqwire.VoteCertificate` now provides a deterministic, versioned `ZQC3`
