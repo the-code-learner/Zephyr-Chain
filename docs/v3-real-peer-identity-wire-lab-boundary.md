@@ -15,7 +15,10 @@ real FIPS204 ML-DSA-65 private key; neither process exports its secret.
 A local CI coordinator collects public identities and installs a
 test-only full roster and recomputed root once per process.
 
-Using real `127.0.0.1` TCP/HTTP bytes and exact canonical binary wire:
+Using real `127.0.0.1` TCP/HTTP bytes and exact canonical binary wire,
+the central test coordinator deliberately **relays exact signed bytes**
+between the two child servers. The children do NOT independently dial,
+discover or authenticate a direct transport channel to each other:
 
 - PID A issues a signed ZPH3 random-nonce challenge to **exactly B**.
 - PID B verifies independent installed network, epoch, roster root,
