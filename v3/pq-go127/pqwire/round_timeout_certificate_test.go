@@ -132,22 +132,54 @@ func TestV3TimeoutRejectsWrongParentKeysPowerRoleReplayAndMalformedWire(t *testi
 			}
 		})
 	}
-	reject("wrong timeout round", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { c.Round++ })
-	reject("wrong epoch", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { c.Epoch++ })
-	reject("wrong network", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { c.Network[0] ^= 0x80 })
-	reject("wrong height", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { c.Height++ })
-	reject("wrong signed target", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { c.Target[0] ^= 0x80 })
-	reject("wrong roster root", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { c.RosterRoot[0] ^= 0x80 })
-	reject("changed signed parent hash", func(_ *ExperimentalRoundTimeoutCertificate, p *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { p.BlockHash[0] ^= 0x80 })
-	reject("changed signed parent state root", func(_ *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, root *[32]byte, _ *[]Validator) { root[0] ^= 0x80 })
-	reject("wrong parent committee epoch", func(_ *ExperimentalRoundTimeoutCertificate, p *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { p.ActiveEpoch++ })
-	reject("changed validator voting power", func(_ *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, roster *[]Validator) { (*roster)[0].Power++ })
-	reject("missing third real signature", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { c.Signers = c.Signers[:2] })
-	reject("duplicated signer index", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { c.Signers[1].Index = c.Signers[0].Index })
-	reject("unsorted signer index", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { c.Signers[0], c.Signers[1] = c.Signers[1], c.Signers[0] })
-	reject("foreign signer index", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { c.Signers[2].Index = 99 })
-	reject("tampered ML-DSA signature", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { c.Signers[0].Signature[0] ^= 0x80 })
-	reject("classical 64-byte signature", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) { c.Signers[0].Signature = make([]byte, 64) })
+	reject("wrong timeout round", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		c.Round++
+	})
+	reject("wrong epoch", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		c.Epoch++
+	})
+	reject("wrong network", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		c.Network[0] ^= 0x80
+	})
+	reject("wrong height", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		c.Height++
+	})
+	reject("wrong signed target", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		c.Target[0] ^= 0x80
+	})
+	reject("wrong roster root", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		c.RosterRoot[0] ^= 0x80
+	})
+	reject("changed signed parent hash", func(_ *ExperimentalRoundTimeoutCertificate, p *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		p.BlockHash[0] ^= 0x80
+	})
+	reject("changed signed parent state root", func(_ *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, root *[32]byte, _ *[]Validator) {
+		root[0] ^= 0x80
+	})
+	reject("wrong parent committee epoch", func(_ *ExperimentalRoundTimeoutCertificate, p *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		p.ActiveEpoch++
+	})
+	reject("changed validator voting power", func(_ *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, roster *[]Validator) {
+		(*roster)[0].Power++
+	})
+	reject("missing third real signature", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		c.Signers = c.Signers[:2]
+	})
+	reject("duplicated signer index", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		c.Signers[1].Index = c.Signers[0].Index
+	})
+	reject("unsorted signer index", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		c.Signers[0], c.Signers[1] = c.Signers[1], c.Signers[0]
+	})
+	reject("foreign signer index", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		c.Signers[2].Index = 99
+	})
+	reject("tampered ML-DSA signature", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		c.Signers[0].Signature[0] ^= 0x80
+	})
+	reject("classical 64-byte signature", func(c *ExperimentalRoundTimeoutCertificate, _ *ExperimentalCheckpoint, _ *[32]byte, _ *[]Validator) {
+		c.Signers[0].Signature = make([]byte, 64)
+	})
 
 	baseTarget := good.Target
 	other, err := SignExperimental(
