@@ -69,6 +69,13 @@ live relays, prove independent operators or replace a BFT runtime.
 [Peer identity threat boundary](v3-pq-peer-mutual-auth-boundary.md).
 **P0 #292/#290/#211 still OPEN, mainnet NO-GO.**
 
+V3 peer-auth research also tests a bounded per-PID use-once
+nonce challenge cache: max 32 outstanding challenges, <=2-minute TTL,
+atomic burn-before-verify, concurrency-safe replay refusal. This is
+strictly IN-MEMORY, resets after process crash or storage rollback,
+provides NO global nonrollbackability and MUST NOT substitute for
+nonrollbackable custody or all-hop channel binding. **NO-GO**.
+
 The V3 standalone module additionally contains a source-only
 `ZSJ3` canonical hash-chained PREVOTE/PRECOMMIT signing journal,
 an `ExperimentalMonotonicJournal` **interface** for atomic remote
