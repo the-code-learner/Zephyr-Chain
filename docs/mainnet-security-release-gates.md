@@ -7,6 +7,25 @@ decentralized production network.
 
 ## Non-negotiable invariants
 
+## P0 exclusively active V3: V2 is decommissioned, not parallel
+
+Future Zephyr public production has **exactly one active protocol: V3**. V2
+P-256 node, wallet, consensus and old lab work remain **nonproduction only**
+until shut down or archived. Do not start a second V2 mainnet, enable
+concurrent V2/V3 block production/minting, reuse classical V2 signatures,
+automatically import unverified legacy state or negotiate a V2 fallback.
+Before V3 activation, independently verify ONE-WAY genesis/state semantics,
+STOP+REVOKE all V2 signers/state mutations and demonstrate no dual-active
+operator network. This is an explicit P0 release blocker [#302](https://github.com/the-code-learner/Zephyr-Chain/issues/302);
+not a claim that the cutover has happened. **NO-GO.**
+
+An additional research-only V3 verifier binds real ML-DSA signed
+scheduled-proposer identity to every phase-only executed ancestry block,
+starting from an independently pinned 3/4-council genesis, and enforces
+old→new committee proposer selection and council-key separation at H+1.
+It neither implements real BFT, independent custody, V3 runtime nor
+production cutover. See [V3 proposer/genesis boundary](v3-single-protocol-proposer-boundary.md).
+
 ## P0 cryptographic release block — V3 clean break
 
 **V2 classical-signature software is not an approved production cryptographic
@@ -58,6 +77,27 @@ An opt-in V3 research-only [phase-only executed ancestry verifier](v3-pq-phase-o
 A subsequent opt-in V3 research-only `ZTA3` ML-DSA-65 signed checkpoint authority proof protects the OFFLINE phase-only verifier against self-advertised peer checkpoint and accounts-state roots, **only when exact parent+tip digest/network/height/authority pins were provisioned independently**. The source-only helper also rejects authority-key reuse by wallet/accounts or old/new validator rosters; key separation alone is not independently operated custody. It is not a trusted public genesis ceremony, HSM, nonrollbackable witness, signed BFT finality or TLS identity. [ZTA3 trust boundary](v3-pq-trusted-checkpoint-anchor-boundary.md). Protected exact-head CI and security review remain mandatory; **mainnet NO-GO**.
 
 A later `ZGM3/ZGC3` experimental V3 genesis candidate provides strict ML-DSA-65 only, source-only 4..16-member distinct authority council, `>2/3` separately indexed signatures, recomputed zero-height initial account/validator commitments and externally provisioned immutable network/chain/release/policy/council pins. This neither distributes genuinely trusted authority keys nor proves real independent operators, a reproducible binary, key revocation, antirollback floor, actual BFT finality or production readiness. See [threshold genesis boundary](v3-pq-threshold-genesis-boundary.md), [#298](https://github.com/the-code-learner/Zephyr-Chain/issues/298). **NO-GO**.
+
+A new **read-only, offline** `cmd/zephyr-v3-verify` executable enforces exact
+separately supplied `ZGM3/ZGC3` trust pins, authenticated real
+ML-DSA-65 3-of-4 genesis signatures and independently recomputed
+accounts/validator roots; its success JSON unconditionally states
+`mainnet_authorized: false`. It has no V2 fallback, signing, network,
+asset issuing, production activation or independent pin-provisioning
+mechanism. This is a useful operator preflight, **not an authorization
+to run two chains or a proof V3 production is ready**. See
+[genesis CLI threat boundary](v3-readonly-genesis-cli-boundary.md)
+and single-active V3 replacement P0 #302. **NO-GO**.
+
+A **V3-only four-OS-process TCP/ML-DSA lab** demonstrates authentic
+cross-process (on one CI host) 3/4 PREVOTE/PRECOMMIT messages and
+an executed signed H1 block, with one offline validator and actual
+network bytes—not mere in-process mocked vote lists. This ephemeral
+loopback HTTP signer has NO production identity, secure all-hop TLS,
+remote globally nonrollbackable journal, live proposer/timeout protocol,
+independent hosting/ownership, or restart/reorg safety. [V3 four-process
+security boundary](v3-real-fourprocess-phase-lab-boundary.md).
+**V3 production authorization remains NO-GO.**
 
 A separate opt-in V3 research-only `ZPH3/ZPA3` application-layer
 mutual ML-DSA-65 peer challenge-response binds exact independently pinned
