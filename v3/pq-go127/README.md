@@ -94,7 +94,9 @@ TLS channel binding, production identity or mainnet authorization exists.
 
 The disposable `cmd/zephyr-v3-peer-lab` launches two **genuinely
 distinct OS processes**, each holding its own ephemeral ML-DSA-65 key.
-Their real localhost TCP/HTTP exchanges carry canonical signed
+The test coordinator relays bytes over real localhost TCP/HTTP requests
+to the child processes; the children do not yet open direct peer-to-peer
+sessions. Those requests carry canonical signed
 `ZPH3` challenges and independently signed `ZPA3` answers in both
 directions. The requesting PID consumes only its own outstanding nonce;
 the responding PID must atomically reserve the signed request digest
