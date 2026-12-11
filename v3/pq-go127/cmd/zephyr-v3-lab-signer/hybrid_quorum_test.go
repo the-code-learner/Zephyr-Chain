@@ -129,6 +129,50 @@ func TestV3HybridQuorumTLSChild(t *testing.T) {
 	}
 }
 
+const (
+	// The TLS research frame is intentionally NOT a general HTTP server.
+	// Keep the headers separate from the bounded JSON request body.
+	maxHybridQuorumHeaderBytes = 16 << 10
+	maxHybridQuorumHeaderLineBytes = 4 << 10
+)
+
+// readHybridQuorumTestFrame bounds the raw TLS frame to 1 MiB JSON body
+// plus 16 KiB of headers. A second request is never dispatched on this
+// connection. Refuse chunked/implicit-length messages and header bloat
+// rather than permitting an ambiguous framing interpretation.
+func readHybridQuorumTestFrame(input io.Reader) (*http.Request, error) {
+	limited := bufio.NewReaderSize(
+		io.LimitReader(input, int64(maxLabRequestBytes+maxHybridQuorumHeaderBytes)),
+		maxHybridQuorumHeaderLineBytes,
+	)
+	var header bytes.Buffer
+	for {
+		line, err := limited.ReadSlice('\n')
+		if err != nil || header.Len()+len(line) > maxHybridQuorumHeaderBytes {
+			return nil, errLabRefusal
+		}
+		_, _ = header.Write(line)
+		if bytes.Equal(line, []byte("\r\n")) {
+			break
+		}
+	}
+	request, err := http.ReadRequest(bufio.NewReader(
+		io.MultiReader(bytes.NewReader(header.Bytes()), limited),
+	))
+	if err != nil {
+		return nil, errLabRefusal
+	}
+	if request.ProtoMajor != 1 || request.ProtoMinor != 1 ||
+		request.Method != http.MethodPost || !request.Close ||
+		request.ContentLength < 0 || request.ContentLength > maxLabRequestBytes ||
+		len(request.TransferEncoding) != 0 {
+		// The TCP/TLS connection is immediately closed by the caller.
+		// Do not drain an untrusted, oversized or ambiguous request body.
+		return nil, errLabRefusal
+	}
+	return request, nil
+}
+
 // Research-only single-request adapter for Zephyr's nonstandard ALPN.
 // Go's normal net/http.Server does not serve arbitrary custom ALPNs.
 // This never negotiates HTTP/1.1 ALPN as a cryptographic fallback;
@@ -150,18 +194,13 @@ func serveHybridQuorumTestFrame(raw net.Conn, handler http.Handler) {
 	if _, err := pqwire.ExperimentalV3HybridTLSExporter(state); err != nil {
 		return
 	}
-	// A malicious connection cannot hold arbitrary buffer/memory,
-	// trigger a second request or keep the frame open indefinitely.
-	reader := bufio.NewReader(io.LimitReader(conn, maxLabRequestBytes+16<<10))
-	request, err := http.ReadRequest(reader)
+	// This is an exact byte budget (body + headers), never
+	// (maxLabRequestBytes+16)<<10 (which would permit ~1 GiB).
+	request, err := readHybridQuorumTestFrame(conn)
 	if err != nil {
 		return
 	}
 	defer request.Body.Close()
-	if request.ProtoMajor != 1 || request.ProtoMinor != 1 ||
-		request.Method != http.MethodPost || request.Close == false {
-		return
-	}
 	request.TLS = &state
 	responseRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(responseRecorder, request)
