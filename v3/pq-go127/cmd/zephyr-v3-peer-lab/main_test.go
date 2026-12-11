@@ -123,17 +123,41 @@ func TestV3TwoRealOSProcessMutualPeerIdentityWireAndReplayRefusal(t *testing.T) 
 	}
 	// The ONE local coordinator supplies research-only pins. NOT a public
 	// independently trusted genesis or a production roster ceremony.
-	config := peerLabConfig{Network: network, Epoch: epoch, Root: root, Roster: roster}
+	config := peerLabConfig{
+		Network: network, Epoch: epoch, Root: root, Roster: roster,
+		PeerAddrs: []peerLabPinnedEndpoint{
+			{PublicKey: a.PublicKey, Addr: a.Addr},
+			{PublicKey: b.PublicKey, Addr: b.Addr},
+		},
+	}
+	// The signer publishes its one-time, randomly generated bootstrap token
+	// only through a private child STDOUT pipe; it is never returned by HTTP.
+	badConfig := config
+	badConfig.ConfigToken = append([]byte(nil), b.ConfigToken...)
+	if status, _ := v3PeerPost(t, client, a, "/configure", badConfig); status == http.StatusOK {
+		t.Fatal("second process's bootstrap token configured a different signer")
+	}
+	badConfig = config
+	badConfig.ConfigToken = append([]byte(nil), a.ConfigToken...)
+	badConfig.PeerAddrs = []peerLabPinnedEndpoint{
+		{PublicKey: a.PublicKey, Addr: a.Addr},
+		{PublicKey: b.PublicKey, Addr: "8.8.8.8:443"},
+	}
+	if status, _ := v3PeerPost(t, client, a, "/configure", badConfig); status == http.StatusOK {
+		t.Fatal("unsafe public endpoint was enrolled as a pinned V3 destination")
+	}
 	for _, node := range []peerLabIdentity{a, b} {
 		if status, _ := v3PeerPost(t, client, node, "/challenge",
 			peerLabChallenge{ExpectedResponder: b.PublicKey}); status == http.StatusOK {
 			t.Fatal("unconfigured peer produced a real identity challenge")
 		}
-		status, data := v3PeerPost(t, client, node, "/configure", config)
+		pinnedConfig := config
+		pinnedConfig.ConfigToken = append([]byte(nil), node.ConfigToken...)
+		status, data := v3PeerPost(t, client, node, "/configure", pinnedConfig)
 		if status != http.StatusOK {
 			t.Fatalf("child PID %d did not pin the expected roster: %s", node.PID, data)
 		}
-		if status, _ := v3PeerPost(t, client, node, "/configure", config); status == http.StatusOK {
+		if status, _ := v3PeerPost(t, client, node, "/configure", pinnedConfig); status == http.StatusOK {
 			t.Fatal("unauthenticated peer reconfiguration unexpectedly accepted")
 		}
 	}
@@ -217,31 +241,34 @@ func TestV3TwoRealOSProcessMutualPeerIdentityWireAndReplayRefusal(t *testing.T) 
 	// outgoing connection to the separately running remote signer PID.
 	// The coordinator only provides the lab's bootstrap address and pins.
 	if status, data := v3PeerPost(t, client, a, "/dial", peerLabDirectDial{
-		Addr: b.Addr, ExpectedResponder: b.PublicKey,
+		ExpectedResponder: b.PublicKey,
 	}); status != http.StatusOK {
 		t.Fatalf("actual peer A TCP direct dial to B and signed identity check failed: %s", data)
 	}
 	if status, data := v3PeerPost(t, client, b, "/dial", peerLabDirectDial{
-		Addr: a.Addr, ExpectedResponder: a.PublicKey,
+		ExpectedResponder: a.PublicKey,
 	}); status != http.StatusOK {
 		t.Fatalf("actual peer B TCP direct dial to A and signed identity check failed: %s", data)
 	}
-	// The caller-supplied target is never allowed to trigger public/remote
-	// networking; no DNS name, non-loopback IP or public reverse proxy.
-	if status, _ := v3PeerPost(t, client, a, "/dial", peerLabDirectDial{
+	// The caller may NEVER supply an arbitrary URL or port. Unknown JSON
+	// fields are rejected, and /dial can ONLY look up a pre-pinned key.
+	if status, _ := v3PeerPost(t, client, a, "/dial", struct {
+		Addr string
+		ExpectedResponder []byte
+	}{
 		Addr: "8.8.8.8:443", ExpectedResponder: b.PublicKey,
 	}); status == http.StatusOK {
-		t.Fatal("V3 lab peer dial accidentally allowed public network")
+		t.Fatal("V3 lab /dial accepted an untrusted public URL field")
 	}
 	if status, _ := v3PeerPost(t, client, a, "/dial", peerLabDirectDial{
-		Addr: b.Addr, ExpectedResponder: a.PublicKey,
+		ExpectedResponder: a.PublicKey,
 	}); status == http.StatusOK {
-		t.Fatal("V3 direct dial accepted itself as expected distinct responder")
+		t.Fatal("V3 direct dial accepted itself as expected responder")
 	}
 	if status, _ := v3PeerPost(t, client, a, "/dial", peerLabDirectDial{
-		Addr: a.Addr, ExpectedResponder: b.PublicKey,
+		ExpectedResponder: make([]byte, pqwire.PublicKeySize),
 	}); status == http.StatusOK {
-		t.Fatal("wrong endpoint accepted a signed identity for a different expected peer")
+		t.Fatal("unknown expected peer was accepted as an outbound URL target")
 	}
 	t.Logf("V3 LOCAL ONLY: distinct ML-DSA OS PIDs %d and %d; coordinator-relayed and direct TCP ZPH3/ZPA3 in BOTH directions, replay and forged responses rejected; mainnet NO-GO", a.PID, b.PID)
 }
