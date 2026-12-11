@@ -20,6 +20,17 @@ operator network. This is an explicit P0 release blocker [#302](https://github.c
 not a claim that the cutover has happened. **NO-GO.**
 
 
+**Mandatory V3 source-boundary audit (11 December 2026):** The
+already-required aggregate `CI` Go job additionally executes the entire
+tracked-checkout SHA-256 source-boundary inventory and its adversarial
+Python unit tests on **every PR**, not only the optional V2 Security
+Regression workflow. It fails closed if production V3 Go directly imports
+or invokes ECDSA/P-256, Ed25519 or RSA signing, turns off TLS verification,
+or removes required mainnet NO-GO / V2 launchgate markers. This is a
+repeatable *lexical* policy + inventory, **not** a semantic source audit,
+supply-chain proof, transitive dependency analysis, independent operator
+attestation or license to launch mainnet. P0 #284/#302 remain open.
+
 **Protected-CI V3 gate (11 December 2026):** The repository's existing
 branch rule requires the aggregate `CI` check, but the previously separate
 path-filtered `V3 PQ ML-DSA-65 cryptographic core tests` workflow was *not*
