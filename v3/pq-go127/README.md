@@ -83,6 +83,13 @@ channel binding, durable replay cache or real multi-host BFT; read
 [exact limitations](../../docs/v3-pq-peer-mutual-auth-boundary.md).
 **Mainnet NO-GO.**
 
+The opt-in `SignExperimentalPeerAnswerReserved` adapter now also
+requires an atomic responder-side one-time signed-request digest reservation
+BEFORE generating the answer. The bundled 64-entry memory journal is bounded,
+never evicts within one PID and is **test-only**: it cannot prevent rollback,
+replicated signing or network relays. No remotely trusted monotonic backend,
+TLS channel binding, production identity or mainnet authorization exists.
+
 ## Experimental indexed ML-DSA vote certificate
 
 `pqwire.VoteCertificate` now provides a deterministic, versioned `ZQC3`

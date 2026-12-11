@@ -51,6 +51,8 @@ jobs:
         run: go test ./pqwire -run '^$' -fuzz '^FuzzV3PeerAuthWireCanonical$' -fuzztime=15s -parallel=2 -timeout=90s
       - name: V3 race-safe use-once peer challenge consumption under concurrent replay
         run: go test -race -count=2 ./pqwire -run '^TestV3PeerSession' -timeout=4m
+      - name: V3 respondent one-time signed-request reservation race/rollback refusal
+        run: go test -race -count=2 ./pqwire -run '^TestV3PeerResponderOnce' -timeout=4m
       - name: V3 ONLY threshold-genesis to scheduled proposer and executed H+1 committee regression
         run: go test -race -count=2 ./pqwire -run '^TestV3Only' -timeout=4m
       - name: Build V3-only read-only authenticated genesis utility (NO node/activation)

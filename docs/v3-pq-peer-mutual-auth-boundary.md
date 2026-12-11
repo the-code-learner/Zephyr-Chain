@@ -61,6 +61,32 @@ must replace this with a globally nonrollbackable operator-identity
 session floor, authenticated TLS channel binding and correct incident
 handling. This improves local replay tests but does NOT satisfy #211.
 
+## Responder-side reservation-before-sign (source only)
+
+A separate optional adapter, `SignExperimentalPeerAnswerReserved`, now
+cryptographically verifies the complete signed requester challenge against
+an independently expected network/epoch/roster and responder key BEFORE
+using `ExperimentalPeerResponderReservation` to atomically reserve a
+SHA-256 digest of the *entire* signed request under a dedicated replay domain.
+A denied, duplicated or failing reservation never signs a response. An
+uncertain signer result burns the reservation; it is never reverted.
+
+The accompanying **bounded test-only RAM journal** holds at most 64
+signed-request digests, never evicts a previous request while its PID lives,
+and refuses new requests when full. This deliberately avoids any unsafe
+time-based eviction: the ZPH3 request format contains no authenticated
+expiry timestamp, so an attacker could otherwise replay a once-valid
+signature after a TTL expires. Concurrency tests prove exactly one
+response for 20 parallel attempts using the same real ML-DSA request.
+Forged or wrong-roster requests cannot poison the reservation store.
+
+**This is not a production anti-replay service**. A process restart, VM
+snapshot/rollback, alternate replica or signer without exclusive fenced
+key custody can resurrect spent requests. The reservation interface does
+not supply such custody or an authenticated TLS channel. Real remote,
+globally nonrollbackable one-time storage and session channel binding
+remain P0 #211/#292; mainnet NO-GO.
+
 ## Integration test coverage
 
 Go 1.27.4 tests create four real, separate FIPS204 signing keys,
