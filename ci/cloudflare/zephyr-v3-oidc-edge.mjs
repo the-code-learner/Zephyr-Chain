@@ -46,16 +46,25 @@ async function verifyGithubOIDC(value) {
   const now = Math.floor(Date.now() / 1000);
   if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' ||
       header.kid.length > 160 || !/^[A-Za-z0-9._-]+$/.test(header.kid) || !permittedClaims(claims, now)) throw Error('untrusted github claims');
-  const response = await fetch(JWKS_URL, { redirect: 'error', headers: { accept: 'application/json' } });
+  let response;
+  try { response = await fetch(JWKS_URL, { redirect: 'error', headers: { accept: 'application/json' } }); }
+  catch { throw Error('github jwks network-runtime'); }
   if (!response.ok) throw Error('github jwks unavailable');
-  const keys = (await response.json()).keys;
+  let keys;
+  try { keys = (await response.json()).keys; }
+  catch { throw Error('github jwks invalid-json-runtime'); }
   if (!Array.isArray(keys) || keys.length > 50) throw Error('invalid github jwks');
   const jwk = keys.find(k => k.kid === header.kid && k.kty === 'RSA' && (!k.use || k.use === 'sig') && (!k.alg || k.alg === 'RS256'));
   if (!jwk || typeof jwk.n !== 'string' || typeof jwk.e !== 'string') throw Error('no trusted github key');
-  const key = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: jwk.n, e: jwk.e, alg: 'RS256', ext: true },
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  let key;
+  try { key = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: jwk.n, e: jwk.e, alg: 'RS256', ext: true },
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']); }
+  catch { throw Error('github jwks key-import-runtime'); }
   const signedInput = new TextEncoder().encode(parts[0] + '.' + parts[1]);
-  if (!await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, decode64url(parts[2]), signedInput)) throw Error('bad github signature');
+  let authenticated;
+  try { authenticated = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, decode64url(parts[2]), signedInput); }
+  catch { throw Error('github signature-verify-runtime'); }
+  if (!authenticated) throw Error('bad github signature');
   return claims;
 }
 async function boundedBody(request) {
