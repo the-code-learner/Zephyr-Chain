@@ -86,14 +86,41 @@ Its classical x509 signature is NOT quantum-safe public HTTPS server
 identity, and it does not replace the publicly observed P-256
 `workers.dev` HTTPS trust chain (#292).
 
-This network test proves TLS hybrid transport **plus per-vote ML-DSA
-signature provenance and threshold H1**, NOT ML-DSA mutual TLS-exporter
-identity attestations on every voting connection. The separate
-two-PID handshake from #315 proves those peer attestations, but it is
-not integrated with this four-process HTTP vote API. Signing
-permissions in this laboratory are locally configured and handlers
-are not remotely authorized against a real independently deployed
-genesis trust store. All signers keep only volatile lock state.
+The four-process test now integrates **actual two-way TLS-exporter-
+bound FIPS204 ML-DSA-65 identity attestations on each voting and
+configuration connection**, using the same proven channel-binding
+primitives as the separate two-PID handshake from #315. Before any
+HTTP-formatted vote frame is accepted, the client validates pinned
+classical TEST x509 and the actual negotiated TLS 1.3 hybrid group,
+then initiates signed ZPH3 challenge with a fresh 256-bit nonce.
+The responder must be the exact child validator key, verifies the
+requester's separately pre-enrolled source-only controller key,
+atomically reserves the challenge in a bounded in-RAM journal before
+issuing signed ZPA3 answer, and signs a responder-only digest of the
+actual locally derived TLS exporter and both nonce-bearing messages.
+The requester independently checks the answer, consumes its
+outstanding nonce, signs a distinct requester-role TLS-exporter proof
+and verifies both attestations. The responder verifies both proofs
+using its **own** exporter on that very session, then grants a
+single-byte admission acknowledgement. **Only then** can one
+bounded HTTP vote/configuration frame reach a handler. Bare HTTP
+on verified TLS, old challenge replay, cross-connection reuse of a
+previous requester signature, responder-role reflection and
+pipelined second HTTP request are negative test cases.
+
+Each process accepts its temporary controller PUBLIC key only from a
+parent-created local startup environment, never from untrusted
+network-provided roster material. The parent test coordinator still
+owns all these controller private keys, provisions the entire genesis
+and validator roster and is a single trust/fault domain. Controller
+admission uses a distinct fixed laboratory network/epoch namespace;
+it is **not** genesis-QC-authorized operator enrollment or independent
+production governance. The challenge journal is limited to 64
+one-use entries and disappears on crash/restart; private voter keys
+remain disposable in process RAM. Signing permissions in this
+laboratory are NOT backed by nonrollbackable operator custody, and
+the classical disposable x509 server identity does not establish
+post-quantum public HTTPS authentication.
 SIGKILL loses the fourth private key and its lock: no process restart
 with the same key is tested, no persistent HSM/CAS anti-rollback
 guarantee exists.
