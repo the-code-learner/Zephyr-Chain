@@ -212,3 +212,63 @@ test x509; #292 HTTPS/P-256 remains open.
 No deployment, CORTEX, Cloudflare, Fly, DNS or provider-resource
 changes. V3 alone is the intended future production chain;
 V2 remains regression-only pending decommission. **Mainnet NO-GO.**
+
+## Follow-up: signed ML-DSA timeout quorum before round changes (11 Dec 2026)
+
+A new V3 research-only canonical `ZTC3` round timeout certificate
+(`pqwire/round_timeout_certificate.go`) provides a **distinct,
+fixed-width FIPS204 ML-DSA-65 `PurposeRoundTimeout` signature
+domain**, separate from proposer `PurposeProposal` and both phase
+voting signatures. The timeout signed target commits to the
+independently trusted previous checkpoint and account root, active
+committee root/network/epoch, exact next height and timed-out round.
+It is not a nil vote, finality witness or validRound unlock.
+
+`BuildExperimentalRoundTimeoutCertificate` validates strictly
+**more than two thirds of independently authenticated weighted
+validator power** with exact distinct canonical indices and genuine
+FIPS204 signatures before building bounded `ZTC3`. Both binary parse
+and pinned verifier reject truncation, cross-protocol `ZPC3/ZQC3`,
+wrong round/height/epoch/network/parent/state root/power/committee,
+reused indices, forged signatures and classical-sized evidence.
+A genuinely signed PREVOTE with the same digest is **not** a signed
+timeout because the ML-DSA signing contexts differ.
+
+The verified-only real four-PID TLS lab now uses new test-only
+`/verified/timeout` and `/verified/enter-round` endpoints. Each
+child signs its active round's independent **real FIPS204 timeout
+attestation over the already mutually ML-DSA-authenticated hybrid
+TLS1.3/X25519MLKEM768 channel**. The parent obtains a genuine
+3-of-4 round timeout quorum, and each child independently checks
+the proof against its OWN pinned parent, parent state and roster
+before it may admit scheduled PROPOSAL or fenced PREVOTE/PRECOMMIT
+for the next round. The per-child proof-aware CAS separately
+refuses candidate rounds other than its current, verified round.
+The test refuses 2-of-4 timeout signatures, forged timeout target,
+replayed old round certificate and stale timeout after advancing.
+
+The full signed proposal + executed transaction + PREVOTE/PRECOMMIT
+sequence is still tested at both H1 and H2, after the genuinely
+certified transition from round 0 to a selected live proposer round.
+H1→H2→H3 height CAS resets the *lab-only* current round to zero,
+preserving the ZSJ3 voting revision stream and independent
+account-state pins; old height or timeout replay cannot reset it.
+
+**IMPORTANT unresolved P0**: source-only timeouts are **not tied to a
+protected wall clock**, quorum formation does NOT prove that a
+timeout really elapsed or that peers can communicate under a
+partition. The test controller can request timeouts from any
+admitted lab participant without implementing a Byzantine pacemaker.
+The round highwater and timeout intent are only protected by a
+single-PID in-RAM mutex and are NOT durably recorded in globally
+nonrollbackable ZSJ3 storage or protected HSM custody.
+The recovered 3/4 lab participants remain in one physical host;
+the test has no nil votes, safe lock/unlock/validRound/polka,
+cross-epoch handover or independent operators. An authentic
+ZTC3 timeout NEVER releases a non-nil PRECOMMIT lock; the previous
+conservative refusal remains. This is a prerequisite for, **not
+a proof of**, full BFT liveness/safety or mainnet readiness.
+
+No V2 production activation or parallel networks, no changes
+to CORTEX, Cloudflare, Fly.io, DNS or existing infrastructure.
+Only V3 proceeds toward future mainnet; #42 stays NO-GO.
