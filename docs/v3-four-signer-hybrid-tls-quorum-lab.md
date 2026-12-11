@@ -135,3 +135,80 @@ two competing active chains; NO CORTEX, Cloudflare, DNS, Fly.io,
 Kaggle/Modal, keys or provider-resource changes.
 
 **MAINNET NO-GO.**
+
+## Follow-up: verification in each real hybrid-TLS signer PID, H1 and H2
+
+The opt-in test `TestV3FourHybridPIDsVerifyExecutedProposalAndFenceTwoHeights`
+closes a specific **network/runtime-admission** gap in the earlier
+one-height test. The earlier `/prevote` endpoint accepts a raw
+coordinator-supplied target hash. That earlier endpoint remains only
+for adversarial historical regression and is **never dispatched** in
+the new `ZEPHYR_V3_HYBRID_VERIFIED_ONLY=1` test-child mode.
+
+Each of FOUR genuinely distinct child PIDs starts with a private
+FIPS204 ML-DSA-65 key and authenticates EVERY request with the
+existing mutually signed **ZPH3/ZPA3 + TLS-exporter-bound** handshake
+on a freshly negotiated TLS1.3/X25519MLKEM768 session. The test
+coordinator constructs a genuinely signed **3/4-authority threshold
+genesis** and provisionally enrolls the independently checked H0
+checkpoint, active roster and complete account snapshot into each
+child **exactly once**.
+
+The new strictly test-only `/verified/propose`,
+`/verified/prevote`, `/verified/precommit` and
+`/verified/advance` endpoints operate over these same real
+network sessions. The child:
+
+- For a PROPOSAL checks its OWN pinned parent, signer eligibility
+  by deterministic active-roster/height/round schedule, exact
+  ordered ML-DSA transfer signatures and fully executed state root.
+  It reserves a local one-proposal-per-round target before issuing
+  its genuine ML-DSA `PurposeProposal` signature.
+- For both PREVOTE and PRECOMMIT calls the **verified-only** #322
+  V3 signer: verify the scheduled real signed proposal, independently
+  authenticate current parent and execution state, re-execute all
+  transfers, verify phase-specific 3/4 PREVOTE certificate for
+  PRECOMMIT, and reserve the complete ZSJ3 revision atomically
+  in each child before signing ML-DSA. No raw target-only signing
+  path exists in this verified test mode.
+- For H→H+1 checks independently the complete H two-phase QCs,
+  executed account state and old locked target before atomically
+  replacing the H parent/root/accounts and advancing the SAME
+  hash-chained ZSJ3 signer revision stream. It refuses roster
+  changes; no peer-provided checkpoint may overwrite its pinned
+  parent without the independently checked phase proof.
+
+A real SIGKILL removes the fourth PID. The remaining 3/4 execute
+a genuine signed account transfer at H1, obtain a scheduled
+PROPOSAL, then three distinct PREVOTE and PRECOMMIT signatures
+over real hybrid TLS. The three children advance independently to
+H2. They execute a **different signed transfer** at H2 against the
+previously checked H1 account state, obtain a new scheduled
+PROPOSAL, form new 3/4 FIPS204 phase quorums, check the exact H0→H2
+executed ancestry and advance each surviving signer to H3 on
+**journal revision 7 without genesis or signer reset**.
+
+Hostile tests refuse the exposed older /prevote and /configure
+paths in verified-only mode, a signed proposal over a fabricated
+executed root, falsified parent root, forged proposer signature,
+PRECOMMIT lacking PREVOTE QC, insufficient 2/4 precommit quorum,
+snapshot-replayed H0 accounts, H1 signed proposal replayed after
+H2, configuration replay and H1-finality proof replayed after H3.
+
+**Evidence boundary:** four OS processes on a single GitHub Actions
+host are independent *processes and software keys*, **NOT four
+physically independent validators or custody operators**.
+Enrolling H0 via an authenticated test controller is NOT out-of-band
+independent public genesis trust; each child's journal is protected
+by a mutex in RAM, not remote nonrollbackable storage/HSM.
+These H1 and H2 candidate certificates satisfy the *offline*
+executed-phase verifier; they DO NOT prove a full live safe BFT
+pacemaker, nil-vote/validRound unlock, byzantine finality under
+partitions, distributed checkpoint agreement, WAL safety after
+crash or independent operator governance. The fourth killed key
+is not recovered. Public TLS certificates remain classical
+test x509; #292 HTTPS/P-256 remains open.
+
+No deployment, CORTEX, Cloudflare, Fly, DNS or provider-resource
+changes. V3 alone is the intended future production chain;
+V2 remains regression-only pending decommission. **Mainnet NO-GO.**
