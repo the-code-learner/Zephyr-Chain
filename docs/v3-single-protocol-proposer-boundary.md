@@ -99,3 +99,63 @@ the exact PR head** before review/merge.
 **All new product/runtime development is V3-only.** V2 safety tests
 remain temporary engineering tools, not a second production protocol.
 Do not declare real-assets mainnet GO on any source-level check.
+
+## Follow-up: execution-gated PREVOTE/PRECOMMIT before signing (11 December 2026)
+
+The `pqwire/verified_proposal_fenced_signer.go` opt-in source-only
+`ExperimentalVerifiedCandidateSigner` closes a specific gap between
+**offline proposer/execution verification** and the **actual ML-DSA
+fenced signature decision**. The previously available low-level
+`ExperimentalFencedSigner.SignPrevote(round,target)` can reserve and
+sign an arbitrary nonzero target without verifying any proposal.
+It remains an **unsafe source-only research primitive** and is NOT
+a production voting API. The new verified-only wrapper deliberately
+does not expose raw target-only PREVOTE or raw quorum-only PRECOMMIT.
+
+For *each* genuine `PurposePrevote` and `PurposePrecommit` it:
+
+1. Matches exact network, current epoch, current height, predecessor
+   checkpoint and independently pinned parent-account root.
+2. Checks the active roster commitment and scheduled proposer for
+   this round; verifies the scheduled proposer's **actual ML-DSA-65
+   PurposeProposal** signature on the exact candidate header hash.
+3. Re-executes the full ordered signed transfer body from the
+   complete parent account snapshot and validates both body and
+   deterministic state roots **before any voting signature**.
+4. Refuses all roster changes until validated cross-epoch signing
+   handover exists; the scheduling hash is experimental, not a VRF.
+5. On PRECOMMIT checks a distinct genuine >2/3 ML-DSA PREVOTE QC
+   at exactly the same network/epoch/height/round/hash/roster.
+6. Uses an opt-in `ExperimentalVerifiedCandidateJournal` contract
+   requiring an **atomic, nonrollbackable (revision,digest)→next CAS**.
+   The protected backend must independently authenticate its OWN
+   parent/ledger/roster pins and perform proposer + execution checks
+   **again inside this same conditional reservation**, then provide
+   a linearizable exact readback BEFORE any signature is produced.
+   A provider implementing only ordinary same-height CAS is NOT
+   eligible for the new verified-only API.
+7. Continues through H10→H11→H12 only with the separately required
+   `ExperimentalHeightAdvanceJournal` two-QC executed height CAS
+   contract. Old-height signer copies cannot advance the mock floor.
+
+Test scenarios include: scheduled vs unscheduled genuinely signed
+proposer, genuine proposer signing a false state root, stale parent
+checkpoint and alternative peer-supplied parent account root,
+changed body/round/height/epoch/roster, P-256-width fake signatures,
+phase reflection, missing genuine PREVOTE QC, CAS failure/lost
+acknowledgement and restart. A separate concurrency test races
+16 signer attempts sharing one lab key/journal over **two different
+valid, independently executed block candidates** at the same
+height/round; only one target may obtain signed PREVOTE evidence.
+
+**Trust and release limits:** the test provider is a single-process
+mutex fixture seeded with local test pins, NOT real independent
+trust, durable storage, remote compare-and-swap, exclusive key
+custody or HSM. Test clients and software key holders can still call
+low-level `SignExperimental` outside the wrapper. There is NO
+distributed BFT round/pacemaker, safe unlocking or real finality.
+Old-to-new roster handover is deliberately refused in this signer,
+despite being separately supported by the offline V3 ancestry verifier.
+This change alone does not make mainnet GO. #290, #211, #298,
+#302 and #42 remain OPEN. No deployment, DNS, Cloudflare, Fly,
+CORTEX or V2 production activation.
