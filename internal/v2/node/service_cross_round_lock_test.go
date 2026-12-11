@@ -34,10 +34,10 @@ func TestV2InMemoryServiceRefusesCrossRoundHeightEquivocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Service{
-		Key: key,
-		Runtime: &Runtime{Network: network, Height: 0},
+		Key:        key,
+		Runtime:    &Runtime{Network: network, Height: 0},
 		Validators: set,
-		votes: make(map[voteSlot]v2consensus.Vote),
+		votes:      make(map[voteSlot]v2consensus.Vote),
 	}
 	header := sharding.GlobalHeader{
 		Version: 2, Network: network, Height: 1,
