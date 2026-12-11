@@ -142,12 +142,55 @@ cannot attest that property.
 The present conservative lock refuses all competing nonnil values
 at a height after PRECOMMIT. It omits nil votes, safe unlocking,
 full proposer/timeout pacemaker, liveness under partial synchrony,
-true multi-phase BFT commit, durable finalized-height advancement,
-runtime state machines and a public independently pinned genesis.
-This adapter deliberately handles only an already provisioned
-**single height**; a production operator must not reset a journal to
-height+1 based on a peer-provided checkpoint. Proper authenticated
-BFT-finalized state and audited handover are mandatory.
+true multi-phase BFT commit, production durable finalized-height
+advancement, runtime state machines and a public independently pinned
+genesis. A production operator must not reset a journal to height+1
+based on a peer-provided checkpoint. Proper authenticated BFT-finalized
+state and audited handover are mandatory.
+
+## 11 December 2026: experimental same-epoch H→H+1 fencing adapter
+
+The follow-up `pqwire/fenced_height_advance.go` adds an **opt-in
+source-only**, strictly fail-closed `ExperimentalHeightAdvanceJournal`
+contract. The ordinary same-height `CompareAndSwap` interface is NOT
+enough to release a lock, and no production implementation exists.
+
+`AdvanceOnVerifiedExecutedPhaseCandidate` requires:
+- A local journal entry that already records a PRECOMMIT/locked
+  ML-DSA-65 target at the exact current height, identity and epoch.
+- Independently provisioned parent/tip checkpoint **and** executed
+  account-state root pins, with a matching full account snapshot and
+  authorized committee.
+- Genuine >2/3 ML-DSA PREVOTE **and** PRECOMMIT certificates over the
+  same signed block candidate, and deterministic transfer execution
+  verified by `VerifyPinnedExperimentalPhaseOnlyExecutedChain`.
+- An unchanged epoch/roster: **every transition is refused**. No
+  committee handover is inferred from old-roster votes.
+- An **atomic revision+digest CAS** that the protected backend must
+  verify against its **own independently trusted pins** and the full
+  executed/phase-signed proof. The adapter checks linearizable readback
+  of the new entry before returning the height+1 signer.
+- The same canonical hash-linked `ZSJ3` stream with no new genesis
+  revision, no reinitialized high-water mark, no old-height signing
+  and no accepted ambiguous CAS response.
+
+`fenced_height_advance_test.go` uses real ML-DSA-65 voting and
+3-of-4 two-phase quorum signatures at two consecutive candidate
+heights (H10→H11→H12) with **one** continuous journal revision
+stream, restart/stale-signer refusal and malicious proof cases:
+false parent/tip pins or state roots, forged/missing quorum,
+phase reflection, skip-height, changed roster/epoch, unsigned
+transition, tampered accounts, absent height-CAS provider,
+failed CAS and lost acknowledgement. The simulated journal is
+a mutex-only test fixture with separately seeded test pins.
+
+**Critical limitation:** an executed two-phase candidate proof
+is still NOT proof of safe live BFT finality. The test provider
+is not durable and cannot demonstrate rollbackproof across remote
+hosts, split-brain storage or restored VM snapshots. Its
+independently seeded test pins are not independently operated
+public trust authorities; local software ML-DSA private keys can
+still bypass the adapter. Mainnet is still NO-GO.
 
 ## Release requirements / next operational implementation
 
