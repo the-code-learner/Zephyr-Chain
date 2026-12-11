@@ -50,6 +50,10 @@ check={
  "subject":str(c.get("sub","")).startswith("repo:"+repo+":") or str(c.get("sub","")).startswith("repo:the-code-learner@142033899/Zephyr-Chain@1014484821:"),
  "fresh":isinstance(c.get("iat"),int) and 0<=now-c["iat"]<=300,
  "expiry":isinstance(c.get("exp"),int) and now<c["exp"]<=now+900,
+ "nbf":isinstance(c.get("nbf"),int) and c["nbf"]<=now+30,
+ "iat_exp_order":isinstance(c.get("iat"),int) and isinstance(c.get("exp"),int) and c["exp"]>c["iat"],
+ "kid_syntax":isinstance(h.get("kid"),str) and 1<=len(h["kid"])<=160 and all(v.isalnum() or v in "._-" for v in h["kid"]),
+ "pr_ref_exact":c.get("event_name")!="pull_request" or __import__("re").fullmatch(r"refs/pull/[1-9][0-9]*/merge",ref) is not None,
 }
 print("ZEPHYR_V3_OIDC_BOOLEAN_ADMISSION_DIAGNOSTICS="+json.dumps(check,sort_keys=True))
 PY
