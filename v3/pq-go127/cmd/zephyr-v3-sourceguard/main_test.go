@@ -87,6 +87,24 @@ func TestV3ASTRejectsClassicalOrUnapprovedTLSGroups(t *testing.T) {
 	checkCase(t, "package x\n// t.CurveP256 and t.SecP256r1MLKEM768 appear in a COMMENT\nconst example=`tls.X25519`\n", "")
 }
 
+// An explicit numeric or dynamic conversion to the tls.CurveID type
+// can bypass a simple blacklist of the symbolic TLS group constants.
+// The AST policy refuses the CONVERSION itself, not the type in a
+// fixed source allowlist (e.g. []tls.CurveID{tls.X25519MLKEM768}).
+func TestV3ASTRejectsTLSCurveIDNumericAndDynamicConversion(t *testing.T) {
+	cases := []string{
+		"package x\nimport t \"crypto/tls\"\nvar _=t.CurveID(23)\n",
+		"package x\nimport hybrid `crypto/tls`\nconst c=hybrid.CurveID(0x001d)\n",
+		"package x\nimport . \"crypto/tls\"\nvar _=CurveID(23)\n",
+		"package x\nimport t \"crypto/tls\"\nfunc f(group uint16){_=t.CurveID(group)}\n",
+	}
+	for _, src := range cases {
+		checkCase(t, src, "TLS CurveID conversion")
+	}
+	checkCase(t, "package x\nimport t \"crypto/tls\"\nvar approved=[]t.CurveID{t.X25519MLKEM768}\n", "")
+	checkCase(t, "package x\n// t.CurveID(23) is just a COMMENT\nconst example=`tls.CurveID(0x001d)`\n", "")
+}
+
 func TestV3ASTInvalidGoAndMissingSourceFailClosed(t *testing.T) {
 	checkCase(t, "package x\nfunc (\n", "invalid Go syntax")
 	_, err := scan(t.TempDir())
