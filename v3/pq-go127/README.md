@@ -26,6 +26,20 @@ block validity, independent validator operators or production finality.
 See [ZEV3 evidence threat boundary](../../docs/v3-pq-equivocation-evidence-boundary.md)
 and #290/#327. **Mainnet NO-GO.**
 
+## Read-only ZEV3 evidence against an independently pinned V3 genesis
+
+The existing `cmd/zephyr-v3-verify` gains OPTIONAL `-equivocation-proof`,
+`-equivocation-purpose` and `-equivocation-round` flags. It first verifies
+the out-of-band FIPS204 threshold-signed H0 manifest and exact initial
+validator root, then checks a strictly bounded, independently roster-
+authorized `ZEV3` contradiction at H1 only. The proof file is distinct
+from the 3 separately supplied genesis inputs; aliases, symlinks,
+noncanonical round/role, forged/foreign signatures and H2/changed epochs
+fail. A positive read-only result **never** grants slashing or mainnet
+status. Later heights require trusted finalized roster history, which
+this offline genesis-only CLI deliberately does not pretend to have.
+[Read-only mode boundary](../../docs/v3-readonly-genesis-cli-boundary.md).
+
 ## Single V3 production target and source-only proposer lineage
 
 **V3 will REPLACE V2; there is no plan for two active mainnets.**

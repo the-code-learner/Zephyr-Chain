@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -65,6 +66,17 @@ type successDocument struct {
 	MainnetAuthorized bool   `json:"mainnet_authorized"`
 }
 
+// Equivocation output carries NO slashing, finality or activation authority.
+// A valid pair implicates the software key in one signature slot only.
+type equivocationSuccessDocument struct {
+	successDocument
+	EquivocationVerified bool   `json:"equivocation_evidence_verified"`
+	EquivocationPurpose  string `json:"equivocation_purpose"`
+	EquivocationRound    uint64 `json:"equivocation_round"`
+	ValidatorPublicKey   string `json:"validator_public_key_b64"`
+	SlashingAuthorized   bool   `json:"slashing_authorized"`
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -78,14 +90,22 @@ func run(args []string, out, stderr io.Writer) int {
 	pinPath := flags.String("trusted-pin", "", "operator-provisioned separately authenticated V3 pin JSON")
 	inventoryPath := flags.String("inventory", "", "untrusted V3 public account, validator and council JSON")
 	proofPath := flags.String("certificate", "", "untrusted canonical binary ZGC3 authority certificate")
+	equivocationPath := flags.String("equivocation-proof", "", "optional untrusted binary ZEV3 same-round proof for first V3 genesis height")
+	purposeArg := flags.String("equivocation-purpose", "", "expected exact proposal, prevote or precommit role")
+	roundArg := flags.String("equivocation-round", "", "expected canonical decimal signing round, required with ZEV3")
 	if flags.Parse(args) != nil || flags.NArg() != 0 ||
-		*pinPath == "" || *inventoryPath == "" || *proofPath == "" {
-		fmt.Fprintln(stderr, "refused: trusted pin, inventory and certificate must be separate explicit files")
+		*pinPath == "" || *inventoryPath == "" || *proofPath == "" ||
+		(*equivocationPath == "" && (*purposeArg != "" || *roundArg != "")) ||
+		(*equivocationPath != "" && (*purposeArg == "" || *roundArg == "")) {
+		fmt.Fprintln(stderr, "refused: trusted genesis files and complete optional ZEV3 pin arguments required")
 		return 2
 	}
 	// In particular no single peer-supplied artifact can supply both the
 	// expected commitment and its own authority proof.
 	paths := []string{*pinPath, *inventoryPath, *proofPath}
+	if *equivocationPath != "" {
+		paths = append(paths, *equivocationPath)
+	}
 	infos := make([]os.FileInfo, 0, len(paths))
 	for _, path := range paths {
 		info, err := os.Lstat(path)
@@ -194,6 +214,56 @@ func run(args []string, out, stderr io.Writer) int {
 	}
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")
+	if *equivocationPath != "" {
+		// Reuse the ALREADY independently authenticated genesis council,
+		// exact first-height roster and state. No peer can provide its own
+		// trust anchor for a hostile ZEV3 evidence file.
+		var expectedPurpose pqwire.Purpose
+		switch *purposeArg {
+		case "proposal":
+			expectedPurpose = pqwire.PurposeProposal
+		case "prevote":
+			expectedPurpose = pqwire.PurposePrevote
+		case "precommit":
+			expectedPurpose = pqwire.PurposePrecommit
+		default:
+			fmt.Fprintln(stderr, "refused: unrecognized V3 same-slot equivocation purpose")
+			return 2
+		}
+		round, err := strconv.ParseUint(*roundArg, 10, 64)
+		if err != nil || strconv.FormatUint(round, 10) != *roundArg || genesis.Height != 0 {
+			fmt.Fprintln(stderr, "refused: noncanonical round or non-genesis parent")
+			return 2
+		}
+		evidenceRaw, err := readBoundedFile(*equivocationPath, pqwire.ExperimentalEquivocationWireSize, infos[3])
+		if err != nil {
+			fmt.Fprintln(stderr, "refused: missing, swapped or oversized ZEV3 file")
+			return 2
+		}
+		evidence, err := pqwire.ParseExperimentalEquivocationProof(evidenceRaw)
+		if err != nil || pqwire.VerifyPinnedExperimentalEquivocationProof(
+			evidence, expectedPurpose, genesis.Network, genesis.ActiveEpoch,
+			genesis.Height+1, round, genesis.ActiveRosterRoot, validators,
+		) != nil {
+			fmt.Fprintln(stderr, "refused: forged or non-genesis-roster equivocation evidence")
+			return 2
+		}
+		// The operator's independent root authorizes committee membership,
+		// NOT that either signed target is executable or slashable.
+		reportEvidence := equivocationSuccessDocument{
+			successDocument:      report,
+			EquivocationVerified: true,
+			EquivocationPurpose:  *purposeArg,
+			EquivocationRound:    round,
+			ValidatorPublicKey:   base64.StdEncoding.EncodeToString(evidence.First.PublicKey),
+			SlashingAuthorized:   false,
+		}
+		if encoder.Encode(reportEvidence) != nil {
+			fmt.Fprintln(stderr, "refused: ZEV3 report output failed")
+			return 2
+		}
+		return 0
+	}
 	if encoder.Encode(report) != nil {
 		fmt.Fprintln(stderr, "refused: genesis report output failed")
 		return 2

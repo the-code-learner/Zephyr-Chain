@@ -16,11 +16,13 @@ import (
 )
 
 type testCLIInput struct {
-	pin       []byte
-	inventory []byte
-	proof     []byte
-	cert      pqwire.ExperimentalGenesisCertificate
-	council   []*mldsa.PrivateKey
+	pin        []byte
+	inventory  []byte
+	proof      []byte
+	cert       pqwire.ExperimentalGenesisCertificate
+	council    []*mldsa.PrivateKey
+	validators []*mldsa.PrivateKey
+	network    [32]byte
 }
 
 func testSignedV3CLIInput(t *testing.T) testCLIInput {
@@ -47,12 +49,14 @@ func testSignedV3CLIInput(t *testing.T) testCLIInput {
 		authorityList[i] = base64.StdEncoding.EncodeToString(council[i])
 	}
 	roster := make([]pqwire.Validator, 4)
+	validatorKeys := make([]*mldsa.PrivateKey, 4)
 	validatorList := make([]validatorDocument, 4)
 	for i := range roster {
 		key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 		if err != nil {
 			t.Fatal(err)
 		}
+		validatorKeys[i] = key
 		pk := key.PublicKey().Bytes()
 		roster[i] = pqwire.Validator{PublicKey: pk, Power: uint64(i + 1)}
 		validatorList[i] = validatorDocument{
@@ -120,7 +124,7 @@ func testSignedV3CLIInput(t *testing.T) testCLIInput {
 	}
 	return testCLIInput{
 		pin: pinRaw, inventory: inventoryRaw, proof: proofRaw,
-		cert: cert, council: keys[:],
+		cert: cert, council: keys[:], validators: validatorKeys, network: network,
 	}
 }
 
