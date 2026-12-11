@@ -20,7 +20,7 @@ type testCandidateTrustedParent struct {
 
 type testVerifiedCandidateJournal struct {
 	*testHeightAdvanceJournal
-	pins map[uint64]testCandidateTrustedParent
+	pins    map[uint64]testCandidateTrustedParent
 	loseAck bool
 }
 
