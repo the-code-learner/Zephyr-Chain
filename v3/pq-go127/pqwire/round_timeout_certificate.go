@@ -121,7 +121,7 @@ func ParseExperimentalRoundTimeoutCertificate(raw []byte) (ExperimentalRoundTime
 	c := ExperimentalRoundTimeoutCertificate{
 		Epoch:   binary.BigEndian.Uint64(raw[36:44]),
 		Height:  binary.BigEndian.Uint64(raw[44:52]),
-		Round:  binary.BigEndian.Uint64(raw[52:60]),
+		Round:   binary.BigEndian.Uint64(raw[52:60]),
 		Signers: make([]IndexedVote, count),
 	}
 	copy(c.Network[:], raw[4:36])
