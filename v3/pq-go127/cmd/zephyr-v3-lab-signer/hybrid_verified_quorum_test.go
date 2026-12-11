@@ -166,6 +166,9 @@ func TestV3FourHybridPIDsVerifyExecutedProposalAndFenceTwoHeights(t *testing.T) 
 	round1, proposer1 := hybridVerifiedAvailableProposer(
 		t, network, 0, 1, roster[:], children[:3],
 	)
+	// No child may sign a later-round proposal/vote before obtaining
+	// a genuine 3/4 FIPS204, parent-pinned ZTC3 timeout certificate.
+	hybridVerifiedEnterRounds(t, children[:3], roster[:], parent, parentRoot, round1)
 	candidate1 := hybridVerifiedObtainProposal(
 		t, proposer1, round1, parent, parentRoot,
 		accounts, roster[:], h1, []pqwire.ExperimentalTransfer{tx1},
@@ -272,6 +275,7 @@ func TestV3FourHybridPIDsVerifyExecutedProposalAndFenceTwoHeights(t *testing.T) 
 	round2, proposer2 := hybridVerifiedAvailableProposer(
 		t, network, 0, 2, roster[:], children[:3],
 	)
+	hybridVerifiedEnterRounds(t, children[:3], roster[:], tip1, root1, round2)
 	candidate2 := hybridVerifiedObtainProposal(
 		t, proposer2, round2, tip1, root1,
 		nextAccounts, roster[:], h2, []pqwire.ExperimentalTransfer{tx2},
@@ -325,6 +329,101 @@ func TestV3FourHybridPIDsVerifyExecutedProposalAndFenceTwoHeights(t *testing.T) 
 		t.Fatalf("incorrect genuine two-height account state: %+v", accounts2)
 	}
 	t.Logf("V3 LOCAL TEST ONLY: 4 distinct PID private FIPS204 keys, H0 3/4 genesis, TLS1.3 hybrid ML-KEM+exporter-bound mutual ML-DSA, SIGKILL one, real scheduled proposal and signed transaction execution inside 3 PIDs, 3/4 PREVOTE/PRECOMMIT H1+H2, H3 journal revision 7, NO-GO")
+}
+
+
+func hybridVerifiedEnterRounds(
+	t *testing.T, alive []hybridQuorumProcess,
+	roster []pqwire.Validator,
+	parent pqwire.ExperimentalCheckpoint, parentRoot [32]byte,
+	toRound uint64,
+) {
+	t.Helper()
+	if toRound == 0 || toRound > 63 {
+		t.Fatal("invalid source-only round transition test target")
+	}
+	for round := uint64(0); round < toRound; round++ {
+		target, err := pqwire.ExperimentalRoundTimeoutTarget(parent, parentRoot, round)
+		if err != nil {
+			t.Fatal(err)
+		}
+		votes := make([]pqwire.Evidence, 0, len(alive))
+		for _, child := range alive {
+			status, raw := hybridQuorumPost(t, child,
+				"/verified/timeout", hybridVerifiedTimeoutRequest{Round: round})
+			if status != http.StatusOK {
+				t.Fatalf("child %d refused authentic H%d/R%d timeout: %d %q",
+					child.id.PID, parent.Height+1, round, status, raw)
+			}
+			e := hybridVerifiedDecodeEvidence(t, raw,
+				pqwire.PurposeRoundTimeout, child,
+				pqwire.ExperimentalBlockHeader{
+					Network: parent.Network, Epoch: parent.ActiveEpoch,
+					Height: parent.Height+1,
+				}, round, target)
+			votes = append(votes, e)
+		}
+		if _, err := pqwire.BuildExperimentalRoundTimeoutCertificate(
+			parent, parentRoot, round, roster, votes[:2],
+		); err == nil {
+			t.Fatal("2/4 signed timeouts falsely granted later-round admission")
+		}
+		qc, err := pqwire.BuildExperimentalRoundTimeoutCertificate(
+			parent, parentRoot, round, roster, votes,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := qc.MarshalBinary()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// First child may NOT enter round+1 on 2/4 or a tampered
+		// parent-pinned target, even with three real signature blobs.
+		if round == 0 {
+			missing := qc
+			missing.Signers = qc.Signers[:2]
+			bad, err := missing.MarshalBinary()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status, _ := hybridQuorumPost(t, alive[0],
+				"/verified/enter-round", hybridVerifiedEnterRoundRequest{TimeoutQC: bad}); status == http.StatusOK {
+				t.Fatal("child advanced round on 2/4 timeout votes")
+			}
+			forged := qc
+			forged.Target[0] ^= 0x80
+			bad, err = forged.MarshalBinary()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status, _ := hybridQuorumPost(t, alive[0],
+				"/verified/enter-round", hybridVerifiedEnterRoundRequest{TimeoutQC: bad}); status == http.StatusOK {
+				t.Fatal("child accepted forged timeout target despite pinned checkpoint")
+			}
+		}
+		for _, child := range alive {
+			status, raw := hybridQuorumPost(t, child,
+				"/verified/enter-round", hybridVerifiedEnterRoundRequest{TimeoutQC: encoded})
+			var state hybridVerifiedStatus
+			if status != http.StatusOK || json.Unmarshal(raw, &state) != nil ||
+				state.Production || state.Round != round+1 ||
+				state.Height != parent.Height+1 ||
+				state.ParentBlockHash != parent.BlockHash ||
+				state.ParentStateRoot != parentRoot {
+				t.Fatalf("child %d did not independently verify ZTC3 H%d/R%d: %d %q",
+					child.id.PID, parent.Height+1, round, status, raw)
+			}
+		}
+		if status, _ := hybridQuorumPost(t, alive[0],
+			"/verified/enter-round", hybridVerifiedEnterRoundRequest{TimeoutQC: encoded}); status == http.StatusOK {
+			t.Fatal("replayed ZTC3 certificate advanced a child twice")
+		}
+		if status, _ := hybridQuorumPost(t, alive[0],
+			"/verified/timeout", hybridVerifiedTimeoutRequest{Round: round}); status == http.StatusOK {
+			t.Fatal("stale timeout signed after local round floor advanced")
+		}
+	}
 }
 
 func hybridVerifiedAvailableProposer(
