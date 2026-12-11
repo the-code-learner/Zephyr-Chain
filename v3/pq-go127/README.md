@@ -12,6 +12,20 @@ verification, validator roster commitment and >2/3 weighted signer checks.
 Negative cases include unauthorized keys, corruption, threshold failure,
 round or network change and classical ECDSA P-256 length/downgrade attempts.
 
+## Real ML-DSA-65 ZEV3 same-round equivocation evidence (source-only)
+
+`pqwire.ExperimentalEquivocationProof` records two genuinely signed,
+canonical full-width ML-DSA-65 `ZPQ3` messages from ONE validator key,
+with different targets at the EXACT same network/epoch/height/round and
+PROPOSAL, PREVOTE or PRECOMMIT purpose. Its fixed-width `ZEV3` parser
+rejects malformed, reordered, cross-purpose, same-target, cross-round and
+classical-signature evidence. The verifier demands a **separately trusted
+roster root**, not a self-reported key or a witness's claimed committee.
+This does **not** establish slashing authority, safe BFT unlocking,
+block validity, independent validator operators or production finality.
+See [ZEV3 evidence threat boundary](../../docs/v3-pq-equivocation-evidence-boundary.md)
+and #290/#327. **Mainnet NO-GO.**
+
 ## Single V3 production target and source-only proposer lineage
 
 **V3 will REPLACE V2; there is no plan for two active mainnets.**
