@@ -59,6 +59,16 @@ A subsequent opt-in V3 research-only `ZTA3` ML-DSA-65 signed checkpoint authorit
 
 A later `ZGM3/ZGC3` experimental V3 genesis candidate provides strict ML-DSA-65 only, source-only 4..16-member distinct authority council, `>2/3` separately indexed signatures, recomputed zero-height initial account/validator commitments and externally provisioned immutable network/chain/release/policy/council pins. This neither distributes genuinely trusted authority keys nor proves real independent operators, a reproducible binary, key revocation, antirollback floor, actual BFT finality or production readiness. See [threshold genesis boundary](v3-pq-threshold-genesis-boundary.md), [#298](https://github.com/the-code-learner/Zephyr-Chain/issues/298). **NO-GO**.
 
+A separate opt-in V3 research-only `ZPH3/ZPA3` application-layer
+mutual ML-DSA-65 peer challenge-response binds exact independently pinned
+network/epoch/active roster, both expected public keys and two random
+nonce values using distinct FIPS204 signing contexts. It has NO V2
+fallback, but it does not encrypt data or authenticate HTTPS CA/leaf,
+ensure TLS session exporter binding, permanently fence replay, prevent
+live relays, prove independent operators or replace a BFT runtime.
+[Peer identity threat boundary](v3-pq-peer-mutual-auth-boundary.md).
+**P0 #292/#290/#211 still OPEN, mainnet NO-GO.**
+
 The V3 standalone module additionally contains a source-only
 `ZSJ3` canonical hash-chained PREVOTE/PRECOMMIT signing journal,
 an `ExperimentalMonotonicJournal` **interface** for atomic remote
