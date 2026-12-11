@@ -65,6 +65,19 @@ deployment. TLS exporter binding and verified PQ server identity
 remain blocking #292/#284/#302; **NO-GO**.
 See [strict hybrid TLS research boundary](v3-hybrid-tls-research-boundary.md).
 
+**Direct TLS CurveID numeric conversion downgrade guard (11 December 2026):**
+The protected Go1.27 AST V3 production-source gate also refuses any
+direct `crypto/tls.CurveID(...)` type conversion, including
+`CurveID(23)` (classical P-256), `CurveID(0x001d)` (plain X25519)
+and dynamic aliases or dot imports. Converting a numerical group ID
+can bypass a blacklist of named `CurveP256`/`X25519` constants.
+The fixed, explicitly vetted `[]tls.CurveID{tls.X25519MLKEM768}`
+declaration and inspection of `ConnectionState.CurveID` remain legal.
+Negative and positive AST fixtures run in protected Go1.27 CI.
+This is **defense-in-depth only**, not a full Go type/dataflow proof
+and not a replacement for the actual negotiated TLS group check or
+public x509 PQ WebPKI verification. No mainnet GO.
+
 **Additional explicit TLS group downgrade refusal (11 December 2026):**
 The protected Go AST sourceguard also rejects explicit
 `crypto/tls` selectors for **classical-only groups**
