@@ -22,7 +22,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: v3-cloudflare-oidc-edge${{ github.ref-CLOSE
+  group: v3-cloudflare-oidc-edge${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -40,7 +40,7 @@ jobs:
         run: bash -n scripts/v3-gh-cloudflare-edge-receipt.sh
 
   four-gh-to-cloudflare:
-    name: Real GitHub VM ${{ matrix.slot-CLOSE OIDC-authenticated WAN ML-DSA receipt
+    name: Real GitHub VM ${{ matrix.slot }} OIDC-authenticated WAN ML-DSA receipt
     needs: local-worker-security
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -61,7 +61,7 @@ jobs:
       - name: Sign on this VM with ephemeral local FIPS204 ML-DSA-65 key
         working-directory: v3/pq-go127
         env:
-          GH_SLOT: ${{ matrix.slot-CLOSE
+          GH_SLOT: ${{ matrix.slot }}
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/evidence"
@@ -70,13 +70,13 @@ jobs:
             -slot "$GH_SLOT" -out "$GITHUB_WORKSPACE/evidence/validator-$GH_SLOT.json"
       - name: Send only public signed receipt over real WAN to dedicated Cloudflare Worker
         env:
-          GH_SLOT: ${{ matrix.slot-CLOSE
+          GH_SLOT: ${{ matrix.slot }}
         run: |
           bash scripts/v3-gh-cloudflare-edge-receipt.sh \
             "evidence/validator-$GH_SLOT.json" "evidence/edge-ack-$GH_SLOT.json"
       - uses: actions/upload-artifact@v6
         with:
-          name: v3-cloudflare-slot-${{ matrix.slot-CLOSE
+          name: v3-cloudflare-slot-${{ matrix.slot }}
           path: evidence/*.json
           if-no-files-found: error
           retention-days: 7
@@ -128,6 +128,6 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: v3-gh-cloudflare-public-wan-evidence-report
-          path: ${{ runner.temp-CLOSE/v3-wan-source-report.json
+          path: ${{ runner.temp }}/v3-wan-source-report.json
           if-no-files-found: error
           retention-days: 7
