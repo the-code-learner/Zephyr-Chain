@@ -20,6 +20,30 @@ operator network. This is an explicit P0 release blocker [#302](https://github.c
 not a claim that the cutover has happened. **NO-GO.**
 
 
+**Experimental dual-ML-DSA TLS exporter channel binding (11 December 2026):**
+A source-only `ZPH3/ZPA3` research adapter signs a digest of BOTH
+independently verified ML-DSA-65 signed peer challenge/answer messages
+and the 32-byte LOCAL TLS exporter obtained from the negotiated
+TLS1.3 `X25519MLKEM768` connection, using **distinct requester and
+responder FIPS204 signing contexts**. Signature verification pins
+network/epoch/roster and the EXACT expected peer key and demands BOTH
+roles. A true localhost hybrid TLS handshake yields identical local
+exporters for both signatures; a mismatched hypothetical connection
+exporter, reflected role or tampered message fails. The exporter
+SECRET is never serialized into the application proof.
+
+**Strict boundaries:** The supplied exporter must originate from the
+exact separately validated TLS connection and never be copied from an
+untrusted peer. The code does not itself enforce durable one-time replay
+consumption, complete BFT runtime, authenticated genesis provenance,
+independent operators or hardware key custody. Its real hybrid TLS test
+uses a deliberately classical Ed25519 test certificate, NOT a valid
+post-quantum WebPKI certificate. This does NOT replace the public
+P-256 leaf/issuing CA (#292), and the crypto helper is not wired to
+a production TLS listener or live WAN network. P0 #284/#302 and
+mainnet **NO-GO**.
+See [V3 exporter-bound peer identity boundary](v3-pq-tls-exporter-channel-binding-boundary.md).
+
 **Experimental TLS 1.3 hybrid-KEM negotiation gate (11 December 2026):**
 A source-only Go 1.27 V3 helper now requests ONLY
 `X25519MLKEM768` (RFC 10024) via `CurvePreferences`, TLS1.3 and
