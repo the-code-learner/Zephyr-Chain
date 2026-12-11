@@ -253,7 +253,7 @@ func TestV3TwoRealOSProcessMutualPeerIdentityWireAndReplayRefusal(t *testing.T) 
 	// The caller may NEVER supply an arbitrary URL or port. Unknown JSON
 	// fields are rejected, and /dial can ONLY look up a pre-pinned key.
 	if status, _ := v3PeerPost(t, client, a, "/dial", struct {
-		Addr string
+		Addr              string
 		ExpectedResponder []byte
 	}{
 		Addr: "8.8.8.8:443", ExpectedResponder: b.PublicKey,
