@@ -33,6 +33,8 @@ remote signing, independently operated BFT or a mainnet GO. #284/#290/#302
 remain open.
 
 
+
+
 An additional research-only V3 verifier binds real ML-DSA signed
 scheduled-proposer identity to every phase-only executed ancestry block,
 starting from an independently pinned 3/4-council genesis, and enforces
@@ -102,6 +104,16 @@ mechanism. This is a useful operator preflight, **not an authorization
 to run two chains or a proof V3 production is ready**. See
 [genesis CLI threat boundary](v3-readonly-genesis-cli-boundary.md)
 and single-active V3 replacement P0 #302. **NO-GO**.
+
+A **V3-only four-OS-process TCP/ML-DSA lab** demonstrates authentic
+cross-process (on one CI host) 3/4 PREVOTE/PRECOMMIT messages and
+an executed signed H1 block, with one offline validator and actual
+network bytes—not mere in-process mocked vote lists. This ephemeral
+loopback HTTP signer has NO production identity, secure all-hop TLS,
+remote globally nonrollbackable journal, live proposer/timeout protocol,
+independent hosting/ownership, or restart/reorg safety. [V3 four-process
+security boundary](v3-real-fourprocess-phase-lab-boundary.md).
+**V3 production authorization remains NO-GO.**
 
 The V3 standalone module additionally contains a source-only
 `ZSJ3` canonical hash-chained PREVOTE/PRECOMMIT signing journal,
