@@ -12,6 +12,22 @@ verification, validator roster commitment and >2/3 weighted signer checks.
 Negative cases include unauthorized keys, corruption, threshold failure,
 round or network change and classical ECDSA P-256 length/downgrade attempts.
 
+## Four genuinely separate GitHub runner jobs — source-only signed PREVOTE
+
+A new **V3-only** opt-in GitHub Actions workflow launches four **separate
+GitHub-hosted Linux runner VM jobs** (not four PIDs in one runner). Each
+creates its own disposable, unexported FIPS204 ML-DSA-65 private key,
+signs a shared source/run-scoped PREVOTE and its own Linux boot ID witness,
+and publishes **only public proof bytes** as a GitHub Actions artifact.
+A fifth GitHub job checks exact SHA/run/attempt/slot, four distinct keys
+and self-reported boots, two real ML-DSA signatures per host, and a
+canonical 3/4 ZPC3 PREVOTE QC; 2/4 is refused. The artifact relay is
+**not** direct hybrid TLS or a live BFT network; the roster is assembled
+from test receipts (not independent public genesis), guest boot IDs are
+not hardware attestation, and no PRECOMMIT/validRound/restart/host
+partition is shown. See [GitHub runner evidence boundary](../../docs/v3-github-four-runner-evidence-boundary.md)
+and #327. **Production remains NO-GO.**
+
 ## Real ML-DSA-65 ZEV3 same-round equivocation evidence (source-only)
 
 `pqwire.ExperimentalEquivocationProof` records two genuinely signed,
