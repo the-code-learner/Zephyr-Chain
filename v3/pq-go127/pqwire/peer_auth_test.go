@@ -9,12 +9,12 @@ import (
 
 type testPeerPair struct {
 	network [32]byte
-	epoch uint64
-	roster []Validator
-	root [32]byte
-	keys []*mldsa.PrivateKey
+	epoch   uint64
+	roster  []Validator
+	root    [32]byte
+	keys    []*mldsa.PrivateKey
 	request ExperimentalPeerRequest
-	answer ExperimentalPeerAnswer
+	answer  ExperimentalPeerAnswer
 }
 
 func testMakeExperimentalPeerPair(t *testing.T) testPeerPair {
@@ -292,21 +292,25 @@ func TestV3PeerIdentityRejectsEveryNonCanonicalWireShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, raw := range map[string][]byte{
-		"empty": nil,
-		"request truncated": req[:len(req)-1],
-		"request trailing byte": append(append([]byte(nil), req...), 0xff),
+		"empty":                     nil,
+		"request truncated":         req[:len(req)-1],
+		"request trailing byte":     append(append([]byte(nil), req...), 0xff),
 		"answer instead of request": resp,
-		"old V2 header": []byte("ZQC3"),
-		"wrong request magic": append([]byte("ZQC3"), req[4:]...),
+		"old V2 header":             []byte("ZQC3"),
+		"wrong request magic":       append([]byte("ZQC3"), req[4:]...),
 		"request zero network": func() []byte {
 			x := append([]byte(nil), req...)
-			for i := 4; i < 36; i++ { x[i] = 0 }
+			for i := 4; i < 36; i++ {
+				x[i] = 0
+			}
 			return x
 		}(),
 		"request zero nonce": func() []byte {
 			x := append([]byte(nil), req...)
-			start := 4+32+8+32+2*PublicKeySize
-			for i := start; i < start+32; i++ { x[i] = 0 }
+			start := 4 + 32 + 8 + 32 + 2*PublicKeySize
+			for i := start; i < start+32; i++ {
+				x[i] = 0
+			}
 			return x
 		}(),
 		"request classical-sized data": make([]byte, 65),
@@ -318,15 +322,17 @@ func TestV3PeerIdentityRejectsEveryNonCanonicalWireShape(t *testing.T) {
 		})
 	}
 	for name, raw := range map[string][]byte{
-		"empty": nil,
-		"answer truncated": resp[:len(resp)-1],
-		"answer extra bytes": append(append([]byte(nil), resp...), 1),
+		"empty":                          nil,
+		"answer truncated":               resp[:len(resp)-1],
+		"answer extra bytes":             append(append([]byte(nil), resp...), 1),
 		"request substituted for answer": req,
-		"wrong answer magic": append([]byte("ZPH3"), resp[4:]...),
+		"wrong answer magic":             append([]byte("ZPH3"), resp[4:]...),
 		"answer zero responder nonce": func() []byte {
 			x := append([]byte(nil), resp...)
-			start := 4+ExperimentalPeerRequestSize
-			for i := start; i < start+32; i++ { x[i] = 0 }
+			start := 4 + ExperimentalPeerRequestSize
+			for i := start; i < start+32; i++ {
+				x[i] = 0
+			}
 			return x
 		}(),
 		"embedded request wrong magic": func() []byte {
