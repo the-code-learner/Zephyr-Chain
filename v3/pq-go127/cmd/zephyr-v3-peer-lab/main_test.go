@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,6 +35,14 @@ func TestV3PeerAuthChild(t *testing.T) {
 
 func startV3PeerChild(t *testing.T) peerLabIdentity {
 	t.Helper()
+	id, _ := startV3PeerChildManaged(t)
+	return id
+}
+
+// The managed variant allows a test to forcibly terminate and reap one
+// genuine independent process while the surviving peer mesh continues.
+func startV3PeerChildManaged(t *testing.T) (peerLabIdentity, func()) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestV3PeerAuthChild$")
 	cmd.Env = append(os.Environ(), "ZEPHYR_V3_PEER_CHILD=1")
@@ -48,11 +57,15 @@ func startV3PeerChild(t *testing.T) peerLabIdentity {
 		cancel()
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		cancel()
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	})
+	var stopped sync.Once
+	stop := func() {
+		stopped.Do(func() {
+			cancel()
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait() // Reap the SIGKILLed child before checking its TCP port.
+		})
+	}
+	t.Cleanup(stop)
 	line, err := bufio.NewReader(io.LimitReader(pipe, 8<<10)).ReadBytes('\n')
 	var id peerLabIdentity
 	if err != nil || json.Unmarshal(line, &id) != nil ||
@@ -64,7 +77,7 @@ func startV3PeerChild(t *testing.T) peerLabIdentity {
 	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
 		t.Fatalf("unexpected peer address %q", id.Addr)
 	}
-	return id
+	return id, stop
 }
 
 func v3PeerPost(t *testing.T, client *http.Client, id peerLabIdentity, path string, body any) (int, []byte) {

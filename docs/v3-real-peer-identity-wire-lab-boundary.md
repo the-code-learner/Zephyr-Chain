@@ -48,6 +48,32 @@ confidentiality or independently authenticated peer discovery:
   The workflow builds the standalone binary and runs the multi-process
   integration with Go 1.27.4 and the race detector.
 
+## Four distinct local PID mesh and real forced peer loss
+
+An additional source-only `TestV3FourRealOSProcessDirectPeerMeshAndOneSIGKILL`
+launches FOUR distinct Linux OS child processes. Each generates its own
+ML-DSA-65 key, then locally accepts a single research-only pinned
+network/epoch/roster root. Each of the 12 **directed** peer pairs opens
+a child-originated localhost TCP session and exchanges a genuine
+`ZPH3/ZPA3` request/answer with responder reserve-before-sign and
+requester single-use nonce verification. The local coordinator only
+provisions the untrusted test bootstrap; it never receives any private
+key. A valid but wrong expected committee member is refused.
+
+The fourth process is **actually SIGKILLed and reaped**. Its old TCP
+endpoint refuses connections; the remaining three complete six NEW
+direct peer handshakes. They may not impersonate the killed member's
+pinned ML-DSA public key.
+
+**This does not prove a 3-of-4 BFT quorum or independent network.**
+All four PIDs run on the SAME GitHub VM, remain within one operational
+trust domain and exchange insecure loopback HTTP. They do not execute
+PREVOTE/PRECOMMIT QC messages in this lab, independently pin an
+operator-provisioned genesis, provide a remote nonrollbackable signing
+journal, or survive physical host failure. Historical four-process
+signed-phase QC tests are separate and do not close this gap.
+Mainnet **NO-GO** (#42/#290/#298/#302).
+
 ## Exact safety and deployment limitations
 
 **This is NOT a live safe PQ P2P transport.** The HTTP link is
