@@ -109,6 +109,12 @@ func TestV3HybridQuorumTLSChild(t *testing.T) {
 	// A TLS downgrade must be refused by the server before ANY
 	// voting/signing HTTP handler becomes reachable.
 	existing := s.handlers()
+	if os.Getenv("ZEPHYR_V3_HYBRID_VERIFIED_ONLY") == "1" {
+		// Run the same real hybrid TLS + ML-DSA mutual admission path,
+		// but expose ONLY the execution-checked source-only BFT endpoints.
+		// The raw hash-only lab voter is never reachable in this mode.
+		existing = newHybridVerifiedHandler(s)
+	}
 	h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.TLS == nil {
 			labFail(w)
@@ -233,6 +239,14 @@ func serveHybridQuorumTestFrame(
 }
 
 func startHybridQuorumChild(t *testing.T) hybridQuorumProcess {
+	return startHybridQuorumChildMode(t, false)
+}
+
+func startHybridVerifiedQuorumChild(t *testing.T) hybridQuorumProcess {
+	return startHybridQuorumChildMode(t, true)
+}
+
+func startHybridQuorumChildMode(t *testing.T, verifiedOnly bool) hybridQuorumProcess {
 	t.Helper()
 	controller, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
@@ -244,6 +258,9 @@ func startHybridQuorumChild(t *testing.T) hybridQuorumProcess {
 		"ZEPHYR_V3_HYBRID_QUORUM_CHILD=1",
 		"ZEPHYR_V3_HYBRID_CONTROLLER_PUB_B64="+base64.StdEncoding.EncodeToString(controller.PublicKey().Bytes()),
 	)
+	if verifiedOnly {
+		cmd.Env = append(cmd.Env, "ZEPHYR_V3_HYBRID_VERIFIED_ONLY=1")
+	}
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
