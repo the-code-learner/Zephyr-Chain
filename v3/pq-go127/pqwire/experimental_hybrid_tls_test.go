@@ -24,13 +24,13 @@ func v3HybridTLSLabCert(t *testing.T) (tls.Certificate, *x509.CertPool) {
 		t.Fatal(err)
 	}
 	template := &x509.Certificate{
-		SerialNumber: big.NewInt(41),
-		Subject: pkix.Name{CommonName: "v3-research-localhost"},
-		DNSNames: []string{"localhost"},
-		NotBefore: time.Now().Add(-time.Hour),
-		NotAfter: time.Now().Add(time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		SerialNumber:          big.NewInt(41),
+		Subject:               pkix.Name{CommonName: "v3-research-localhost"},
+		DNSNames:              []string{"localhost"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true, IsCA: true,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, pub, priv)
@@ -48,11 +48,11 @@ func v3HybridTLSLabCert(t *testing.T) (tls.Certificate, *x509.CertPool) {
 
 func v3HybridTLSServerConfig(cert tls.Certificate, curve tls.CurveID) *tls.Config {
 	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion: tls.VersionTLS13,
-		MaxVersion: tls.VersionTLS13,
+		Certificates:     []tls.Certificate{cert},
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
 		CurvePreferences: []tls.CurveID{curve},
-		NextProtos: []string{ExperimentalV3HybridALPN},
+		NextProtos:       []string{ExperimentalV3HybridALPN},
 	}
 }
 
@@ -181,9 +181,9 @@ func TestV3HybridTLSRefusesUnpinnedTrustAndUnsafeNegotiatedGroups(t *testing.T) 
 	cs := tls.ConnectionState{
 		Version: tls.VersionTLS13, CurveID: tls.X25519MLKEM768,
 		NegotiatedProtocol: ExperimentalV3HybridALPN,
-		HandshakeComplete: true,
-		PeerCertificates: []*x509.Certificate{{}},
-		VerifiedChains: [][]*x509.Certificate{{{}}},
+		HandshakeComplete:  true,
+		PeerCertificates:   []*x509.Certificate{{}},
+		VerifiedChains:     [][]*x509.Certificate{{{}}},
 	}
 	if err := ValidateExperimentalV3HybridTLSClientSession(cs); err != nil {
 		t.Fatalf("synthetic strictly valid state unexpectedly refused: %v", err)
