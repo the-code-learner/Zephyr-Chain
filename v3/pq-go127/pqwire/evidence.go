@@ -35,6 +35,7 @@ const (
 	PurposeHTTPSResponse    Purpose = 5
 	PurposePrevote          Purpose = 6
 	PurposePrecommit        Purpose = 7
+	PurposeRoundTimeout     Purpose = 8
 )
 
 func contextFor(p Purpose) (string, error) {
@@ -53,6 +54,8 @@ func contextFor(p Purpose) (string, error) {
 		return "zephyr/v3/consensus/prevote/1", nil
 	case PurposePrecommit:
 		return "zephyr/v3/consensus/precommit/1", nil
+	case PurposeRoundTimeout:
+		return "zephyr/v3/consensus/round-timeout/1", nil
 	default:
 		return "", ErrWrongPurpose
 	}
