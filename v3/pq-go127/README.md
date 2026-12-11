@@ -21,7 +21,7 @@ separately fresh 256-bit requester/responder nonces, exact network/epoch,
 independently pinned roster root and **both expected public keys**.
 The responder verifies the requester signature and identity BEFORE signing;
 the caller verifies the exact **outstanding** request and responder identity,
-rejecting stale nonce, old epoch, wrong committee, unscheduled key, forged
+rejecting stale nonce, old epoch, wrong committee, unexpected peer, forged
 classical signature or consensus-phase reflection. No P-256/Ed25519 V2
 compatibility path exists. This is NOT a TLS identity, encryption,
 channel binding, durable replay cache or real multi-host BFT; read
