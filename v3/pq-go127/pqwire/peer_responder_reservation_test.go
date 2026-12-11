@@ -44,6 +44,27 @@ func TestV3PeerResponderOnceGenuineSignAndReplayRefusal(t *testing.T) {
 	}
 }
 
+// Even another legitimate committee member cannot substitute its private
+// key for the specific responder identity named in the signed request.
+func TestV3PeerResponderOnceOtherAuthorizedKeyCannotImpersonate(t *testing.T) {
+	p := testMakeExperimentalPeerPair(t)
+	if len(p.keys) < 3 {
+		t.Fatal("test requires a separate authorized but unexpected peer key")
+	}
+	store := NewExperimentalPeerResponderMemoryJournal()
+	if _, err := SignExperimentalPeerAnswerReserved(
+		store, p.keys[2], p.request, p.network, p.epoch, p.root, p.roster,
+	); !errors.Is(err, ErrExperimentalPeerAuth) {
+		t.Fatalf("unexpected authorized member impersonated named peer: %v", err)
+	}
+	if len(store.seen) != 0 {
+		t.Fatal("impostor incorrectly burned genuine request before identity verification")
+	}
+	if _, err := testSignOnce(p, store, p.request); err != nil {
+		t.Fatalf("expected genuine responder could not answer after impersonator refusal: %v", err)
+	}
+}
+
 func TestV3PeerResponderOnceConcurrentSameRequest(t *testing.T) {
 	p := testMakeExperimentalPeerPair(t)
 	store := NewExperimentalPeerResponderMemoryJournal()
