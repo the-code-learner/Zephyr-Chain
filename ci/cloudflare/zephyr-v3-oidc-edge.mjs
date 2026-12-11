@@ -110,7 +110,12 @@ async function handle(request) {
     // Preproduction-only coarse diagnostic, never return claims/JWT/key bytes.
     const msg = String(error?.message || '');
     const diagnostic_class = msg.includes('claims') ? 'CLAIMS' :
-      msg.includes('jwks') || msg.includes('trusted github key') ? 'JWKS' :
+      msg.includes('network-runtime') ? 'JWKS_NETWORK' :
+      msg.includes('invalid-json-runtime') ? 'JWKS_JSON' :
+      msg.includes('key-import-runtime') ? 'JWKS_IMPORT' :
+      msg.includes('no trusted github key') ? 'JWKS_NO_KEY' :
+      msg.includes('github jwks unavailable') ? 'JWKS_HTTP' :
+      msg.includes('invalid github jwks') ? 'JWKS_SCHEMA' :
       msg.includes('signature') ? 'SIGNATURE' : 'AUTH_OR_RUNTIME';
     return reply(401, 'ZEPHYR_V3_GITHUB_OIDC_REQUIRED', { diagnostic_class });
   }
