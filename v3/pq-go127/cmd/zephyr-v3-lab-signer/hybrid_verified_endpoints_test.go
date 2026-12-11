@@ -20,16 +20,16 @@ var errHybridVerified = errors.New("unverified local multi-process V3 lab candid
 
 type hybridVerifiedConfig struct {
 	Parent   pqwire.ExperimentalCheckpoint `json:"parent"`
-	Accounts []pqwire.ExperimentalAccount   `json:"accounts"`
-	Roster   []pqwire.Validator             `json:"roster"`
+	Accounts []pqwire.ExperimentalAccount  `json:"accounts"`
+	Roster   []pqwire.Validator            `json:"roster"`
 }
 
 type hybridVerifiedProposalRequest struct {
-	Parent          pqwire.ExperimentalCheckpoint `json:"parent"`
-	ParentStateRoot [32]byte                      `json:"parent_state_root"`
+	Parent          pqwire.ExperimentalCheckpoint  `json:"parent"`
+	ParentStateRoot [32]byte                       `json:"parent_state_root"`
 	Header          pqwire.ExperimentalBlockHeader `json:"header"`
-	Transfers       []pqwire.ExperimentalTransfer `json:"transfers"`
-	Round           uint64                        `json:"round"`
+	Transfers       []pqwire.ExperimentalTransfer  `json:"transfers"`
+	Round           uint64                         `json:"round"`
 }
 
 type hybridVerifiedPhaseRequest struct {
