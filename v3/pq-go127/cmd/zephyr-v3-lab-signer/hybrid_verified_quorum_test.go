@@ -331,7 +331,6 @@ func TestV3FourHybridPIDsVerifyExecutedProposalAndFenceTwoHeights(t *testing.T) 
 	t.Logf("V3 LOCAL TEST ONLY: 4 distinct PID private FIPS204 keys, H0 3/4 genesis, TLS1.3 hybrid ML-KEM+exporter-bound mutual ML-DSA, SIGKILL one, real scheduled proposal and signed transaction execution inside 3 PIDs, 3/4 PREVOTE/PRECOMMIT H1+H2, H3 journal revision 7, NO-GO")
 }
 
-
 func hybridVerifiedEnterRounds(
 	t *testing.T, alive []hybridQuorumProcess,
 	roster []pqwire.Validator,
@@ -359,7 +358,7 @@ func hybridVerifiedEnterRounds(
 				pqwire.PurposeRoundTimeout, child,
 				pqwire.ExperimentalBlockHeader{
 					Network: parent.Network, Epoch: parent.ActiveEpoch,
-					Height: parent.Height+1,
+					Height: parent.Height + 1,
 				}, round, target)
 			votes = append(votes, e)
 		}
