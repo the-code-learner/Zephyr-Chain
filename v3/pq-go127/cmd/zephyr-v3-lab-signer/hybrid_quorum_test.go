@@ -164,7 +164,7 @@ func readHybridQuorumTestFrame(input io.Reader) (*http.Request, error) {
 	}
 	if request.ProtoMajor != 1 || request.ProtoMinor != 1 ||
 		request.Method != http.MethodPost || !request.Close ||
-		request.ContentLength < 0 || request.ContentLength > maxLabRequestBytes ||
+		request.ContentLength <= 0 || request.ContentLength > maxLabRequestBytes ||
 		len(request.TransferEncoding) != 0 {
 		// The TCP/TLS connection is immediately closed by the caller.
 		// Do not drain an untrusted, oversized or ambiguous request body.
