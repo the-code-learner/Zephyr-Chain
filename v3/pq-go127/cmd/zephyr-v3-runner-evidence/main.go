@@ -55,23 +55,23 @@ type checkedRunner struct {
 }
 
 type runnerReport struct {
-	Protocol                  string   `json:"protocol"`
-	Commit                    string   `json:"commit_sha"`
-	RunID                     string   `json:"github_run_id"`
-	Attempt                   string   `json:"github_attempt"`
-	GitHubRunnerJobs          int      `json:"github_runner_jobs"`
-	DistinctReportedBootIDs   int      `json:"distinct_reported_linux_boot_ids"`
-	DistinctEphemeralMLDSAKeys int     `json:"distinct_ephemeral_ml_dsa_keys"`
-	QuorumRosterRoot          string   `json:"self_assembled_roster_root_hex"`
-	PrevoteQCDigest           string   `json:"three_of_four_prevote_qc_sha256_hex"`
-	ReportedBootIDs           []string `json:"reported_boot_ids"`
-	ThreeOfFourVerified       bool     `json:"three_of_four_real_prevote_signatures_verified"`
-	TwoOfFourRejected         bool     `json:"two_of_four_prevote_signatures_rejected"`
-	DirectPeerTLSVerified     bool     `json:"direct_peer_hybrid_tls_verified"`
-	IndependentOperators      bool     `json:"independent_provider_operators_verified"`
-	ExternalRosterPinned      bool     `json:"externally_authenticated_roster_pinned"`
-	ExecutedBFTFinality       bool     `json:"executed_bft_finality_verified"`
-	MainnetAuthorized         bool     `json:"mainnet_authorized"`
+	Protocol                   string   `json:"protocol"`
+	Commit                     string   `json:"commit_sha"`
+	RunID                      string   `json:"github_run_id"`
+	Attempt                    string   `json:"github_attempt"`
+	GitHubRunnerJobs           int      `json:"github_runner_jobs"`
+	DistinctReportedBootIDs    int      `json:"distinct_reported_linux_boot_ids"`
+	DistinctEphemeralMLDSAKeys int      `json:"distinct_ephemeral_ml_dsa_keys"`
+	QuorumRosterRoot           string   `json:"self_assembled_roster_root_hex"`
+	PrevoteQCDigest            string   `json:"three_of_four_prevote_qc_sha256_hex"`
+	ReportedBootIDs            []string `json:"reported_boot_ids"`
+	ThreeOfFourVerified        bool     `json:"three_of_four_real_prevote_signatures_verified"`
+	TwoOfFourRejected          bool     `json:"two_of_four_prevote_signatures_rejected"`
+	DirectPeerTLSVerified      bool     `json:"direct_peer_hybrid_tls_verified"`
+	IndependentOperators       bool     `json:"independent_provider_operators_verified"`
+	ExternalRosterPinned       bool     `json:"externally_authenticated_roster_pinned"`
+	ExecutedBFTFinality        bool     `json:"executed_bft_finality_verified"`
+	MainnetAuthorized          bool     `json:"mainnet_authorized"`
 }
 
 func (c challenge) validate() error {
@@ -235,13 +235,13 @@ func verifyReceipts(c challenge, receipts []runnerReceipt) (runnerReport, error)
 	qcHash := sha256.Sum256(wire)
 	report := runnerReport{
 		Protocol: "zephyr/v3/ML-DSA-65/source-only/github-multi-runner-prevote",
-		Commit: c.Commit, RunID: c.RunID, Attempt: c.Attempt,
+		Commit:   c.Commit, RunID: c.RunID, Attempt: c.Attempt,
 		GitHubRunnerJobs: 4, DistinctReportedBootIDs: len(bootIDs),
 		DistinctEphemeralMLDSAKeys: len(publicKeys),
-		QuorumRosterRoot: hex.EncodeToString(root[:]),
-		PrevoteQCDigest: hex.EncodeToString(qcHash[:]),
-		ReportedBootIDs: []string{checked[0].boot, checked[1].boot, checked[2].boot, checked[3].boot},
-		ThreeOfFourVerified: true, TwoOfFourRejected: true,
+		QuorumRosterRoot:           hex.EncodeToString(root[:]),
+		PrevoteQCDigest:            hex.EncodeToString(qcHash[:]),
+		ReportedBootIDs:            []string{checked[0].boot, checked[1].boot, checked[2].boot, checked[3].boot},
+		ThreeOfFourVerified:        true, TwoOfFourRejected: true,
 		DirectPeerTLSVerified: false, IndependentOperators: false,
 		ExternalRosterPinned: false, ExecutedBFTFinality: false,
 		MainnetAuthorized: false,
