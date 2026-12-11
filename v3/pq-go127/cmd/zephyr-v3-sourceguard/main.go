@@ -30,14 +30,14 @@ var forbiddenClassicalImports = map[string]bool{
 // NOT a full type/dataflow checker: the independently checked LIVE TLS
 // handshake must still insist on tls.X25519MLKEM768 with no fallback.
 var forbiddenTLSGroups = map[string]bool{
-	"CurveP256":           true,
-	"CurveP384":           true,
-	"CurveP521":           true,
-	"X25519":              true,
-	"SecP256r1MLKEM768":   true,
+	"CurveP256":          true,
+	"CurveP384":          true,
+	"CurveP521":          true,
+	"X25519":             true,
+	"SecP256r1MLKEM768":  true,
 	"SecP384r1MLKEM1024": true,
-	"MLKEM768":            true,
-	"MLKEM1024":           true,
+	"MLKEM768":           true,
+	"MLKEM1024":          true,
 }
 
 type finding struct {
