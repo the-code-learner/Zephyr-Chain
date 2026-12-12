@@ -26,26 +26,26 @@ import (
 const liveKeyPrefix = "zephyr-v3-live-conditional-slot-"
 
 type livePolkaReport struct {
-	Protocol                  string       `json:"protocol"`
-	Commit                    string       `json:"commit_sha"`
-	RunID                     string       `json:"github_run_id"`
-	Attempt                   string       `json:"github_attempt"`
-	PrevoteQCSHA256           string       `json:"verified_prevote_qc_sha256_hex"`
-	PrecommitQCSHA256         string       `json:"verified_precommit_qc_sha256_hex"`
-	AuthenticatedBootIDs      int          `json:"distinct_signed_linux_boot_ids"`
-	DistinctMLDSAKeys         int          `json:"distinct_ephemeral_ml_dsa_keys"`
-	ConditionalQCWitnesses    int          `json:"same_key_signed_polka_witnesses"`
-	ThreeOfFourPrevote        bool         `json:"three_of_four_prevote_qc_verified"`
-	TwoOfFourPrevoteRejected  bool         `json:"two_of_four_prevote_qc_rejected"`
-	ThreeOfFourPrecommit      bool         `json:"three_of_four_precommit_qc_verified"`
-	TwoOfFourPrecommitRejected bool        `json:"two_of_four_precommit_qc_rejected"`
-	OriginalKeyConditional    bool         `json:"original_key_conditional_polka_evidence_verified"`
-	OnlyGitHubArtifactRelay   bool         `json:"github_artifact_relay_only"`
-	DirectPeerHybridTLS       bool         `json:"direct_peer_hybrid_tls_verified"`
-	IndependentOperators      bool         `json:"independent_provider_operators_verified"`
-	ExternalRosterPinned      bool         `json:"externally_authenticated_roster_pinned"`
-	ExecutedBFTFinality       bool         `json:"executed_bft_finality_verified"`
-	MainnetAuthorized         bool         `json:"mainnet_authorized"`
+	Protocol                   string `json:"protocol"`
+	Commit                     string `json:"commit_sha"`
+	RunID                      string `json:"github_run_id"`
+	Attempt                    string `json:"github_attempt"`
+	PrevoteQCSHA256            string `json:"verified_prevote_qc_sha256_hex"`
+	PrecommitQCSHA256          string `json:"verified_precommit_qc_sha256_hex"`
+	AuthenticatedBootIDs       int    `json:"distinct_signed_linux_boot_ids"`
+	DistinctMLDSAKeys          int    `json:"distinct_ephemeral_ml_dsa_keys"`
+	ConditionalQCWitnesses     int    `json:"same_key_signed_polka_witnesses"`
+	ThreeOfFourPrevote         bool   `json:"three_of_four_prevote_qc_verified"`
+	TwoOfFourPrevoteRejected   bool   `json:"two_of_four_prevote_qc_rejected"`
+	ThreeOfFourPrecommit       bool   `json:"three_of_four_precommit_qc_verified"`
+	TwoOfFourPrecommitRejected bool   `json:"two_of_four_precommit_qc_rejected"`
+	OriginalKeyConditional     bool   `json:"original_key_conditional_polka_evidence_verified"`
+	OnlyGitHubArtifactRelay    bool   `json:"github_artifact_relay_only"`
+	DirectPeerHybridTLS        bool   `json:"direct_peer_hybrid_tls_verified"`
+	IndependentOperators       bool   `json:"independent_provider_operators_verified"`
+	ExternalRosterPinned       bool   `json:"externally_authenticated_roster_pinned"`
+	ExecutedBFTFinality        bool   `json:"executed_bft_finality_verified"`
+	MainnetAuthorized          bool   `json:"mainnet_authorized"`
 }
 
 func liveKeyFile(slot int) (string, error) {
@@ -302,17 +302,17 @@ func verifyLiveConditionalEvidence(
 	}
 	return livePolkaReport{
 		Protocol: "zephyr/v3/ML-DSA-65/GH-concurrent-conditional-polka/source-lab",
-		Commit: c.Commit, RunID: c.RunID, Attempt: c.Attempt,
-		PrevoteQCSHA256: hex.EncodeToString(digest[:]),
-		PrecommitQCSHA256: report.PrecommitQCDigest,
-		AuthenticatedBootIDs: report.DistinctReportedBootIDs,
-		DistinctMLDSAKeys: report.DistinctEphemeralMLDSAKeys,
-		ConditionalQCWitnesses: 4,
-		ThreeOfFourPrevote: report.ThreeOfFourVerified,
-		TwoOfFourPrevoteRejected: report.TwoOfFourRejected,
-		ThreeOfFourPrecommit: report.ThreeOfFourTwoPhaseVerified,
+		Commit:   c.Commit, RunID: c.RunID, Attempt: c.Attempt,
+		PrevoteQCSHA256:            hex.EncodeToString(digest[:]),
+		PrecommitQCSHA256:          report.PrecommitQCDigest,
+		AuthenticatedBootIDs:       report.DistinctReportedBootIDs,
+		DistinctMLDSAKeys:          report.DistinctEphemeralMLDSAKeys,
+		ConditionalQCWitnesses:     4,
+		ThreeOfFourPrevote:         report.ThreeOfFourVerified,
+		TwoOfFourPrevoteRejected:   report.TwoOfFourRejected,
+		ThreeOfFourPrecommit:       report.ThreeOfFourTwoPhaseVerified,
 		TwoOfFourPrecommitRejected: report.TwoOfFourPrecommitRejected,
-		OriginalKeyConditional: true, OnlyGitHubArtifactRelay: true,
+		OriginalKeyConditional:     true, OnlyGitHubArtifactRelay: true,
 		DirectPeerHybridTLS: false, IndependentOperators: false,
 		ExternalRosterPinned: false, ExecutedBFTFinality: false,
 		MainnetAuthorized: false,
