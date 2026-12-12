@@ -58,20 +58,20 @@ func verifyActualEdgeTLS(cs tls.ConnectionState) error {
 
 func newEdgeClient() *http.Client {
 	cfg := &tls.Config{
-		MinVersion:       tls.VersionTLS13,
-		MaxVersion:       tls.VersionTLS13,
-		ServerName:       edgeHostname,
-		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
-		NextProtos:       []string{"http/1.1"},
+		MinVersion:         tls.VersionTLS13,
+		MaxVersion:         tls.VersionTLS13,
+		ServerName:         edgeHostname,
+		CurvePreferences:   []tls.CurveID{tls.X25519MLKEM768},
+		NextProtos:         []string{"http/1.1"},
 		ClientSessionCache: nil,
-		VerifyConnection: validateEdgeKeyExchange,
+		VerifyConnection:   validateEdgeKeyExchange,
 	}
 	transport := &http.Transport{
-		TLSClientConfig: cfg,
+		TLSClientConfig:   cfg,
 		ForceAttemptHTTP2: false,
 		DisableKeepAlives: true,
-		MaxConnsPerHost: 1,
-		Proxy: nil,
+		MaxConnsPerHost:   1,
+		Proxy:             nil,
 	}
 	return &http.Client{
 		Timeout: 40 * time.Second, Transport: transport,
