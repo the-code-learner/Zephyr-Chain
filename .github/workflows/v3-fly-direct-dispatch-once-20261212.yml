@@ -1,6 +1,11 @@
 name: V3 ONLY ONE-TIME authorized direct GitHub to Fly Machine research experiment dispatcher
 
 on:
+  # Parse this YAML on PR without executing: the job guard below is
+  # strictly push-only and the matching squash title is unknown on PR.
+  pull_request:
+    paths:
+      - '.github/workflows/v3-fly-direct-dispatch-once-20261212.yml'
   push:
     branches: [main]
     paths:
