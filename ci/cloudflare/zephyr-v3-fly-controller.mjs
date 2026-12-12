@@ -253,7 +253,7 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       config?.image!==expected.config.image||
       JSON.stringify(config?.init?.exec)!==JSON.stringify(expected.config.init.exec)||
       config?.restart?.policy!=='no'||config?.auto_destroy!==false||
-      !Array.isArray(config?.services)||config.services.length!==0||
+      (config?.services!==undefined && (!Array.isArray(config.services)||config.services.length!==0))||
       config?.guest?.cpu_kind!=='shared'||config?.guest?.cpus!==2||
       config?.guest?.memory_mb!==4096)
       return reply(503,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED');
