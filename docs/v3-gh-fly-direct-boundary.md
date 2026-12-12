@@ -56,6 +56,14 @@ This modification remains source-only until actual Fly provider
 allocation, original Go TCP/TLS/ML-DSA handshake, and app deletion
 have ALL been independently confirmed. **MAINNET NO-GO.**
 
+## 12 December 2026 — FlyV1 GraphQL credential-scheme correction
+
+The first live attempt after #353, [GH Actions 49005575368](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49005575368), independently confirmed the original V3 GitHub OIDC controller/broker works, one ephemeral Fly app is created, **GraphQL IPv4 allocation remains unverified**, **no Fly VM** is created and the app is again deleted, with provider HTTP404. This is not a successful GH↔Fly socket or ML-DSA handshake.
+
+The previous private Fly GraphQL implementation accidentally prefixed the *already formatted* existing `FlyV1 fm2_...` macaroon with `Bearer `, producing `Authorization: Bearer FlyV1 fm2_...`. According to Fly's [macaroon authentication specification](https://github.com/superfly/macaroon/blob/main/macaroon-thought.md), both GraphQL and Machines REST authenticate that token using `Authorization: FlyV1 fm2_...`. The new source fix passes the existing authorized token unchanged (identical to known-working Machines REST) with a source-only negative regression test explicitly refusing double-prefixing. **The secret remains only inside the private Postmaster Worker**, and the existing GraphQL mutation, exact app scope, no provider error leakage, non-duplicate allocation, 404 cleanup and all old Fly tests are unchanged.
+
+This is a researched probable cause, **not an assertion that the next live Fly allocation or original hybrid TLS exchange has succeeded**. A new approved one-shot run on protected main must verify IP assignment, original Fly VM, direct GH↔Fly TCP TLS1.3/X25519MLKEM768/ML-DSA, and exact app cleanup.
+
 ## Source and runtime gates
 
 A pull request first requires V3 sourceguard, Go1.27 race tests, signed GitHub OIDC and exact Fly controller/broker tests, canonical gofmt and bash syntax. No Fly resource is touched by ordinary PRs or pushes. After merging to protected `main`, an explicitly authorized one-shot manual workflow can create the temporary public Fly Machine, run live GH↔Fly network and crypto proof, independently verify provider exit code zero, and remove exact Fly app, verifying provider HTTP 404. Any failed gate remains recorded as a NO-GO, not synthetic proof.
