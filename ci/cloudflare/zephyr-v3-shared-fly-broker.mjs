@@ -1,0 +1,159 @@
+// Optional ADDITIVE route for the EXISTING private Postmaster Worker only.
+// Import into its existing router; never replace Postmaster's default handler.
+// Uses exactly the already-bound FLY_READONLY_TOKEN; NEVER reveals/rebinds it.
+// GH OIDC RS256 is checked independently of the public Zephyr V3 Worker.
+// ONLY the immutable Zephyr V3 source-only crypto smoke API calls are allowed.
+// No production V3, BFT/QC signer, P-256, mainnet, CORTEX route or database writes.
+import {machinePayload,appName,claimsAllowed} from './zephyr-v3-fly-controller.mjs';
+
+const PREFIX='/_zephyr/v3/fly/v1/';
+const AUDIENCE='zephyr-v3-fly-source-smoke-v1';
+const JWKS='https://token.actions.githubusercontent.com/.well-known/jwks';
+const API='https://api.machines.dev/v1/apps';
+const SHA=/^[a-f0-9]{40}$/,NONCE=/^[a-f0-9]{32}$/,MID=/^[a-f0-9]{10,36}$/;
+const reply=(status,kind,fields={})=>new Response(JSON.stringify({
+  kind,mainnetAuthorized:false,flySignerAuthenticated:false,
+  executedBFTFinalityVerified:false,...fields
+}),{status,headers:{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'}});
+async function limited(stream,maxBytes){
+  if(!stream)throw Error('missing body');
+  const chunks=[];let n=0;const r=stream.getReader();
+  try{
+    for(;;){
+      const {done,value}=await r.read();
+      if(done)break;
+      n+=value.byteLength;if(n>maxBytes)throw Error('oversize');
+      chunks.push(value);
+    }
+  }catch(e){try{await r.cancel();}catch{}throw e;}
+  const bytes=new Uint8Array(n);let off=0;
+  for(const v of chunks){bytes.set(v,off);off+=v.byteLength;}
+  return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+}
+function decode(s) {
+  if(typeof s!=='string'||s.length>14000||!/^[A-Za-z0-9_-]+$/.test(s))throw Error('JWT segment');
+  const raw=atob(s.replace(/-/g,'+').replace(/_/g,'/'));
+  if(raw.length>8192)throw Error('JWT segment oversized');
+  return Uint8Array.from(raw,c=>c.charCodeAt(0));
+}
+async function verify(auth,fetcher,now){
+  try{
+    if(!/^Bearer [A-Za-z0-9._-]{300,14000}$/.test(auth||''))return null;
+    const parts=auth.slice(7).split('.');
+    if(parts.length!==3)return null;
+    const header=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(decode(parts[0])));
+    const claims=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(decode(parts[1])));
+    if(header?.alg!=='RS256'||typeof header.kid!=='string'||header.kid.length>120||
+      !/^[A-Za-z0-9._-]+$/.test(header.kid)||!claimsAllowed(claims,Math.floor(now/1000)))return null;
+    const response=await fetcher(JWKS,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(6000),
+      headers:{Accept:'application/json'}});
+    if(response.status!==200||response.redirected)return null;
+    const keys=JSON.parse(await limited(response.body,65536)).keys;
+    if(!Array.isArray(keys)||keys.length>30)return null;
+    const matches=keys.filter(k=>k.kid===header.kid&&k.kty==='RSA'&&
+      (!k.alg||k.alg==='RS256')&&k.use==='sig'&&typeof k.n==='string'&&typeof k.e==='string');
+    if(matches.length!==1)return null;
+    const key=await crypto.subtle.importKey('jwk',matches[0],
+      {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+    if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,decode(parts[2]),
+      new TextEncoder().encode(parts[0]+'.'+parts[1])))return null;
+    return {sha:claims.sha,run:String(claims.run_id),attempt:String(claims.run_attempt)};
+  }catch{return null;}
+}
+function contextBody(x,c){
+  if(!x||typeof x!=='object'||Array.isArray(x)||!SHA.test(x.sourceSHA||'')||
+     !NONCE.test(x.nonce||'')||x.sourceSHA!==c.sha||x.runID!==c.run||
+     x.runAttempt!==c.attempt)return false;
+  return true;
+}
+function allowedCommand(x,c){
+  const base='/'+appName(c,x.nonce);
+  const midBase=base+'/machines/';
+  if(x.method==='POST'&&x.path===''){
+    const b=x.body;
+    return !!b&&typeof b==='object'&&!Array.isArray(b)&&
+      Object.keys(b).sort().join(',')==='name,org_slug'&&
+      b.name===base.slice(1)&&b.org_slug==='personal';
+  }
+  if(x.method==='POST'&&x.path===midBase.slice(0,-1)){
+    const expected=machinePayload(c.sha);
+    return JSON.stringify(x.body)===JSON.stringify(expected);
+  }
+  if(x.method==='GET'&&x.path===base)return x.body===null;
+  if(x.method==='DELETE'&&x.path===base+'?force=true')return x.body===null;
+  if(x.method==='GET'&&x.path.startsWith(midBase)&&MID.test(x.path.slice(midBase.length)))
+    return x.body===null;
+  return false;
+}
+function safeResult(method,path,raw){
+  if(method==='POST'&&path.endsWith('/machines'))
+    return {id:typeof raw?.id==='string'&&MID.test(raw.id)?raw.id:null};
+  if(method==='GET'&&path.includes('/machines/')){
+    const c=raw?.config;
+    return {id:raw?.id,name:raw?.name,region:raw?.region,state:raw?.state,
+      config:{
+        image:c?.image,init:{exec:c?.init?.exec},restart:{policy:c?.restart?.policy},
+        auto_destroy:c?.auto_destroy,guest:{
+          cpu_kind:c?.guest?.cpu_kind,cpus:c?.guest?.cpus,memory_mb:c?.guest?.memory_mb},
+        services:c?.services
+      },
+      events:(Array.isArray(raw?.events)?raw.events:[]).slice(-20).map(e=>({
+        request:{exit_event:{exit_code:e?.request?.exit_event?.exit_code}}
+      }))
+    };
+  }
+  return null; // No Fly secret, environment, app inventory or arbitrary provider body.
+}
+async function fly(token,fetcher,method,path,body){
+  const init={method,redirect:'manual',signal:AbortSignal.timeout(18000),
+    headers:{Authorization:token,Accept:'application/json'}};
+  if(body!==null){init.headers['Content-Type']='application/json';init.body=JSON.stringify(body);}
+  let r;
+  try{r=await fetcher(API+path,init);}catch{return {status:null,json:null};}
+  if(r.redirected)return {status:null,json:null};
+  let val=null;
+  if(r.status>=200&&r.status<300){
+    try{const raw=await limited(r.body,65536);val=raw?JSON.parse(raw):null;}catch{}
+  }
+  return {status:r.status,json:safeResult(method,path,val)};
+}
+export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Date.now()}={}){
+  let action;
+  try{
+    const url=new URL(request.url);
+    if(!url.pathname.startsWith(PREFIX))return null; // CORTEX unchanged.
+    if(url.search||url.hash||request.method!=='POST')return reply(404,'ZEPHYR_V3_BROKER_ROUTE_DENIED');
+    action=url.pathname.slice(PREFIX.length);
+    if(action!=='capabilities'&&action!=='execute')return reply(404,'ZEPHYR_V3_BROKER_ROUTE_DENIED');
+  }catch{return reply(404,'ZEPHYR_V3_BROKER_ROUTE_DENIED');}
+  if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')
+    return reply(415,'ZEPHYR_V3_BROKER_JSON_ONLY');
+  const c=await verify(request.headers.get('authorization'),fetcher,now);
+  if(!c)return reply(401,'ZEPHYR_V3_BROKER_OIDC_REJECTED');
+  let body;
+  try{body=JSON.parse(await limited(request.body,32768));}
+  catch{return reply(400,'ZEPHYR_V3_BROKER_BODY_REFUSED');}
+  if(!contextBody(body,c))return reply(403,'ZEPHYR_V3_BROKER_CONTEXT_REFUSED');
+  if(typeof env?.FLY_READONLY_TOKEN!=='string'||
+     !env.FLY_READONLY_TOKEN.startsWith('FlyV1 fm2_')||
+     env.FLY_READONLY_TOKEN.length<30||env.FLY_READONLY_TOKEN.length>2048)
+    return reply(503,'ZEPHYR_V3_BROKER_EXISTING_FLY_CREDENTIAL_UNAVAILABLE');
+  if(action==='capabilities'){
+    if(Object.keys(body).sort().join(',')!=='nonce,runAttempt,runID,sourceSHA')
+      return reply(400,'ZEPHYR_V3_BROKER_BAD_CAPABILITY_PAYLOAD');
+    return reply(200,'zephyr-v3-fly-existing-token-broker-v1',{
+      v3_source_smoke:true,fly_api_proxy_ready:true,
+      sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt
+    });
+  }
+  if(Object.keys(body).sort().join(',')!=='body,method,nonce,path,runAttempt,runID,sourceSHA'||
+     !allowedCommand(body,c))return reply(403,'ZEPHYR_V3_BROKER_FLY_CALL_DENIED');
+  const result=await fly(env.FLY_READONLY_TOKEN,fetcher,body.method,body.path,body.body);
+  if(!Number.isInteger(result.status)||result.status<200||result.status>599)
+    return reply(503,'ZEPHYR_V3_BROKER_PROVIDER_UNVERIFIED');
+  return reply(200,'zephyr-v3-fly-existing-token-broker-result-v1',{
+    sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt,
+    method:body.method,path:body.path,fly_http_status:result.status,
+    fly_result:result.json
+  });
+}
