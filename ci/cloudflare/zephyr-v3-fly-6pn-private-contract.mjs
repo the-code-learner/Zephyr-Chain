@@ -1,0 +1,180 @@
+// V3 SOURCE-ONLY research contract: exact ownership of an *isolated* Fly 6PN.
+//
+// Pure logic only. No Fly API call, token, GitHub OIDC, D1 mutation, VM,
+// WireGuard peer or deployment. Importing this module has no side effects.
+// Never authorize mainnet or assert provider features are available.
+const SHA=/^[a-f0-9]{40}$/;
+const NONCE=/^[a-f0-9]{32}$/;
+const NUM=/^[1-9][0-9]{0,17}$/;
+const BAD_NETWORK=new Set(['default','personal','cortex','main','production','v2','']);
+const EXACT_ORG='personal';
+const NETWORK_PREFIX='zephyr-v3-6pn-';
+const APP_PREFIX='zephyr-v3-fly-';
+const PEER_PREFIX='zephyr-v3-wg-';
+
+function object(x) {
+  return x!==null && typeof x==='object' && !Array.isArray(x);
+}
+function reject(message) {
+  throw Error('V3_6PN_NO_GO_'+message);
+}
+function keysAre(o,fields) {
+  return object(o) && Object.keys(o).sort().join(',')===fields.slice().sort().join(',');
+}
+function scopeAllowed(c) {
+  return keysAre(c,['sourceSHA','runID','runAttempt','nonce']) &&
+    SHA.test(c.sourceSHA)&&NUM.test(c.runID)&&NUM.test(c.runAttempt)&&
+    NONCE.test(c.nonce);
+}
+export function exactPrivate6PNPlan(context) {
+  if(!scopeAllowed(context))reject('SOURCE_CONTEXT');
+  const run=context.runID.slice(-10),n=context.nonce.slice(0,8);
+  const network=NETWORK_PREFIX+run+'-'+n;
+  const appName=APP_PREFIX+run+'-'+n;
+  const peerName=PEER_PREFIX+run+'-'+n;
+  if(BAD_NETWORK.has(network)||!network.startsWith(NETWORK_PREFIX)||
+     network===appName||network.length>63||network.length<20)
+    reject('NETWORK_NAME');
+  return Object.freeze({
+    appName,network,peerName,
+    sourceSHA:context.sourceSHA,runID:context.runID,
+    runAttempt:context.runAttempt,nonce:context.nonce,
+    orgSlug:EXACT_ORG,sourceOnly:true,mainnetAuthorized:false
+  });
+}
+function isPlan(p) {
+  if(!object(p)||Object.keys(p).sort().join(',')!==
+     ['appName','network','peerName','sourceSHA','runID','runAttempt',
+      'nonce','orgSlug','sourceOnly','mainnetAuthorized'].sort().join(','))
+    return false;
+  try {
+    const original=exactPrivate6PNPlan({
+      sourceSHA:p.sourceSHA,runID:p.runID,
+      runAttempt:p.runAttempt,nonce:p.nonce
+    });
+    return Object.keys(original).every(k=>p[k]===original[k]);
+  }catch{return false;}
+}
+export function exactPrivateAppCreateBody(plan) {
+  if(!isPlan(plan))reject('BAD_PLAN');
+  // Existing Fly REST POST /v1/apps accepts "network" only at app creation.
+  // Omission would join the organization default network and expose CORTEX.
+  return Object.freeze({name:plan.appName,org_slug:EXACT_ORG,network:plan.network});
+}
+export function verifyExactPrivate6PNInventory(plan,inventory,phase) {
+  if(!isPlan(plan))reject('BAD_PLAN');
+  if(phase!=='before-create'&&phase!=='after-create')reject('PHASE');
+  // Strict complete and finite provider REST GET /v1/apps?org_slug=personal
+  // (not a caller-supplied list). Partial/paginated inventories are unsafe.
+  if(!object(inventory)||!Number.isSafeInteger(inventory.total_apps)||
+     inventory.total_apps<0||inventory.total_apps>200||
+     !Array.isArray(inventory.apps)||
+     inventory.apps.length!==inventory.total_apps)
+    reject('INVENTORY_INCOMPLETE');
+  let own=0,sameNetwork=0;
+  const seen=new Set();
+  for(const a of inventory.apps){
+    if(!object(a)||typeof a.name!=='string'||a.name.length>150||
+       seen.has(a.name))reject('APP_INVENTORY_UNVERIFIED');
+    seen.add(a.name);
+    if(a.name===plan.appName){
+      own++;
+      if(a.network!==plan.network)reject('APP_NETWORK_MISMATCH');
+    }
+    if(a.network===plan.network){
+      sameNetwork++;
+      // A shared custom network could also contain an unrelated CORTEX app.
+      if(a.name!==plan.appName)reject('FOREIGN_NETWORK_MEMBER');
+    }
+  }
+  if(phase==='before-create'&&(own!==0||sameNetwork!==0))
+    reject('NETWORK_ALREADY_CLAIMED');
+  if(phase==='after-create'&&(own!==1||sameNetwork!==1))
+    reject('EXACT_APP_NOT_PROVEN');
+  // This is a scoped inventory gate, NOT an attestation of network isolation
+  // by a second independent operator or a live TCP connection.
+  return Object.freeze({
+    phase,network_members:sameNetwork,exact_owned_app_count:own,
+    default_network_used:false,mainnetAuthorized:false
+  });
+}
+function decodePublicKey(x) {
+  if(typeof x!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(x))reject('WG_PUBKEY_FORM');
+  let bytes;
+  try{
+    const raw=atob(x);
+    bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+  }catch{reject('WG_PUBKEY_B64');}
+  if(bytes.length!==32||bytes.every(b=>b===0))reject('WG_PUBKEY_INVALID');
+  // Canonical base64 only; no alternative encodings or unicode whitespace.
+  if(btoa(String.fromCharCode(...bytes))!==x)reject('WG_PUBKEY_NONCANONICAL');
+}
+function validGlobalOrgID(x) {
+  // GraphQL organization ID must not be a Fly REST numeric internal ID.
+  return typeof x==='string'&&x.length>=4&&x.length<=256&&
+    /^[A-Za-z0-9_+=-]+$/.test(x)&&!/^[0-9]+$/.test(x);
+}
+export const FIXED_6PN_PEER_MUTATION=
+  'mutation($input: AddWireGuardPeerInput!) { addWireGuardPeer(input: $input) { network peerip endpointip pubkey } }';
+export function exactPrivatePeerMutationSpec(plan,globalOrgID,publicKey) {
+  if(!isPlan(plan))reject('BAD_PLAN');
+  if(!validGlobalOrgID(globalOrgID))reject('ORG_GLOBAL_ID_UNVERIFIED');
+  decodePublicKey(publicKey);
+  // CONSTRUCTION ONLY; this object must remain in a private broker. The
+  // GraphQL ID is not a permission grant or provider account admission.
+  // Explicit ephemeral timeout never substitutes for independent removal.
+  return Object.freeze({
+    query:FIXED_6PN_PEER_MUTATION,
+    variables:Object.freeze({input:Object.freeze({
+      organizationId:globalOrgID,name:plan.peerName,network:plan.network,
+      pubkey:publicKey,region:'iad',ephemeral:true
+    })}),
+    sourceOnly:true,mainnetAuthorized:false
+  });
+}
+export function verifyPrivatePeerReceipt(plan,publicKey,packet) {
+  if(!isPlan(plan))reject('BAD_PLAN');
+  decodePublicKey(publicKey);
+  if(!object(packet)||packet.errors!==undefined&&
+     (!Array.isArray(packet.errors)||packet.errors.length!==0))
+    reject('PEER_PROVIDER_ERRORS');
+  const peer=packet.data?.addWireGuardPeer;
+  if(!object(peer)||peer.network!==plan.network||peer.pubkey!==publicKey||
+     typeof peer.peerip!=='string'||!/^fdaa:[0-9a-f:]{3,48}$/i.test(peer.peerip)||
+     typeof peer.endpointip!=='string'||peer.endpointip.length>253||
+     !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.gateway\.6pn\.dev$/.test(peer.endpointip))
+    reject('PEER_NOT_EXACTLY_PROVEN');
+  // Do not publish returned private addresses or the provider's raw body.
+  return Object.freeze({
+    exactCustomNetworkVerified:true,peerKeyMatchesOriginalGH:true,
+    originEndpointDNSObserved:true,privateIPv6Observed:true,
+    peerRevokedVerified:false,actualTunnelVerified:false,
+    directTLSVerified:false,mainnetAuthorized:false
+  });
+}
+export function verifyIndependentPrivate6PNTeardown(plan,originalPublicKey,proof) {
+  if(!isPlan(plan))reject('BAD_PLAN');
+  decodePublicKey(originalPublicKey);
+  if(!object(proof)||Object.keys(proof).sort().join(',')!==
+     ['app_http_status','peers_http_status','total_peers','peers'].sort().join(',')||
+     proof.app_http_status!==404||proof.peers_http_status!==200||
+     !Number.isSafeInteger(proof.total_peers)||proof.total_peers<0||
+     proof.total_peers>200||!Array.isArray(proof.peers)||
+     proof.peers.length!==proof.total_peers)
+    reject('TEARDOWN_UNVERIFIED');
+  // Real Fly peer listing must be complete, independently re-read AFTER
+  // exact peer deletion. An app HTTP404 alone can never prove peer absence.
+  const seen=new Set();
+  for(const peer of proof.peers){
+    if(!object(peer)||typeof peer.name!=='string'||peer.name.length>150||
+       seen.has(peer.name)||typeof peer.pubkey!=='string'||
+       peer.name===plan.peerName||peer.pubkey===originalPublicKey)
+      reject('PEER_STILL_PRESENT_OR_UNVERIFIED');
+    decodePublicKey(peer.pubkey);
+    seen.add(peer.name);
+  }
+  return Object.freeze({
+    exactAppAbsentHTTP404:true,originalPeerAbsentInCompleteList:true,
+    networkNameMayPersist:true,mainnetAuthorized:false
+  });
+}

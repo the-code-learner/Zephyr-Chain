@@ -169,3 +169,80 @@ handshake is part of this phase. The next phase must separately prove
 Zephyr-only 6PN app isolation, **real** WireGuard peer create+independent
 revocation, UDP tunnel reachability and original V3 inner TLS/ML-DSA.
 CORTEX unchanged. **MAINNET NO-GO.**
+
+## 13 December 2026 — observed Free-plan flag and isolated 6PN contract (source-only)
+
+The protected-main [read-only Fly workflow #49041190676](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49041190676)
+has now **completed SUCCESS**, including the original Linux GitHub runner's
+signed OIDC, private Zephyr controller, preserved Postmaster Fly credential
+and one bounded provider GraphQL query. Its sole published organization
+response was `paidPlan=false` for exactly `personal`.
+
+This does **not** prove that the org is on the old 7-day Free Trial, has
+no credit card, is prohibited from all private networks, or is eligible
+for dedicated IPv4. Fly announced a [new monthly Free tier with $5
+included usage on 23 November 2026](https://fly.io/changelog/introducing-the-free-plan/).
+The [$5 Free plan](https://fly.io/pricing/) lists a card requirement,
+and the separate [older Free Trial](https://fly.io/docs/about/free-trial/)
+excludes dedicated IPv4. **Do not conflate these plans or claim the
+HTTP 200 GraphQL mutation failure is definitively caused by billing.**
+The provider's direct IPv4 error is still only `GRAPHQL_PROVIDER_ERROR`.
+
+### New offline guarded future 6PN app-and-peer contract
+
+`ci/cloudflare/zephyr-v3-fly-6pn-private-contract.mjs` defines
+**pure, production-inert functions only** (no imports into deployed
+Workers, no Fly API calls, tokens, D1 writes or payments). The matching
+adversarial test file and protected CI workflow check:
+
+- One exact source SHA, original GitHub run/attempt and 128-bit nonce
+  deterministically bind the Fly app name, `zephyr-v3-6pn-...` custom
+  network name and one WireGuard peer name. An implicit/missing/default
+  network is impossible in the constructed app creation request.
+- Before a future app create, an independently authenticated and
+  **complete** Fly organization app-inventory read must show zero apps
+  in this exact custom network, and no existing app with this run name.
+  After create, require exactly **one** original app on this network
+  and **zero foreign/CORTEX members**. Missing, truncated, paginated
+  or contradictory provider inventories must fail closed. These pure
+  validators cannot attest to an actual provider response on their own.
+- The possible fixed `AddWireGuardPeerInput` mutation is **constructed
+  but never sent**, always with the explicit exact custom network,
+  original GitHub public key, source-bound peer name, GraphQL *node*
+  organization ID (not a numeric REST ID), region `iad`, and
+  `ephemeral:true`. A 32-byte canonical nonzero WireGuard public
+  key is required; **no GitHub WireGuard private key is exported**.
+- A future peer creation reply must prove the original public key and
+  custom network, not an org-default gateway. The source-only parser
+  discards private peer IPv6, gateway hostname and all raw provider
+  data; it does not claim that a real UDP tunnel or PQ handshake worked.
+  The accepted gateway shape must be reverified against the live
+  provider before any mutating workflow is authorized.
+- **Two separate provider checks are mandatory for cleanup:** the
+  exact app GET must return 404 AND an independent, complete
+  WireGuard peer inventory must show BOTH the exact peer name absent
+  AND the original GitHub-generated WireGuard public key absent (including
+  under a renamed peer). Neither one implies the other. The custom network name may continue
+  to exist even after all app and peer resources are removed, so a
+  permanent network-name reservation is not treated as actual cleanup.
+- The unit test contains an explicit synthetic CORTEX app in the
+  *default* Fly network to verify we **never join it**. It also
+  injects a foreign app into Zephyr's exact network and verifies
+  mandatory refusal. This is a local negative safety test, **not**
+  confirmation of what the real Fly account currently contains.
+
+Provider API references:
+[Machines REST custom-network app creation](https://community.fly.io/t/create-vpc-around-applications-in-same-fly-organization/10729),
+[Fly official GraphQL AddWireGuardPeerInput schema](https://github.com/superfly/fly-go/blob/main/schema.graphql),
+[private networking](https://fly.io/docs/networking/private-networking/),
+[peer removal CLI](https://fly.io/docs/flyctl/wireguard-remove/).
+
+**No live 6PN resource or WireGuard peer is created by this contract.**
+Next: inspect actual custom network and WireGuard admission/teardown
+capabilities without broad org changes; only with exact owned-app,
+network, peer cleanup and user-notified possible VM costs should a
+genuine two-host GH↔Fly test be authorized. All V3 consensus, independent
+validators, nonrollbackable global signer custody and public PQ HTTPS
+release gates remain open.
+
+**V3 future-only; CORTEX unchanged; MAINNET NO-GO.**
