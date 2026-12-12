@@ -328,8 +328,13 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
           'POST','/'+name+'/ip_assignments',{type:'v4'},options);
         if(ip.status!==201&&ip.status!==200){
           await patch(env,id,{state:'CLEANUP_PENDING',checked_ms:now});
-          await clean(env,await row(env,id),request.headers.get('authorization'),c,now,options);
-          return reply(503,'ZEPHYR_V3_FLY_DIRECT_IP_ALLOCATION_NOT_PROVEN');
+          const cleanup=await clean(env,await row(env,id),request.headers.get('authorization'),c,now,options);
+          return reply(503,'ZEPHYR_V3_FLY_DIRECT_IP_ALLOCATION_NOT_PROVEN',{
+            // Provider HTTP status only, NEVER original provider body,
+            // Fly token, underlying app config or IP assignment data.
+            ip_provider_http_status:Number.isInteger(ip.status)?ip.status:null,
+            app_cleanup_http_404_verified:cleanup.status===200
+          });
         }
       }
       const payload=c.direct===true?
