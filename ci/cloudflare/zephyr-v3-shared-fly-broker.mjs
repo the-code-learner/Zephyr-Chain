@@ -134,6 +134,39 @@ function routableIPv4(address){
      a===203&&b===0&&c===113)return false;
   return true;
 }
+// Explicitly NON-AUTHORIZING, finite diagnostic categories ONLY. Fly may
+// return GraphQL errors even with HTTP 200; exposing provider error text
+// could leak account details, IPv4, credentials, or internal identifiers.
+// Classify privately and release no raw GraphQL response bytes.
+const V3_FLY_IP_FAILURE_CLASSES=new Set([
+  'GRAPHQL_NETWORK_UNAVAILABLE','GRAPHQL_REDIRECT_OR_HTTP',
+  'GRAPHQL_BODY_INVALID','GRAPHQL_SCHEMA_MISMATCH',
+  'GRAPHQL_AUTHORIZATION_DENIED','GRAPHQL_BILLING_OR_ACCOUNT',
+  'GRAPHQL_IP_CAPACITY_OR_QUOTA','GRAPHQL_VALIDATION_REJECTED',
+  'GRAPHQL_PROVIDER_ERROR','GRAPHQL_ALLOCATION_RESULT_UNVERIFIED'
+]);
+function safeFlyGraphQLFailure(errors) {
+  if(!Array.isArray(errors)||errors.length===0||errors.length>20)
+    return 'GRAPHQL_PROVIDER_ERROR';
+  const hints=errors.map(e=>(typeof e?.extensions?.code==='string'?e.extensions.code:'')+
+    ' '+(typeof e?.message==='string'?e.message.slice(0,320):'')).join(' ').toLowerCase();
+  if(/undefinedfield|undefinedtype|variable.*validtype|not.*defined|cannot query|unknown field|not.*exist.*type|unknown argument/.test(hints))
+    return 'GRAPHQL_SCHEMA_MISMATCH';
+  if(/unauthori[sz]ed|permission|forbidden|not allowed|access denied|token.*scope|not permitted|authentication/.test(hints))
+    return 'GRAPHQL_AUTHORIZATION_DENIED';
+  if(/billing|payment|credit card|creditcard|spending limit|organization.*suspended|account.*suspended/.test(hints))
+    return 'GRAPHQL_BILLING_OR_ACCOUNT';
+  if(/ip.*limit|quota|out of.*ip|capacity|exhausted|not enough ip|no available.*address/.test(hints))
+    return 'GRAPHQL_IP_CAPACITY_OR_QUOTA';
+  if(/invalid|validation|bad input|does not support|not supported|already.*allocated|already.*assigned/.test(hints))
+    return 'GRAPHQL_VALIDATION_REJECTED';
+  return 'GRAPHQL_PROVIDER_ERROR';
+}
+function rejectedFlyIPv4(klass,providerStatus=null) {
+  if(!V3_FLY_IP_FAILURE_CLASSES.has(klass))throw Error('UNRECOGNIZED_INTERNAL_V3_FLY_IP_DIAGNOSTIC');
+  return {status:null,json:null,safe_failure_class:klass,
+    provider_http_status:Number.isInteger(providerStatus)?providerStatus:null};
+}
 async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
   const prefix='/zephyr-v3-fly-';
   if(method!=='POST'||!path.startsWith(prefix)||!path.endsWith('/ip_assignments')||
@@ -153,15 +186,20 @@ async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
       headers:{Authorization:token,Accept:'application/json','Content-Type':'application/json'},
       body:JSON.stringify({query:DIRECT_V4_GRAPHQL,variables:{input}})
     });
-  }catch{return {status:null,json:null};}
-  if(response.redirected||response.status!==200){
-    return {status:Number.isInteger(response.status)?response.status:null,json:null};
+  }catch{return rejectedFlyIPv4('GRAPHQL_NETWORK_UNAVAILABLE');}
+  if(response.redirected)return rejectedFlyIPv4('GRAPHQL_REDIRECT_OR_HTTP',response.status);
+  if(response.status!==200){
+    return {status:Number.isInteger(response.status)?response.status:null,json:null,
+      safe_failure_class:'GRAPHQL_REDIRECT_OR_HTTP',provider_http_status:response.status};
   }
   let packet;
   try{
     const raw=await limited(response.body,8192);
     packet=JSON.parse(raw);
-  }catch{return {status:null,json:null};}
+  }catch{return rejectedFlyIPv4('GRAPHQL_BODY_INVALID',200);}
+  if(Array.isArray(packet?.errors)&&packet.errors.length>0){
+    return rejectedFlyIPv4(safeFlyGraphQLFailure(packet.errors),200);
+  }
   const address=packet?.data?.allocateIpAddress?.ipAddress;
   if(!packet||typeof packet!=='object'||Array.isArray(packet)||
      (packet.errors!==undefined&&( !Array.isArray(packet.errors)||packet.errors.length!==0))||
@@ -169,7 +207,7 @@ async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
      address.type!=='v4'||!routableIPv4(address.address)){
     // HTTP 200 with GraphQL errors/invalid data is NOT an allocated IP.
     // Never invent a provider HTTP status, retry or launch a Machine.
-    return {status:null,json:null};
+    return rejectedFlyIPv4('GRAPHQL_ALLOCATION_RESULT_UNVERIFIED',200);
   }
   // 201 is this BROKER'S success normalization of authenticated GraphQL
   // HTTP200 plus exact v4 allocation response, not the GraphQL HTTP code.
@@ -226,8 +264,15 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
       'body,method,nonce,path,runAttempt,runID,sourceSHA')||
      !allowedCommand(body,c))return reply(403,'ZEPHYR_V3_BROKER_FLY_CALL_DENIED');
   const result=await fly(env.FLY_READONLY_TOKEN,fetcher,body.method,body.path,body.body);
-  if(!Number.isInteger(result.status)||result.status<200||result.status>599)
-    return reply(503,'ZEPHYR_V3_BROKER_PROVIDER_UNVERIFIED');
+  if(!Number.isInteger(result.status)||result.status<200||result.status>599){
+    const ipDiagnostic=c.direct===true&&body.method==='POST'&&
+      body.path==='/'+appName(c,body.nonce)+'/ip_assignments'&&
+      V3_FLY_IP_FAILURE_CLASSES.has(result.safe_failure_class);
+    return reply(503,'ZEPHYR_V3_BROKER_PROVIDER_UNVERIFIED',ipDiagnostic?
+      {ip_failure_class:result.safe_failure_class,
+       ip_provider_http_status:Number.isInteger(result.provider_http_status)?
+         result.provider_http_status:null}:{});
+  }
   return reply(200,'zephyr-v3-fly-existing-token-broker-result-v1',{
     sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt,
     method:body.method,path:body.path,fly_http_status:result.status,
