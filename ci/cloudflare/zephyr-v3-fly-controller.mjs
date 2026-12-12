@@ -1,11 +1,14 @@
 // Isolated, opt-in Zephyr V3 Fly Machines **source-only** smoke controller.
-// The only Fly credential must be FLY_V3_TOKEN on THIS Worker, never CORTEX.
+// Reuse the existing Fly credential ONLY through a private, version-gated same-account Worker service binding.
+// This V3 Worker never reads or copies the shared Fly secret; there is no V3 broker in Postmaster yet.
 // Not a live validator, consensus bridge, independent trust root or mainnet.
 const AUD='zephyr-v3-fly-source-smoke-v1';
 const REPO='the-code-learner/Zephyr-Chain';
 const WORKFLOW=REPO+'/.github/workflows/v3-fly-machine-source.yml@refs/heads/main';
 const API='https://api.machines.dev/v1/apps';
 const PREFIX='/_zephyr/v3/fly/v1/';
+const SHARED_CAPABILITY_PATH='/_zephyr/v3/fly/v1/capabilities';
+const SHARED_CAPABILITY_KIND='zephyr-v3-fly-existing-token-broker-v1';
 const JWKS='https://token.actions.githubusercontent.com/.well-known/jwks';
 const SHA=/^[a-f0-9]{40}$/, NONCE=/^[a-f0-9]{32}$/, NUM=/^[1-9][0-9]{0,17}$/;
 const MID=/^[a-f0-9]{10,36}$/;
@@ -175,9 +178,11 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
   }catch{return reply(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');}
   if(suffix==='health'&&request.method==='GET'){
     return reply(200,'ZEPHYR_V3_FLY_SOURCE_CONTROLLER_PREPRODUCTION',
-      {fly_machine_launched:false,app_credentials_exposed:false});
+      {fly_machine_launched:false,app_credentials_exposed:false,
+        shared_worker_service_binding_configured:typeof env?.FLY_SHARED_INTERNAL?.fetch==='function',
+        shared_fly_broker_v3_verified:false});
   }
-  if(!['start','status','cleanup'].includes(suffix)||request.method!=='POST')
+  if(!['start','status','cleanup','backend-capability'].includes(suffix)||request.method!=='POST')
     return reply(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');
   if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')
     return reply(415,'ZEPHYR_V3_FLY_JSON_ONLY');
@@ -196,11 +201,43 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       reply(400,'ZEPHYR_V3_FLY_BAD_SOURCE_CONTEXT');
   }
   if(!inputAllowed(o,c))return reply(400,'ZEPHYR_V3_FLY_BAD_SOURCE_CONTEXT');
-  // No fallback to shared Postmaster/CORTEX Worker, V2 gateway or GH secrets.
-  if(typeof env?.FLY_V3_TOKEN!=='string'||!env.FLY_V3_TOKEN.startsWith('FlyV1 fm2_')||
-     env.FLY_V3_TOKEN.length<30||env.FLY_V3_TOKEN.length>2048||
-     typeof env?.FLY_V3_DB?.prepare!=='function')
-    return reply(503,'ZEPHYR_V3_FLY_DEDICATED_CREDENTIALS_OR_DB_UNAVAILABLE');
+  if(suffix==='backend-capability'){
+    // Strict probe: no Fly API request, no machine, no replayable backend authority.
+    // The existing private Worker must independently validate the same GitHub OIDC
+    // and explicitly advertise the V3-only capability. V2 endpoints NEVER count.
+    if(typeof env?.FLY_SHARED_INTERNAL?.fetch!=='function')
+      return reply(503,'ZEPHYR_V3_FLY_SHARED_WORKER_NOT_BOUND');
+    let r;
+    try{
+      r=await env.FLY_SHARED_INTERNAL.fetch(new Request(
+        'https://zephyr-v3-private.invalid'+SHARED_CAPABILITY_PATH,{
+        method:'POST',headers:{authorization:request.headers.get('authorization'),
+          'content-type':'application/json'},body:JSON.stringify(o),
+        signal:AbortSignal.timeout(6000)}));
+    }catch{return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_UNREACHABLE');}
+    if(r.status!==200)return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_ROUTE_UNAVAILABLE',
+      {backend_http_status:Number.isInteger(r.status)?r.status:null});
+    let capability;
+    try{capability=JSON.parse(await limitedBodyText(r.body,4096));}
+    catch{return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_INVALID_RESPONSE');}
+    if(capability?.kind!==SHARED_CAPABILITY_KIND||capability?.v3_source_smoke!==true||
+       capability?.sourceSHA!==c.sha||capability?.runID!==c.run||
+       capability?.runAttempt!==c.attempt||capability?.fly_api_proxy_ready!==true||
+       capability?.mainnetAuthorized!==false)
+      return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_INVALID_RESPONSE');
+    return reply(200,'ZEPHYR_V3_FLY_SHARED_BROKER_CAPABILITY_VERIFIED',
+      {shared_fly_broker_v3_verified:true,fly_machine_launched:false});
+  }
+  // No fallback to V2 gateway or P-256 signer. Existing shared secret is never copied.
+  // The existing shared Worker currently exposes only the V2 Fly OIDC route.
+  // Do not invoke that route to create a classical-signature V2 VM, and never
+  // request a second Fly credential as a workaround. A bounded V3 broker is
+  // needed on the shared Worker before source-only V3 starts can be enabled.
+  if(typeof env?.FLY_V3_DB?.prepare!=='function')
+    return reply(503,'ZEPHYR_V3_FLY_DB_UNAVAILABLE');
+  if(typeof env?.FLY_SHARED_INTERNAL?.fetch!=='function')
+    return reply(503,'ZEPHYR_V3_FLY_SHARED_WORKER_NOT_BOUND');
+  return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_ROUTE_UNAVAILABLE');
   const name=appName(c,o.nonce),id=c.run+'-'+c.attempt+'-'+o.nonce.slice(0,16);
   try{
     if(suffix==='start'){
