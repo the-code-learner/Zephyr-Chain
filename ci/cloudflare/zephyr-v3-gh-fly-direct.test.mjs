@@ -62,7 +62,7 @@ function db() {
   };
 }
 
-function mockFly({badIP=false,tamperService=false,wrongImage=false,missingApp=true}={}){
+function mockFly({badIP=false,graphqlError=false,privateIP=false,tamperService=false,wrongImage=false,missingApp=true}={}){
  const calls=[];
  const name='zephyr-v3-fly-987654321-'+nonce.slice(0,8);
  const fetcher=async(url,opt)=>{
@@ -70,7 +70,18 @@ function mockFly({badIP=false,tamperService=false,wrongImage=false,missingApp=tr
   const data=opt.body?JSON.parse(opt.body):null;
   calls.push({url,method:opt.method,data});
   if(url==='https://api.machines.dev/v1/apps'&&opt.method==='POST')return respond({},201);
-  if(url.endsWith('/ip_assignments')&&opt.method==='POST')return respond({ip:'192.0.2.21',type:'v4'},badIP?403:201);
+  if(url==='https://api.fly.io/graphql'&&opt.method==='POST'){
+   assert.equal(opt.headers.Authorization,'Bearer '+token);
+   assert.equal(opt.headers['Content-Type'],'application/json');
+   assert.equal(opt.redirect,'manual');
+   assert.deepEqual(data.variables,{input:{appId:name,type:'v4',region:''}});
+   assert.equal(data.query,'mutation($input: AllocateIPAddressInput!) { allocateIpAddress(input: $input) { ipAddress { id address type region createdAt } } }');
+   assert.equal(JSON.stringify(data).includes(cert),false);
+   assert.equal(JSON.stringify(data).includes(privateKey),false);
+   if(badIP)return respond({errors:[{message:'403'}]},403);
+   if(graphqlError)return respond({errors:[{message:'unverified Fly GraphQL allocation'}]},200);
+   return respond({data:{allocateIpAddress:{ipAddress:{id:'ipv4-test-id',address:privateIP?'10.1.2.3':'209.71.93.224',type:'v4',region:'',createdAt:'2026-12-12T00:00:00Z'}}}});
+  }
   if(url.endsWith('/machines')&&opt.method==='POST')return respond({id:'f123456789ab'},201);
   if(url.endsWith('/machines/f123456789ab')&&opt.method==='GET'){
    const vm=directMachinePayload(sha,'987654321','1',cert,privateKey);
@@ -136,7 +147,9 @@ test('valid GH DIRECT OIDC allows exactly scoped source command, one paid IPv4, 
  assert.equal(fly.calls.length,3);
  assert.deepEqual(fly.calls.map(x=>[x.method,x.url.split('/').at(-1)]),
  [['POST','apps'],['POST','ip_assignments'],['POST','machines']]);
- assert.deepEqual(fly.calls[1].data,{type:'v4'});
+ assert.equal(fly.calls[1].url,'https://api.fly.io/graphql');
+ assert.deepEqual(fly.calls[1].data.variables,{input:{appId:fly.name,type:'v4',region:''}});
+ assert.equal(fly.calls[1].data.query.includes('allocateIpAddress'),true);
  assert.equal(JSON.stringify(fly.calls[2].data).includes('FLY_READONLY_TOKEN'),false);
  assert.equal((await handle(post('start'),e,{fetcher:fly.fetcher})).status,409);
  assert.equal(fly.calls.length,3);
@@ -176,6 +189,19 @@ test('IP allocation failure is fail-closed and always deletes exact-owned Fly ap
  assert.ok(!fly.calls.some(x=>x.url.endsWith('/machines')));
  assert.equal((await handle(post('start'),e,{fetcher:fly.fetcher})).status,409);
 });
+test('Fly GraphQL HTTP 200 with explicit errors or a private IP NEVER permits a machine and app is verified deleted',async()=>{
+ for(const option of [{graphqlError:true},{privateIP:true}]){
+  const fly=mockFly(option),e=env(fly);
+  const output=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
+  assert.equal(output.state,'ZEPHYR_V3_FLY_DIRECT_IP_ALLOCATION_NOT_PROVEN');
+  assert.equal(output.ip_provider_http_status,null);
+  assert.equal(output.app_cleanup_http_404_verified,true);
+  assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','DELETE','GET']);
+  assert.equal(fly.calls[1].url,'https://api.fly.io/graphql');
+  assert.ok(!fly.calls.some(x=>x.url.endsWith('/machines')));
+  assert.equal(JSON.stringify(output).includes('FlyV1'),false);
+ }
+});
 test('wrong preconfigured x509, arbitrary IP type, extra application ports/handlers and CORTEX app never reach Fly API',async()=>{
  const fly=mockFly(),e=env(fly);
  for(const overrides of [
@@ -191,4 +217,19 @@ test('wrong preconfigured x509, arbitrary IP type, extra application ports/handl
   {FLY_READONLY_TOKEN:token},{fetcher:fly.fetcher});
  assert.equal(r.status,403);
  assert.equal(fly.calls.length,0);
+ const injectionCases=[
+  {path:'/'+fly.name+'/ip_assignments',body:{type:'shared_v4'}},
+  {path:'/'+fly.name+'/ip_assignments',body:{type:'v4',region:'evil'}},
+  {path:'/'+fly.name+'/graphql',body:{type:'v4'}},
+  {path:'/cortex-production/ip_assignments',body:{type:'v4'}},
+  {path:'/'+fly.name+'/ip_assignments',body:{type:'v4',query:'mutation { deleteApp }'}}
+ ];
+ for(const item of injectionCases){
+  const forged={...scope(),method:'POST',...item};
+  const r=await handleZephyrV3FlyBroker(new Request(original,{method:'POST',
+    headers:{authorization:'Bearer '+jwt(),'content-type':'application/json'},
+    body:JSON.stringify(forged)}),{FLY_READONLY_TOKEN:token},{fetcher:fly.fetcher});
+  assert.equal(r.status,403,JSON.stringify(item));
+ }
+ assert.equal(fly.calls.length,0,'untrusted GraphQL/API injection must never reach provider');
 });
