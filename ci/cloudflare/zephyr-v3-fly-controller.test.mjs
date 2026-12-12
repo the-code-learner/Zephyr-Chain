@@ -96,6 +96,67 @@ test('health and arbitrary routes reveal no CORTEX or Fly control',async()=>{
   assert.equal((await handle(new Request('https://v3-fly.example/_zephyr/mixed/v1/start'))).status,404);
   assert.equal((await handle(new Request(base+'start'))).status,404);
 });
+test('shared Worker binding advertised without copying a token and V2 endpoint still denied',async()=>{
+  const mock=mockFly();
+  const env={FLY_V3_DB:db(),FLY_SHARED_INTERNAL:{fetch:async()=>json({},404)}};
+  const health=await (await handle(new Request(base+'health'),env)).json();
+  assert.equal(health.shared_worker_service_binding_configured,true);
+  assert.equal(health.shared_fly_broker_v3_verified,false);
+  const out=await (await handle(post('start'),env,{fetcher:mock.fetcher})).json();
+  assert.equal(out.state,'ZEPHYR_V3_FLY_SHARED_BROKER_ROUTE_UNAVAILABLE');
+  assert.equal(mock.calls.length,0);
+});
+test('private V3-only capability probe forwards scoped OIDC, never token, and refuses absent backend',async()=>{
+  const mock=mockFly();
+  let called=0;
+  const env={FLY_V3_DB:db(),FLY_SHARED_INTERNAL:{fetch:async(request)=>{
+    called++;
+    assert.equal(request.method,'POST');
+    assert.equal(new URL(request.url).pathname,'/_zephyr/v3/fly/v1/capabilities');
+    assert.ok(request.headers.get('authorization').startsWith('Bearer '));
+    const data=await request.json();
+    assert.equal(data.sourceSHA,sha);
+    assert.deepEqual(Object.keys(data).sort(),['nonce','runAttempt','runID','sourceSHA']);
+    return json({state:'ZEPHYR_V2_ONLY'},404);
+  }}};
+  const res=await handle(post('backend-capability'),env,{fetcher:mock.fetcher});
+  assert.equal(res.status,503);
+  assert.equal((await res.json()).state,'ZEPHYR_V3_FLY_SHARED_BROKER_ROUTE_UNAVAILABLE');
+  assert.equal(called,1);
+  assert.equal(mock.calls.length,0);
+});
+test('private broker capability response must match exact V3 kind, signed SHA and run',async()=>{
+  const mock=mockFly();
+  const baseCapability={
+    kind:'zephyr-v3-fly-existing-token-broker-v1',
+    v3_source_smoke:true,sourceSHA:sha,runID:'123456789',runAttempt:'1',
+    fly_api_proxy_ready:true,mainnetAuthorized:false
+  };
+  for (const corrupted of [{sourceSHA:'b'.repeat(40)},
+    {kind:'zephyr-v2-mixed-fly'},
+    {mainnetAuthorized:true},{fly_api_proxy_ready:false}]){
+    const env={FLY_SHARED_INTERNAL:{fetch:async()=>json({...baseCapability,...corrupted})}};
+    const res=await handle(post('backend-capability'),env,{fetcher:mock.fetcher});
+    assert.equal(res.status,503);
+    assert.equal((await res.json()).state,'ZEPHYR_V3_FLY_SHARED_BROKER_INVALID_RESPONSE');
+  }
+  const env={FLY_SHARED_INTERNAL:{fetch:async()=>json(baseCapability)}};
+  const res=await handle(post('backend-capability'),env,{fetcher:mock.fetcher});
+  assert.equal(res.status,200);
+  const p=await res.json();
+  assert.equal(p.shared_fly_broker_v3_verified,true);
+  assert.equal(p.fly_machine_launched,false);
+  assert.equal(mock.calls.length,0);
+});
+test('capability probe is not public; forged OIDC never reaches shared Worker',async()=>{
+  const mock=mockFly();let hits=0;
+  const env={FLY_SHARED_INTERNAL:{fetch:async()=>{hits++;return json({})}}};
+  const res=await handle(post('backend-capability',input(),jwt({...context(),aud:'wrong'})),
+    env,{fetcher:mock.fetcher});
+  assert.equal(res.status,401);
+  assert.equal(hits,0);
+  assert.equal(mock.calls.length,0);
+});
 test('source pin command has no public services, no V2/P256, Go 1.27 and real V3 tests',()=>{
   const vm=machinePayload(sha);
   assert.equal(vm.config.image,'registry-1.docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34');
