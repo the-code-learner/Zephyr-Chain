@@ -62,7 +62,7 @@ function db() {
   };
 }
 
-function mockFly({badIP=false,graphqlError=false,privateIP=false,tamperService=false,wrongImage=false,missingApp=true}={}){
+function mockFly({badIP=false,graphqlError=false,privateIP=false,graphqlErrorMessage=null,graphqlBadBody=false,graphqlBadHTTP=false,tamperService=false,wrongImage=false,missingApp=true}={}){
  const calls=[];
  const name='zephyr-v3-fly-987654321-'+nonce.slice(0,8);
  const fetcher=async(url,opt)=>{
@@ -82,6 +82,9 @@ function mockFly({badIP=false,graphqlError=false,privateIP=false,tamperService=f
    assert.equal(JSON.stringify(data).includes(cert),false);
    assert.equal(JSON.stringify(data).includes(privateKey),false);
    if(badIP)return respond({errors:[{message:'403'}]},403);
+   if(graphqlBadHTTP)return respond({errors:[{message:'deny'}]},401);
+   if(graphqlBadBody)return new Response('broken-graphql-body',{status:200});
+   if(graphqlErrorMessage!==null)return respond({errors:[{message:graphqlErrorMessage}]},200);
    if(graphqlError)return respond({errors:[{message:'unverified Fly GraphQL allocation'}]},200);
    return respond({data:{allocateIpAddress:{ipAddress:{id:'ipv4-test-id',address:privateIP?'10.1.2.3':'209.71.93.224',type:'v4',region:'',createdAt:'2026-12-12T00:00:00Z'}}}});
   }
@@ -184,6 +187,7 @@ test('IP allocation failure is fail-closed and always deletes exact-owned Fly ap
  const result=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
  assert.equal(result.state,'ZEPHYR_V3_FLY_DIRECT_IP_ALLOCATION_NOT_PROVEN');
  assert.equal(result.ip_provider_http_status,403);
+ assert.equal(result.ip_failure_class,'UNCLASSIFIED_PROVIDER_RESPONSE');
  assert.equal(result.app_cleanup_http_404_verified,true);
  assert.equal(JSON.stringify(result).includes('FlyV1'),false);
  assert.equal(JSON.stringify(result).includes('BEGIN PRIVATE KEY'),false);
@@ -197,12 +201,42 @@ test('Fly GraphQL HTTP 200 with explicit errors or a private IP NEVER permits a 
   const fly=mockFly(option),e=env(fly);
   const output=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
   assert.equal(output.state,'ZEPHYR_V3_FLY_DIRECT_IP_ALLOCATION_NOT_PROVEN');
-  assert.equal(output.ip_provider_http_status,null);
+  assert.equal(output.ip_provider_http_status,200);
+  assert.equal(output.ip_failure_class,
+    option.graphqlError?'GRAPHQL_PROVIDER_ERROR':'GRAPHQL_ALLOCATION_RESULT_UNVERIFIED');
   assert.equal(output.app_cleanup_http_404_verified,true);
   assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','DELETE','GET']);
   assert.equal(fly.calls[1].url,'https://api.fly.io/graphql');
   assert.ok(!fly.calls.some(x=>x.url.endsWith('/machines')));
   assert.equal(JSON.stringify(output).includes('FlyV1'),false);
+ }
+});
+test('real Fly GraphQL errors safely classify schema, authorization, billing, quota, input validation; NEVER leak provider text',async()=>{
+ const cases=[
+  {graphqlErrorMessage:'Field allocateIpAddress does not exist on type Mutations',expected:'GRAPHQL_SCHEMA_MISMATCH'},
+  {graphqlErrorMessage:'Not authorized: token scope denies IP allocation',expected:'GRAPHQL_AUTHORIZATION_DENIED'},
+  {graphqlErrorMessage:'Your billing account requires a payment method',expected:'GRAPHQL_BILLING_OR_ACCOUNT'},
+  {graphqlErrorMessage:'Dedicated IP quota exhausted in this organization',expected:'GRAPHQL_IP_CAPACITY_OR_QUOTA'},
+  {graphqlErrorMessage:'Invalid type: v4 cannot be allocated to this app',expected:'GRAPHQL_VALIDATION_REJECTED'},
+  {graphqlErrorMessage:'Provider secret diagnostics XXXXXXXX',expected:'GRAPHQL_PROVIDER_ERROR'},
+  {graphqlBadBody:true,expected:'GRAPHQL_BODY_INVALID'},
+  {graphqlBadHTTP:true,expected:'UNCLASSIFIED_PROVIDER_RESPONSE'}
+ ];
+ for(const item of cases){
+  const fly=mockFly(item),e=env(fly);
+  const out=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
+  assert.equal(out.state,'ZEPHYR_V3_FLY_DIRECT_IP_ALLOCATION_NOT_PROVEN',JSON.stringify(item));
+  assert.equal(out.ip_failure_class,item.expected,JSON.stringify(item));
+  assert.equal(out.ip_provider_http_status,item.graphqlBadHTTP?401:200);
+  assert.equal(out.app_cleanup_http_404_verified,true);
+  assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','DELETE','GET']);
+  assert.ok(!fly.calls.some(x=>x.url.endsWith('/machines')));
+  const publicResult=JSON.stringify(out);
+  assert.equal(publicResult.includes('Provider secret diagnostics'),false);
+  assert.equal(publicResult.includes('IP quota exhausted'),false);
+  assert.equal(publicResult.includes('Not authorized:'),false);
+  assert.equal(publicResult.includes('FlyV1 fm2_'),false);
+  assert.equal(publicResult.includes(privateKey),false);
  }
 });
 test('wrong preconfigured x509, arbitrary IP type, extra application ports/handlers and CORTEX app never reach Fly API',async()=>{
