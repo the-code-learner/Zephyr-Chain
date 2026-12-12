@@ -76,26 +76,7 @@ jobs:
       - name: Four REAL separate OS processes on TCP sign 3-of-4 ML-DSA PREVOTE/PRECOMMIT QCs
         run: go test -race -count=2 ./cmd/zephyr-v3-lab-signer -run '^TestV3' -timeout=6m
       - name: Four actual ML-DSA PIDs recover consecutive timeout QCs over mutually authenticated hybrid TLS
-        run: go test -race -count=1 ./cmd/zephyr-v3-lab-signer -run '^TestV3HybridFourPIDBatchTimeoutCatchupAndExecutedVote        run: go test ./pqwire -run '^$' -fuzz '^FuzzV3WireCanonicalRoundTrip$' -fuzztime=15s -parallel=2 -timeout=90s
-      - name: Bounded canonical indexed PQ certificate fuzz corpus
-        run: go test ./pqwire -run '^$' -fuzz '^FuzzV3IndexedCertificateWireCanonical$' -fuzztime=15s -parallel=2 -timeout=90s
-      - name: Bounded ML-DSA HTTPS response proof fuzz corpus
-        run: go test ./pqwire -run '^$' -fuzz '^FuzzV3ExperimentalHTTPSResponseDigest$' -fuzztime=15s -parallel=2 -timeout=90s
-      - name: Bounded ML-DSA deterministic account-state root fuzz corpus
-        run: go test ./pqwire -run '^$' -fuzz '^FuzzV3ExperimentalAccountRootCanonicalOrder$' -fuzztime=15s -parallel=2 -timeout=90s
-      - name: Bounded canonical two-phase PREVOTE and PRECOMMIT certificate fuzz corpus
-        run: go test ./pqwire -run '^$' -fuzz '^FuzzV3PhaseCertificateCanonicalWire$' -fuzztime=15s -parallel=2 -timeout=90s
-      - name: Bounded canonical V3 signing journal hash chain fuzz corpus
-        run: go test ./pqwire -run '^$' -fuzz '^FuzzV3FencedJournalCanonicalWire$' -fuzztime=15s -parallel=2 -timeout=90s
-      - name: Bounded canonical ZTA3 ML-DSA checkpoint trust-anchor fuzz corpus
-        run: go test ./pqwire -run '^$' -fuzz '^FuzzV3CheckpointTrustAnchorCanonicalWire$' -fuzztime=15s -parallel=2 -timeout=90s
-      - name: Bounded canonical ZGM3/ZGC3 threshold genesis council fuzz corpus
-        run: go test ./pqwire -run '^$' -fuzz '^FuzzV3GenesisCouncilCanonicalWire$' -fuzztime=15s -parallel=2 -timeout=90s
-      - name: Scope remains source-level preproduction
-        run: |
-          echo 'ML-DSA-65 source regression is NOT V3 production QC finality, key custody, or mainnet GO.'
-          echo 'Classical V2 app remains separate; no CORTEX, Cloudflare or external compute mutated.'
- -timeout=5m
+        run: go test -race -count=1 ./cmd/zephyr-v3-lab-signer -run '^TestV3HybridFourPIDBatchTimeoutCatchupAndExecutedVote$' -timeout=5m
       - name: Bounded canonical V3 wire fuzz corpus
         run: go test ./pqwire -run '^$' -fuzz '^FuzzV3WireCanonicalRoundTrip$' -fuzztime=15s -parallel=2 -timeout=90s
       - name: Bounded canonical indexed PQ certificate fuzz corpus
