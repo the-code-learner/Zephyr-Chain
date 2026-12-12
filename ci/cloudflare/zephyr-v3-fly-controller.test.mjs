@@ -98,7 +98,7 @@ test('health and arbitrary routes reveal no CORTEX or Fly control',async()=>{
 });
 test('source pin command has no public services, no V2/P256, Go 1.27 and real V3 tests',()=>{
   const vm=machinePayload(sha);
-  assert.equal(vm.config.image,'registry-1.docker.io/library/golang:1.27.4-bookworm');
+  assert.equal(vm.config.image,'registry-1.docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34');
   assert.equal(vm.skip_service_registration,true);
   assert.deepEqual(vm.config.services,[]);
   assert.equal(vm.config.restart.policy,'no');
