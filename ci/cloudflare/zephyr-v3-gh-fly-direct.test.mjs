@@ -71,7 +71,10 @@ function mockFly({badIP=false,graphqlError=false,privateIP=false,tamperService=f
   calls.push({url,method:opt.method,data});
   if(url==='https://api.machines.dev/v1/apps'&&opt.method==='POST')return respond({},201);
   if(url==='https://api.fly.io/graphql'&&opt.method==='POST'){
-   assert.equal(opt.headers.Authorization,'Bearer '+token);
+   // Same exact FlyV1 macaroon scheme as known-good Machines REST.
+    assert.equal(opt.headers.Authorization,token);
+    assert.ok(opt.headers.Authorization.startsWith('FlyV1 fm2_'));
+    assert.equal(opt.headers.Authorization.includes('Bearer '),false);
    assert.equal(opt.headers['Content-Type'],'application/json');
    assert.equal(opt.redirect,'manual');
    assert.deepEqual(data.variables,{input:{appId:name,type:'v4',region:''}});
