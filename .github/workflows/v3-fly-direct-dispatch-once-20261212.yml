@@ -21,7 +21,7 @@ jobs:
       github.repository == 'the-code-learner/Zephyr-Chain' &&
       github.ref == 'refs/heads/main' &&
       startsWith(github.event.head_commit.message,
-        'fix(v3): allocate dedicated public Fly IPv4 through strictly pinned private GraphQL (#353)')
+        'ci(v3): run GH to Fly direct after FlyV1 GraphQL credential fix (#355)')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -38,6 +38,11 @@ jobs:
           [[ "$GITHUB_REF" == 'refs/heads/main' && "$GITHUB_EVENT_NAME" == push ]]
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ -n "$GH_TOKEN" ]]
+          # One exact protected-main merge is whitelisted. Prior #353 and
+          # all PR/re-run/unrelated commits cannot launch a paid Fly app.
+          # The private Worker version 237 must already preserve all 23
+          # CORTEX bindings and the KaggleAlarmClock SQLite DO.
+          # Github OIDC plus one-active D1 lease are enforced again later.
           # The dedicated manual workflow itself independently validates
           # workflow_dispatch on protected main, source pin, exact GitHub
           # OIDC and user-authorized launch_fly:true. No Fly credential here.
