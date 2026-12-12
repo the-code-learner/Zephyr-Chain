@@ -1,0 +1,244 @@
+name: V3 concurrent GitHub VM conditional ML-DSA PRECOMMIT via actual published polka
+
+on:
+  pull_request:
+    paths:
+      - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
+      - '.github/workflows/v3-gh-concurrent-conditional-polka.yml'
+      - 'docs/v3-gh-concurrent-conditional-polka-boundary.md'
+  push:
+    branches: [main]
+    paths:
+      - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
+      - '.github/workflows/v3-gh-concurrent-conditional-polka.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: v3-gh-concurrent-polka-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  original-validators:
+    name: Original GitHub VM ${{ matrix.slot }} PREVOTE then conditional PRECOMMIT
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [0, 1, 2, 3]
+    env:
+      GOTOOLCHAIN: local
+      GH_SLOT: ${{ matrix.slot }}
+    steps:
+      - name: Checkout exact tested commit
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Go 1.27 FIPS204 engine
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Create exclusive 0600 local-only ML-DSA private seed, publish signed PREVOTE plus boot witness
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/public"
+          go run ./cmd/zephyr-v3-runner-evidence live-emit \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -slot "$GH_SLOT" -out "$GITHUB_WORKSPACE/public/validator-$GH_SLOT.json"
+          test -s "$GITHUB_WORKSPACE/public/validator-$GH_SLOT.json"
+          test -f "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key"
+          test "$(stat -c %a "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key")" = 600
+      - name: Publish only this VM's genuine PUBLIC PREVOTE evidence before the job finishes
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-live-prevote-${{ matrix.slot }}
+          path: public/validator-${{ matrix.slot }}.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Poll actual same-run independent coordinator polka artifact (never trust metadata as QC)
+        id: wait-polka
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const wanted = 'v3-gh-live-polka';
+            for (let attempt = 0; attempt < 110; attempt++) {
+              const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+                owner, repo, run_id: context.runId, per_page: 100
+              });
+              const found = data.artifacts.filter(a =>
+                a.name === wanted && !a.expired &&
+                a.workflow_run?.id === context.runId &&
+                a.workflow_run?.head_sha === process.env.GITHUB_SHA
+              );
+              if (found.length === 1) {
+                core.setOutput('artifact-id', String(found[0].id));
+                return;
+              }
+              if (found.length > 1) throw Error('duplicate polka artifact');
+              await new Promise(resolve => setTimeout(resolve, 5000));
+            }
+            throw Error('no published independent 3-of-4 polka within bounded run');
+      - name: Retrieve coordinator's four original receipts plus signed PREVOTE QC
+        uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ steps.wait-polka.outputs.artifact-id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          path: public
+      - name: Verify entire canonical ML-DSA polka locally BEFORE original key signs PRECOMMIT
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence live-precommit \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -slot "$GH_SLOT" -dir "$GITHUB_WORKSPACE/public" \
+            -qc "$GITHUB_WORKSPACE/public/polka.zpc3" \
+            -witness "$GITHUB_WORKSPACE/public/polka-witness-$GH_SLOT.zpq3" \
+            -out "$GITHUB_WORKSPACE/public/precommit-$GH_SLOT.zpq3"
+          test -s "$GITHUB_WORKSPACE/public/precommit-$GH_SLOT.zpq3"
+          test -s "$GITHUB_WORKSPACE/public/polka-witness-$GH_SLOT.zpq3"
+      - name: Publish actual conditional PRECOMMIT and independent same-key QC digest witness
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-live-precommit-${{ matrix.slot }}
+          path: |
+            public/precommit-${{ matrix.slot }}.zpq3
+            public/polka-witness-${{ matrix.slot }}.zpq3
+          if-no-files-found: error
+          retention-days: 7
+      - name: Destroy original runner-only disposable seed without exposing it as an artifact
+        if: always()
+        shell: bash
+        run: |
+          rm -f -- "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key" \
+            "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key.precommit-reserved"
+
+  independent-polka-coordinator:
+    name: Fifth GH VM waits for 4 source-bound PREVOTEs and publishes genuine 3-of-4 ZPC3
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Poll FOUR concurrently running GitHub VM public PREVOTE artifacts
+        id: wait-votes
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const names = [0, 1, 2, 3].map(i => 'v3-gh-live-prevote-' + i);
+            for (let attempt = 0; attempt < 110; attempt++) {
+              const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+                owner, repo, run_id: context.runId, per_page: 100
+              });
+              const ids = [];
+              for (const name of names) {
+                const matching = data.artifacts.filter(a =>
+                  a.name === name && !a.expired &&
+                  a.workflow_run?.id === context.runId &&
+                  a.workflow_run?.head_sha === process.env.GITHUB_SHA
+                );
+                if (matching.length > 1) throw Error('duplicate original VM artifact');
+                if (matching.length !== 1) break;
+                ids.push(matching[0].id);
+              }
+              if (ids.length === 4) {
+                core.setOutput('artifact-ids', ids.join(','));
+                return;
+              }
+              await new Promise(resolve => setTimeout(resolve, 5000));
+            }
+            throw Error('four original runner PREVOTE receipts not published on time');
+      - uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ steps.wait-votes.outputs.artifact-ids }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          merge-multiple: true
+          path: public
+      - name: Cryptographically authenticate FOUR VM boot/public-key receipts and publish REAL 3-of-4 PREVOTE QC
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence live-polka \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -dir "$GITHUB_WORKSPACE/public" -out "$GITHUB_WORKSPACE/public/polka.zpc3"
+      - name: Release public genuine signed polka to four original still-running validators
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-live-polka
+          path: |
+            public/validator-*.json
+            public/polka.zpc3
+          if-no-files-found: error
+          retention-days: 7
+
+  independently-verify-conditional-phases:
+    name: Sixth GH VM checks authentic original-key conditional PRECOMMIT and 3-of-4 QC
+    needs: [original-validators, independent-polka-coordinator]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: v3-gh-live-*
+          merge-multiple: true
+          path: public
+      - name: Verify original four independent VM signer identities, actual polka-witness signatures and both 3-of-4 QCs
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/report"
+          go run ./cmd/zephyr-v3-runner-evidence live-verify \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -dir "$GITHUB_WORKSPACE/public" \
+            -qc "$GITHUB_WORKSPACE/public/polka.zpc3" \
+            -out "$GITHUB_WORKSPACE/report/conditional-polka-source-only.json"
+          jq -e '.original_key_conditional_polka_evidence_verified==true and
+            .three_of_four_prevote_qc_verified==true and .two_of_four_prevote_qc_rejected==true and
+            .three_of_four_precommit_qc_verified==true and .two_of_four_precommit_qc_rejected==true and
+            .same_key_signed_polka_witnesses==4 and .github_artifact_relay_only==true and
+            .executed_bft_finality_verified==false and
+            .mainnet_authorized==false and .direct_peer_hybrid_tls_verified==false and
+            .independent_provider_operators_verified==false' \
+            "$GITHUB_WORKSPACE/report/conditional-polka-source-only.json"
+      - name: Reproduce actual ML-DSA adverse QC and local-only private key custody tests
+        working-directory: v3/pq-go127
+        run: go test -race -count=2 ./cmd/zephyr-v3-runner-evidence -timeout=5m
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-live-original-key-conditional-report
+          path: report/conditional-polka-source-only.json
+          if-no-files-found: error
+          retention-days: 7
+      - run: |
+          echo 'V3 RESEARCH: four different running GH VMs really waited for a fifth GH verifier polka.'
+          echo 'Each original key then verified that exact 3/4 ML-DSA PREVOTE QC before PRECOMMIT.'
+          echo 'This uses GITHUB ARTIFACT RELAY, NOT direct hybrid-TLS peers or independent providers.'
+          echo 'Signed static source challenge is NOT an executed block or complete BFT runtime.'
+          echo 'No global nonrollbackable private-key custody, independently pinned genesis or mainnet GO.'
