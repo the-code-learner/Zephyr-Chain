@@ -56,6 +56,26 @@ Fly Machine, public IP, VPN peer or secret artifact**. A green check only
 means GH can create a **local** WireGuard interface. Its host and kernel
 capability may vary by runner image: a failed run is a legitimate NO-GO.
 
+### Original GitHub Ubuntu 26.04 AppArmor regression and bounded fix
+
+The first real source-only Actions run
+[#49038180975](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49038180975)
+installed `wireguard-tools` and passed bash/static guards, but the
+local interface-key setup failed with `fopen: Permission denied`.
+Ubuntu 26.04's AppArmor confinement for `wg` blocks reading a private
+key directly from the runner's temp directory, even with `sudo`.
+This behavior is independently reported in Ubuntu bug
+[2151123](https://bugs.launchpad.net/bugs/2151123); it is a
+**runner client local security policy**, not a Fly API or provider failure.
+
+The test now preserves AppArmor and keeps its temporary key in the
+protected root-owned `/etc/wireguard/<exact-ephemeral-interface>.key`,
+with file mode 0600. It refuses collisions and removes this exact file,
+the runner-local source key, and the ephemeral link in its EXIT trap.
+**Any cleanup failure is a failed test**. No AppArmor or kernel security
+policy is disabled or modified. A follow-up exact-head GH check is
+required before a local-capability PASS can be claimed.
+
 ## Future provider-side acceptance gates — NOT implemented by this PR
 
 - **Zephyr-only custom 6PN network required before a peer is created.**
