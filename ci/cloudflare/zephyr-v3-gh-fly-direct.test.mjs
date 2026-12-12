@@ -299,7 +299,7 @@ test('direct V3 refuses regional or unproven Fly IPv4 DNS routing before any Mac
 test('paid Fly workflows are manual opt-in only, with NO consumed auto-dispatcher',()=>{
  const workflowDir='.github/workflows';
  const contents=readdirSync(workflowDir,{withFileTypes:true})
-   .filter(entry=>entry.isFile()&&/\\.ya?ml$/.test(entry.name))
+   .filter(entry=>entry.isFile()&&/\.ya?ml$/.test(entry.name))
    .map(entry=>({name:entry.name,
      body:readFileSync(workflowDir+'/'+entry.name,'utf8')}));
  assert.ok(!contents.some(({name})=>name==='v3-fly-direct-dispatch-once-20261212.yml'),
@@ -311,9 +311,9 @@ test('paid Fly workflows are manual opt-in only, with NO consumed auto-dispatche
  for(const paidFile of ['v3-gh-fly-direct.yml','v3-fly-machine-source.yml']){
    const workflow=contents.find(item=>item.name===paidFile)?.body;
    assert.ok(workflow,'missing paid Fly workflow '+paidFile);
-   assert.match(workflow,/workflow_dispatch:\\s*\\n\\s+inputs:/);
-   assert.match(workflow,/launch_fly:\\s*\\n[\\s\\S]*?default: false/);
-   assert.match(workflow,/if: github\\.event_name == 'workflow_dispatch' && github\\.ref == 'refs\\/heads\\/main' && inputs\\.launch_fly == true/);
+   assert.match(workflow,/workflow_dispatch:\s*\n\s+inputs:/);
+   assert.match(workflow,/launch_fly:\s*\n[\s\S]*?default: false/);
+   assert.match(workflow,/if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main' && inputs\.launch_fly == true/);
    assert.match(workflow,/cancel-in-progress: false/);
  }
 });
