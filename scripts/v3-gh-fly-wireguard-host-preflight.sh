@@ -3,7 +3,7 @@
 # No Fly resources, VPN peers, credentials, DNS, IPv6 public routes, CORTEX, or mainnet.
 set -euo pipefail
 
-if [[ "\${GITHUB_ACTIONS:-}" != "true" || "\${RUNNER_ENVIRONMENT:-}" != "github-hosted" ]]; then
+if [[ "${GITHUB_ACTIONS:-}" != "true" || "${RUNNER_ENVIRONMENT:-}" != "github-hosted" ]]; then
   echo 'NO-GO: requires an original GitHub-hosted Actions VM, not a local/self-hosted runner' >&2
   exit 1
 fi
@@ -13,10 +13,10 @@ done
 sudo -n true || { echo 'NO-GO: no noninteractive Linux network administration' >&2; exit 1; }
 
 umask 077
-dir="$(mktemp -d "\${RUNNER_TEMP:-/tmp}/zephyr-v3-wg-host.XXXXXXXX")"
-iface="z3wg\${RANDOM}\${RANDOM}"
+dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/zephyr-v3-wg-host.XXXXXXXX")"
+iface="z3wg${RANDOM}${RANDOM}"
 # Kernel interface name may not exceed 15 characters.
-[[ \${#iface} -le 15 ]] || { echo 'NO-GO: invalid WireGuard probe interface' >&2; exit 1; }
+[[ ${#iface} -le 15 ]] || { echo 'NO-GO: invalid WireGuard probe interface' >&2; exit 1; }
 created=0
 cleanup() {
   if [[ "$created" == 1 ]]; then
