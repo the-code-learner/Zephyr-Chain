@@ -152,11 +152,13 @@ test('only exact provider peer network and original GH-generated key are accepta
     null,[],{},'unsafe'
   ])noGo(()=>verifyPrivatePeerReceipt(plan(),pub,bad));
 });
-test('both independent exact-app 404 and complete peer-absence proof required to finish cleanup',()=>{
-  const p=plan();
+test('both original app 404 and complete peer-name + public-key absence proof required to finish cleanup',()=>{
+  const p=plan(),originalKey=publicKey();
+  const otherKey=Buffer.alloc(32,2).toString('base64');
+  const unrelated={name:'other-service',pubkey:otherKey};
   const proof={app_http_status:404,peers_http_status:200,
-    total_peers:1,peers:[{name:'other-service'}]};
-  const done=verifyIndependentPrivate6PNTeardown(p,proof);
+    total_peers:1,peers:[unrelated]};
+  const done=verifyIndependentPrivate6PNTeardown(p,originalKey,proof);
   assert.deepEqual(done,{exactAppAbsentHTTP404:true,
     originalPeerAbsentInCompleteList:true,networkNameMayPersist:true,
     mainnetAuthorized:false});
@@ -166,12 +168,18 @@ test('both independent exact-app 404 and complete peer-absence proof required to
     {...proof,app_http_status:null},
     {...proof,peers_http_status:503},
     {...proof,total_peers:2},
-    {...proof,peers:[{name:p.peerName}]},
-    {...proof,peers:[{name:'other-service'},{name:p.peerName}],total_peers:2},
+    {...proof,peers:[{name:p.peerName,pubkey:otherKey}]},
+    // A provider rename of the original key is NOT revocation.
+    {...proof,peers:[{name:'renamed-peer',pubkey:originalKey}]},
+    {...proof,peers:[{name:'other-service'}]},
+    {...proof,peers:[unrelated,{name:p.peerName,pubkey:otherKey}],total_peers:2},
+    {...proof,peers:[unrelated,{name:'renamed-peer',pubkey:originalKey}],total_peers:2},
+    {...proof,peers:[unrelated,unrelated],total_peers:2},
     {...proof,peers:[{}]},
     {...proof,extra:'unverified'},
     {...proof,total_peers:1000},
     {app_http_status:404},null
   ];
-  for(const b of bad)noGo(()=>verifyIndependentPrivate6PNTeardown(p,b));
+  for(const b of bad)noGo(()=>verifyIndependentPrivate6PNTeardown(p,originalKey,b));
+  noGo(()=>verifyIndependentPrivate6PNTeardown(p,'all-zero',proof));
 });
