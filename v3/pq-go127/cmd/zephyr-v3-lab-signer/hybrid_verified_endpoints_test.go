@@ -49,6 +49,14 @@ type hybridVerifiedEnterRoundRequest struct {
 	TimeoutQC []byte `json:"timeout_qc"`
 }
 
+// Only the one-host V3 test harness accepts a bounded, authenticated
+// consecutive ZTC3 timeout batch. It never grants BFT lock release.
+type hybridVerifiedEnterRoundBatchRequest struct {
+	FromRound  uint64   `json:"from_round"`
+	ToRound    uint64   `json:"to_round"`
+	TimeoutQCs [][]byte `json:"timeout_qcs"`
+}
+
 type hybridVerifiedStatus struct {
 	Height           uint64   `json:"height"`
 	Round            uint64   `json:"round"`
@@ -363,6 +371,37 @@ func (j *hybridVerifiedJournal) enterRound(qc pqwire.ExperimentalRoundTimeoutCer
 	return nil
 }
 
+// enterRounds independently re-verifies every original ML-DSA-65 timeout
+// signature against the child's own immutable parent, account root and roster.
+// Under this lab-only mutex the volatile round highwater changes ONCE, only
+// after ALL certificates verify. No partial acceptance on a malformed batch.
+// The journal is NOT persistent, remote, globally fenced or a production PACEMAKER.
+func (j *hybridVerifiedJournal) enterRounds(
+	from, to uint64, certs []pqwire.ExperimentalRoundTimeoutCertificate,
+) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if !j.configured || j.currentRound != from ||
+		j.parent.Height == math.MaxUint64 ||
+		j.entry.Validate() != nil ||
+		!bytes.Equal(j.entry.ValidatorPublicKey, j.signerKey) ||
+		j.entry.State.Network != j.parent.Network ||
+		j.entry.State.Epoch != j.parent.ActiveEpoch ||
+		j.entry.State.Height != j.parent.Height+1 ||
+		(j.entry.State.HasPrevote && j.entry.State.LastPrevoteRound > from) ||
+		(j.entry.State.HasPrecommit && j.entry.State.LastPrecommitRound > from) {
+		return errHybridVerified
+	}
+	if pqwire.VerifyPinnedExperimentalRoundTimeoutSequence(
+		j.parent, j.parentRoot, j.roster, from, to, certs,
+	) != nil {
+		return errHybridVerified
+	}
+	j.currentRound = to
+	j.timeoutSigned = false
+	return nil
+}
+
 func (j *hybridVerifiedJournal) snapshot() hybridVerifiedStatus {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -462,6 +501,30 @@ func newHybridVerifiedHandler(s *signer) http.Handler {
 		}
 		qc, err := pqwire.ParseExperimentalRoundTimeoutCertificate(req.TimeoutQC)
 		if err != nil || j.enterRound(qc) != nil {
+			labFail(w)
+			return
+		}
+		labJSON(w, j.snapshot())
+	})
+	mux.HandleFunc("/verified/enter-round-batch", func(w http.ResponseWriter, r *http.Request) {
+		var req hybridVerifiedEnterRoundBatchRequest
+		if decodeLabRequest(w, r, &req) != nil ||
+			req.ToRound <= req.FromRound ||
+			req.ToRound-req.FromRound > pqwire.MaxExperimentalTimeoutSequenceRounds ||
+			len(req.TimeoutQCs) != int(req.ToRound-req.FromRound) {
+			labFail(w)
+			return
+		}
+		certs := make([]pqwire.ExperimentalRoundTimeoutCertificate, 0, len(req.TimeoutQCs))
+		for _, raw := range req.TimeoutQCs {
+			qc, err := pqwire.ParseExperimentalRoundTimeoutCertificate(raw)
+			if err != nil {
+				labFail(w)
+				return
+			}
+			certs = append(certs, qc)
+		}
+		if j.enterRounds(req.FromRound, req.ToRound, certs) != nil {
 			labFail(w)
 			return
 		}
