@@ -55,21 +55,25 @@ jobs:
             -run "${GITHUB_RUN_ID}" \
             -attempt "${GITHUB_RUN_ATTEMPT}" \
             -slot "${GH_SLOT}" \
-            -out "${GITHUB_WORKSPACE}/evidence/validator-${GH_SLOT}.json"
+            -out "${GITHUB_WORKSPACE}/evidence/validator-${GH_SLOT}.json" \
+            -phase-out "${GITHUB_WORKSPACE}/evidence/precommit-${GH_SLOT}.zpq3"
           test -s "${GITHUB_WORKSPACE}/evidence/validator-${GH_SLOT}.json"
+          test -s "${GITHUB_WORKSPACE}/evidence/precommit-${GH_SLOT}.zpq3"
           echo "This is a separate GitHub runner VM job and self-reported boot ID."
           echo "GH runner boot provenance is NOT hardware attestation or external operator independence."
-          echo "The 2-phase BFT runtime, protected key custody, and direct hybrid TLS are NOT exercised."
+          echo "Actual PREVOTE and PRECOMMIT signatures are emitted here, but NO live 2-phase BFT runtime, protected custody or direct hybrid TLS is exercised."
       - name: Transfer public-only signed receipt (NEVER a private key)
         uses: actions/upload-artifact@v6
         with:
           name: v3-gh-boot-${{ matrix.slot }}
-          path: evidence/validator-${{ matrix.slot }}.json
+          path: |
+            evidence/validator-${{ matrix.slot }}.json
+            evidence/precommit-${{ matrix.slot }}.zpq3
           if-no-files-found: error
           retention-days: 7
 
   independently-verify-received-signatures:
-    name: Independent GH verifier of 4 signed receipts and 3-of-4 ZPC3 PREVOTE
+    name: Independent GH verifier of 4 signed receipts and 3-of-4 PREVOTE plus PRECOMMIT
     needs: signed-runner-evidence
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -91,7 +95,7 @@ jobs:
           pattern: v3-gh-boot-*
           merge-multiple: true
           path: evidence
-      - name: Verify genuine independent-runner ML-DSA signatures and strict 3/4 vs 2/4 PREVOTE threshold
+      - name: Verify two real independent-runner ML-DSA phase QCs and strict 3/4 vs 2/4 in both phases
         working-directory: v3/pq-go127
         shell: bash
         run: |
@@ -102,6 +106,7 @@ jobs:
             -run "${GITHUB_RUN_ID}" \
             -attempt "${GITHUB_RUN_ATTEMPT}" \
             -dir "${GITHUB_WORKSPACE}/evidence" \
+            -phase-dir "${GITHUB_WORKSPACE}/evidence" \
             -out "${GITHUB_WORKSPACE}/evidence-report/v3-gh-runner-summary.json"
           test -s "${GITHUB_WORKSPACE}/evidence-report/v3-gh-runner-summary.json"
       - name: Host-evidence negative tests with real ML-DSA-65 signatures
@@ -118,6 +123,6 @@ jobs:
         run: |
           echo '4 GitHub VM jobs != 4 independent providers/operators.'
           echo 'GitHub artifact relay != authenticated peer-to-peer hybrid TLS.'
-          echo 'Three real ML-DSA PREVOTEs != safe PRECOMMIT nor executed BFT finality.'
+          echo 'Three genuine independently signed PREVOTE and PRECOMMIT QCs over CI challenge != live BFT state machine, executed block or finality.'
           echo 'The roster is self-assembled from CI receipts, NOT independently authenticated genesis.'
           echo 'No remote antirollback custody, transport partition/restart proof, mint, or mainnet GO.'

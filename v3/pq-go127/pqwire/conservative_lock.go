@@ -46,9 +46,15 @@ func (s ExperimentalConservativeLock) validateShape() error {
 		(!s.HasPrecommit && (s.LastPrecommitRound != 0 || s.LastPrecommitTarget != ([32]byte{}))) ||
 		(s.Locked && (s.LockedTarget == ([32]byte{}) || !s.HasPrecommit)) ||
 		(!s.Locked && (s.LockedRound != 0 || s.LockedTarget != ([32]byte{}))) ||
+		// A PRECOMMIT lock is never released by the conservative V3
+		// signing policy. Even a digest-correct imported journal must not
+		// claim that a later PREVOTE switched to a different block, or
+		// that PRECOMMIT occurred in a round not yet prevoted.
 		(s.HasPrecommit && (!s.HasPrevote || !s.Locked ||
 			s.LastPrecommitTarget != s.LockedTarget ||
-			s.LastPrecommitRound < s.LockedRound)) {
+			s.LastPrevoteTarget != s.LockedTarget ||
+			s.LastPrecommitRound < s.LockedRound ||
+			s.LastPrecommitRound > s.LastPrevoteRound)) {
 		return ErrExperimentalLock
 	}
 	return nil
