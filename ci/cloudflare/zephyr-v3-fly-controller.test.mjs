@@ -59,7 +59,7 @@ function db(){
       }};
     }};
 }
-function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=200,exit=0,appMissing=true}={}){
+function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=200,exit=0,appMissing=true,tamperedImage=false}={}){
   const calls=[];
   const fetcher=async (url,options)=>{
     if(url==='https://token.actions.githubusercontent.com/.well-known/jwks'){
@@ -72,7 +72,7 @@ function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=2
     if(url.endsWith('/machines')&&method==='POST')
       return json({id:machineId},machine);
     if(url.includes('/machines/')&&method==='GET')
-      return json({id:machineId,state:'stopped',events:[{request:{exit_event:{exit_code:exit}}}]},getMachine);
+      return json({id:machineId,name:machinePayload(sha).name,region:'iad',config:{...machinePayload(sha).config,image:tamperedImage?'registry-1.docker.io/library/golang:1.26.6-bookworm':machinePayload(sha).config.image},state:'stopped',events:[{request:{exit_event:{exit_code:exit}}}]},getMachine);
     if(url.includes('?force=true')&&method==='DELETE')return json({},202);
     if(method==='GET')return json({},appMissing?404:200);
     throw Error('unexpected Fly API URL '+url+' '+method);
@@ -180,6 +180,13 @@ test('failed machine POST cleans ONLY app created with prior real HTTP 201',asyn
   assert.equal(mock.calls.length,4);
   assert.equal(mock.calls[2].method,'DELETE');
   assert.equal(mock.calls[3].method,'GET');
+});
+test('genuine Fly API ID plus exit 0 with changed image MUST NOT prove V3 source',async()=>{
+  const mock=mockFly({tamperedImage:true});const env=environment();
+  await handle(post('start'),env,{fetcher:mock.fetcher});
+  const result=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
+  assert.equal(result.state,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED');
+  assert.equal(result.mainnet_authorized,false);
 });
 test('provider-machine mismatch never claims source test success',async()=>{
   const mock=mockFly({getMachine:404});const env=environment();
