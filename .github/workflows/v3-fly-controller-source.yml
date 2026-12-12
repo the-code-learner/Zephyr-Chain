@@ -69,6 +69,23 @@ jobs:
             go version
             command -v go
           '
+      - name: Real deployed V3-only Cloudflare Worker HTTPS fail-closed probe, no Fly VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint='https://zephyr-v3-fly-controller.partnerships-536.workers.dev/_zephyr/v3/fly/v1'
+          curl --proto '=https' -fsS --max-time 18 "$endpoint/health" -o "$RUNNER_TEMP/zephyr-v3-fly-health.json"
+          jq -e '.state=="ZEPHYR_V3_FLY_SOURCE_CONTROLLER_PREPRODUCTION" and
+            .fly_machine_launched==false and .mainnet_authorized==false and
+            .executed_bft_finality_verified==false and
+            .direct_peer_hybrid_tls_verified==false' "$RUNNER_TEMP/zephyr-v3-fly-health.json" >/dev/null
+          status="$(curl --proto '=https' -sS --max-time 18 -w '%{http_code}' \
+            -o "$RUNNER_TEMP/zephyr-v3-fly-denied.json" -X POST \
+            -H 'Content-Type: application/json' --data '{}' "$endpoint/start")"
+          [[ "$status" == 401 ]]
+          jq -e '.state=="ZEPHYR_V3_FLY_GITHUB_OIDC_REQUIRED" and .mainnet_authorized==false' \
+            "$RUNNER_TEMP/zephyr-v3-fly-denied.json" >/dev/null
+          echo 'PASS: live V3 isolated Fly Worker is deployed, no unauthorized VM or CORTEX surface'
       - name: Explicit evidence boundary
         run: |
           echo 'Source, SQL and Docker tests only; no real Fly Machine is launched in this workflow.'
