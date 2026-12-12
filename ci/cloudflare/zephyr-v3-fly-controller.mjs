@@ -312,10 +312,12 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
     if(JSON.stringify(config?.init?.exec)!==JSON.stringify(expected.config.init.exec))
       mismatches.push('INIT_EXEC');
     if(config?.restart?.policy!=='no')mismatches.push('RESTART_POLICY');
-    if(config?.auto_destroy!==false)
-      mismatches.push(config?.auto_destroy===undefined?'AUTO_DESTROY_MISSING':
-        config?.auto_destroy===true?'AUTO_DESTROY_ENABLED':
-          config?.auto_destroy===null?'AUTO_DESTROY_NULL':'AUTO_DESTROY_INVALID');
+    // Fly Machines API documents auto_destroy as optional, default false.
+    // The real API omits explicit false in GET machine config. Accept that
+    // canonical absence ONLY; true, null and nonboolean remain forbidden.
+    if(config?.auto_destroy!==undefined&&config?.auto_destroy!==false)
+      mismatches.push(config.auto_destroy===true?'AUTO_DESTROY_ENABLED':
+        config.auto_destroy===null?'AUTO_DESTROY_NULL':'AUTO_DESTROY_INVALID');
     if(config?.services!==undefined &&
       (!Array.isArray(config.services)||config.services.length!==0))
       mismatches.push('SERVICES');
