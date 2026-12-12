@@ -2,6 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {handle,claimsAllowed,machinePayload,appName,exitCode} from './zephyr-v3-fly-controller.mjs';
+import {handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const keys=generateKeyPairSync('rsa',{modulusLength:2048});
@@ -87,7 +88,15 @@ function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=2
   return {fetcher,calls};
 }
 const token='FlyV1 fm2_'+'X'.repeat(60);
-function environment(){return {FLY_V3_TOKEN:token,FLY_V3_DB:db()};}
+function environment(mock=mockFly()){
+  return {FLY_V3_DB:db(),FLY_SHARED_INTERNAL:{
+    fetch:async request=>{
+      const response=await handleZephyrV3FlyBroker(request,
+        {FLY_READONLY_TOKEN:token},{fetcher:mock.fetcher});
+      return response||json({kind:'ZEPHYR_V3_BROKER_NO_ROUTE'},404);
+    }
+  }};
+}
 
 test('health and arbitrary routes reveal no CORTEX or Fly control',async()=>{
   let h=await (await handle(new Request(base+'health'))).json();
@@ -225,11 +234,11 @@ test('missing dedicated Fly binding rejects valid OIDC and NEVER calls Fly or CO
   const mock=mockFly();
   const response=await handle(post('start'),{}, {fetcher:mock.fetcher});
   assert.equal(response.status,503);
-  assert.equal((await response.json()).state,'ZEPHYR_V3_FLY_DEDICATED_CREDENTIALS_OR_DB_UNAVAILABLE');
+  assert.equal((await response.json()).state,'ZEPHYR_V3_FLY_DB_UNAVAILABLE');
   assert.equal(mock.calls.length,0);
 });
 test('source mismatch and arbitrary input fields fail without a Fly request',async()=>{
-  const mock=mockFly();const env=environment();
+  const mock=mockFly();const env=environment(mock);
   for(const overrides of [{sourceSHA:'b'.repeat(40)},{runAttempt:'2'},
     {nonce:'bad'},{extra:'command'}]){
     const response=await handle(post('start',input(overrides)),env,{fetcher:mock.fetcher});
@@ -238,7 +247,7 @@ test('source mismatch and arbitrary input fields fail without a Fly request',asy
   assert.equal(mock.calls.length,0);
 });
 test('one API-verified VM, no second paid VM, source-only exit 0 and exact-app 404 cleanup',async()=>{
-  const mock=mockFly();const env=environment();
+  const mock=mockFly();const env=environment(mock);
   const create=await (await handle(post('start'),env,{fetcher:mock.fetcher})).json();
   assert.equal(create.state,'ZEPHYR_V3_FLY_MACHINE_CREATED_API');
   assert.equal(create.machine_created_verified,true);
@@ -262,7 +271,7 @@ test('one API-verified VM, no second paid VM, source-only exit 0 and exact-app 4
   assert.equal(mock.calls.at(-1).method,'GET');
 });
 test('ambiguous app POST is NOT retried and cannot delete an unproven app',async()=>{
-  const mock=mockFly({create:503});const env=environment();
+  const mock=mockFly({create:503});const env=environment(mock);
   const response=await (await handle(post('start'),env,{fetcher:mock.fetcher})).json();
   assert.equal(response.state,'ZEPHYR_V3_FLY_APP_CREATE_NOT_PROVEN');
   assert.equal(mock.calls.length,1);
@@ -272,7 +281,7 @@ test('ambiguous app POST is NOT retried and cannot delete an unproven app',async
   assert.equal(mock.calls.length,1);
 });
 test('failed machine POST cleans ONLY app created with prior real HTTP 201',async()=>{
-  const mock=mockFly({machine:503});const env=environment();
+  const mock=mockFly({machine:503});const env=environment(mock);
   const result=await (await handle(post('start'),env,{fetcher:mock.fetcher})).json();
   assert.equal(result.state,'FLY_V3_APP_ABSENT_404_VERIFIED');
   assert.equal(mock.calls.length,4);
@@ -280,7 +289,7 @@ test('failed machine POST cleans ONLY app created with prior real HTTP 201',asyn
   assert.equal(mock.calls[3].method,'GET');
 });
 test('genuine Fly API ID plus exit 0 with changed image MUST NOT prove V3 source',async()=>{
-  const mock=mockFly({tamperedImage:true});const env=environment();
+  const mock=mockFly({tamperedImage:true});const env=environment(mock);
   await handle(post('start'),env,{fetcher:mock.fetcher});
   const result=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
   assert.equal(result.state,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED');
@@ -288,20 +297,20 @@ test('genuine Fly API ID plus exit 0 with changed image MUST NOT prove V3 source
 });
 test('Fly API may omit empty services, but any actual public listener is rejected',async()=>{
   {
-    const mock=mockFly({omitServices:true});const env=environment();
+    const mock=mockFly({omitServices:true});const env=environment(mock);
     await handle(post('start'),env,{fetcher:mock.fetcher});
     const result=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
     assert.equal(result.state,'ZEPHYR_V3_FLY_SOURCE_EXIT_0_API_VERIFIED');
   }
   {
-    const mock=mockFly({addPublicService:true});const env=environment();
+    const mock=mockFly({addPublicService:true});const env=environment(mock);
     await handle(post('start'),env,{fetcher:mock.fetcher});
     const result=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
     assert.equal(result.state,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED');
   }
 });
 test('provider-machine mismatch never claims source test success',async()=>{
-  const mock=mockFly({getMachine:404});const env=environment();
+  const mock=mockFly({getMachine:404});const env=environment(mock);
   await handle(post('start'),env,{fetcher:mock.fetcher});
   const result=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
   assert.equal(result.state,'ZEPHYR_V3_FLY_MACHINE_API_UNVERIFIED');
