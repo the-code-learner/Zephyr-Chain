@@ -52,7 +52,19 @@ if [[ "$status" != 200 ]]; then
     .ip_provider_http_status>=200 and .ip_provider_http_status<=599 then
     (.ip_provider_http_status|tostring) else "null" end' "$dir/response.json" 2>/dev/null || echo null)"
   ip_cleanup_404="$(jq -r '.app_cleanup_http_404_verified==true' "$dir/response.json" 2>/dev/null || echo false)"
-  echo "NO-GO V3 GH Fly DIRECT CONTROL $action: HTTP $status; reason $reason; ip_provider_http_status=$ip_provider_http_status; exact_app_cleanup_http_404_verified=$ip_cleanup_404" >&2
+  # Read only one explicitly allowlisted local diagnostic enum; never show
+  # provider-supplied GraphQL text, token, app config, IP or TLS material.
+  ip_failure_class="$(jq -r '
+    .ip_failure_class as $v |
+    if ($v|type)=="string" and
+      (["GRAPHQL_NETWORK_UNAVAILABLE","GRAPHQL_REDIRECT_OR_HTTP",
+        "GRAPHQL_BODY_INVALID","GRAPHQL_SCHEMA_MISMATCH",
+        "GRAPHQL_AUTHORIZATION_DENIED","GRAPHQL_BILLING_OR_ACCOUNT",
+        "GRAPHQL_IP_CAPACITY_OR_QUOTA","GRAPHQL_VALIDATION_REJECTED",
+        "GRAPHQL_PROVIDER_ERROR","GRAPHQL_ALLOCATION_RESULT_UNVERIFIED",
+        "UNCLASSIFIED_PROVIDER_RESPONSE"] | index($v)) != null
+    then $v else "UNCLASSIFIED_PROVIDER_RESPONSE" end' "$dir/response.json" 2>/dev/null || echo UNCLASSIFIED_PROVIDER_RESPONSE)"
+  echo "NO-GO V3 GH Fly DIRECT CONTROL $action: HTTP $status; reason $reason; ip_provider_http_status=$ip_provider_http_status; ip_failure_class=$ip_failure_class; exact_app_cleanup_http_404_verified=$ip_cleanup_404" >&2
   exit 1
 fi
 jq -e --arg action "$action" '
