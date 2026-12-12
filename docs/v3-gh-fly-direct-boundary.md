@@ -6,7 +6,7 @@
 
 - **Application data path:** a real GH-hosted Linux runner opens outbound TCP to `zephyr-v3-fly-<source-run>-<nonce>.fly.dev:443`. The external TCP path reaches **Fly Proxy Anycast** and then **one ephemeral original Fly Machine** on private TCP port 8080. The Fly application service has `protocol:"tcp"`, exactly one external port 443, **handlers: []**, therefore the Fly proxy does **NOT** terminate TLS. The original Go V3 Fly process performs the TLS handshake. Neither Cloudflare Worker nor D1 transports, forwards, stores, signs or votes on either application message.
 - **Administrative path:** an existing short-lived source-scoped GitHub OIDC RS256 token reaches only the existing isolated `zephyr-v3-fly-controller` Worker, which relays only **strict exact-mode Fly API operations** over its existing private Cloudflare Worker service binding `FLY_SHARED_INTERNAL`. The existing Postmaster Worker is the **only** holder of the existing Fly token, never GitHub/Zephyr controller. The Fly broker separately verifies the same signed GitHub OIDC JWT and both exact source/workflow/nonce and approved API request. It permits exactly ONE previously source-pinned GitHub-hosted direct workflow (`v3-gh-fly-direct.yml`) and never arbitrary Machine images, commands, ports or Fly paths.
-- The previous `v3-fly-machine-source.yml` workflow's completely **unexposed** Fly machine remains unchanged. This new optional `mode:"direct"` has a **separate exact allowlist** with one pinned Docker image, source SHA and command, single 2CPU/4096MiB guest, no restart, no volumes, no production key, single `tcp:8080->443` service with empty handlers and a **dedicated IPv4 Anycast assignment** (`POST /v1/apps/{app_name}/ip_assignments`, body exactly `{"type":"v4"}`) that is deleted with the app after the test. The Direct mode is manual and opt-in only (`workflow_dispatch launch_fly:true`). **This dedicated IPv4 can incur a charge.**
+- The previous `v3-fly-machine-source.yml` workflow's completely **unexposed** Fly machine remains unchanged. This new optional `mode:"direct"` has a **separate exact allowlist** with one pinned Docker image, source SHA and command, single 2CPU/4096MiB guest, no restart, no volumes, no production key, single `tcp:8080->443` service with empty handlers and a **dedicated IPv4 Anycast assignment** (the internal GH request remains exactly `POST /<owned-app>/ip_assignments` and body `{"type":"v4"}`; the **private** broker executes only Fly's documented `POST https://api.fly.io/graphql` with a **fixed** `allocateIpAddress(input:{appId:<owned-app>,type:"v4",region:""})` mutation, never arbitrary GH-provided GraphQL) that is deleted with the app after the test. The Direct mode is manual and opt-in only (`workflow_dispatch launch_fly:true`). **This dedicated IPv4 can incur a charge.**
 - Existing one-active V3 D1 Fly lease blocks concurrent and uncertain operations, including previous single-host source smoke. On source verification or provider uncertainty, the workflow **fails closed** and the bounded cleanup requests delete only the app associated with the *exact verified owner nonce*. Cleanup passes only after independent provider **GET 404** for the exact ephemeral Zephyr app. If the GitHub runner crashes before cleanup, an operator incident and possible Fly charge remain; the lease blocks a second create. Never misrepresent cleanup intent as verified deletion.
 
 ## Protocol proof across the original two hosts
@@ -20,6 +20,41 @@ The Go client and original Fly Go server both enforce:
 - GH independently verifies the fresh original Fly ML-DSA witness and public key distinction. The only persisted GitHub artifact is a **PUBLIC success/failure flag report**: both original keys, actual negotiated hybrid TLS and two ML-DSA signatures bound to the same TLS channel; flags for `CloudflareDataRelayUsed`, `ExecutedBFTFinalityVerified`, `IndependentOperatorsVerified`, `GloballyNonrollbackableSignerCustody`, `MainnetAuthorized` remain **false**.
 
 **Trust limits:** GH originally knows the disposable server TLS test private key because GH provisions it through the Cloudflare **control plane**. This confirms end-to-end TLS data routing, certificate pinning, ML-DSA peer signing and use of Fly original OS process, **NOT** independent security custody. TLS x509 signing remains classical. There are exactly **two temporary hosts across GitHub/Fly**, not four independent operators. Only one signed PREVOTE plus a `PurposeWitness` is exchanged, **NOT** an authentic executed blockchain block, 3/4 BFT PREVOTE QC, PRECOMMIT, nonrollbackable global journal or partition recovery. Zephyr mainnet remains **NO-GO**. V2 is devnet-only; future production is solely V3.
+
+## Actual REST IPv4 rejection and provider-correct GraphQL replacement
+
+Three authorized V3 direct research runs on **12 December 2026** proved
+real Fly app creation HTTP201 but **did not create a Fly Machine**:
+
+- [#49001849709](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49001849709) — IP assignment unverified;
+- [#49003105878](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49003105878) — IP assignment unverified;
+- [#49004072781](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49004072781) — REST IP assignment returned exact **Fly HTTP422**.
+
+For **each** run, the isolated V3 D1 job was `CLEANED` with
+`create_machine_http=NULL`, Fly app delete returned HTTP202 and
+an independently checked provider GET returned HTTP404. No original
+GH→Fly network exchange was proven. The original signed GH OIDC
+broker, V3 private controller and original 0600 signer source gates
+passed. Cloudflare was used strictly for Fly administration, not data relay.
+
+Fly's official [Machines API documentation](https://fly.io/docs/mcp/deploy-with/machines-api/#create-ip-addresses-for-your-application)
+specifies **GraphQL `allocateIpAddress`** for the public IP of
+Machines REST-created apps. The dedicated V3-only broker now maps the
+SAME strictly whitelisted internal IP request to one fixed GraphQL
+mutation with `type:"v4"`, exact owned app ID, no arbitrary query,
+and **only** the previously-bound Fly token. It accepts a response
+only if GraphQL returned HTTP200, no errors and a verified public v4
+assignment ID. It internally normalizes verified allocation to 201
+(the GraphQL provider itself responds 200); errors/uncertainty refuse
+Machine creation, keep the one-active lease and delete the app with
+a separately proven provider HTTP404. No raw address, token,
+GraphQL error text, TLS private key or provider response enters
+GitHub or a Cloudflare public response. Existing CORTEX and the
+original no-public-listener Fly research test are unaffected.
+
+This modification remains source-only until actual Fly provider
+allocation, original Go TCP/TLS/ML-DSA handshake, and app deletion
+have ALL been independently confirmed. **MAINNET NO-GO.**
 
 ## Source and runtime gates
 
