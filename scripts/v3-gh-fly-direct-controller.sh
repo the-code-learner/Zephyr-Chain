@@ -2,18 +2,22 @@
 # V3 direct GH↔Fly source-lab CONTROL PLANE ONLY via original private broker.
 # No Fly token on GH, no Cloudflare relay of peer PREVOTE or signed WITNESS.
 set -euo pipefail
-[[ $# == 4 ]] || exit 2
-action="$1"; nonce_file="$2"; seed_file="$3"; output="$4"
+[[ $# == 5 ]] || exit 2
+action="$1"; nonce_file="$2"; cert_file="$3"; key_file="$4"; output="$5"
 case "$action" in backend-capability|start|status|cleanup);; *) exit 2;; esac
-[[ -f "$nonce_file" && ! -L "$nonce_file" && -f "$seed_file" && ! -L "$seed_file" &&
+[[ -f "$nonce_file" && ! -L "$nonce_file" && -f "$cert_file" && ! -L "$cert_file" &&
+   -f "$key_file" && ! -L "$key_file" &&
    ! -e "$output" && -d "$RUNNER_TEMP" ]] || exit 2
 [[ "$nonce_file" == "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-nonce.txt" &&
-   "$seed_file" == "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-seed.txt" ]] || exit 2
+   "$cert_file" == "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" &&
+   "$key_file" == "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem" ]] || exit 2
 [[ "$(stat -c '%a' "$nonce_file")" == 600 &&
-   "$(stat -c '%a' "$seed_file")" == 600 ]] || exit 2
-nonce="$(cat "$nonce_file")"; boot="$(cat "$seed_file")"
-[[ "$nonce" =~ ^[0-9a-f]{32}$ && "$boot" =~ ^[0-9a-f]{64}$ &&
-   "$boot" != 0000000000000000000000000000000000000000000000000000000000000000 ]] || exit 2
+   "$(stat -c '%a' "$cert_file")" == 600 &&
+   "$(stat -c '%a' "$key_file")" == 600 ]] || exit 2
+nonce="$(cat "$nonce_file")"; cert="$(base64 -w0 -- "$cert_file")"; key="$(base64 -w0 -- "$key_file")"
+[[ "$nonce" =~ ^[0-9a-f]{32}$ &&
+   "$cert" =~ ^[A-Za-z0-9+/]+={0,2}$ && "$key" =~ ^[A-Za-z0-9+/]+={0,2}$ &&
+   ${#cert} -ge 300 && ${#cert} -le 6000 && ${#key} -ge 80 && ${#key} -le 6000 ]] || exit 2
 [[ "$GITHUB_REPOSITORY" == 'the-code-learner/Zephyr-Chain' &&
    "$GITHUB_REF" == 'refs/heads/main' && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
    "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,17}$ &&
@@ -22,7 +26,7 @@ nonce="$(cat "$nonce_file")"; boot="$(cat "$seed_file")"
    "$ACTIONS_ID_TOKEN_REQUEST_URL" == https://* ]] || exit 2
 umask 077
 dir="$(mktemp -d "$RUNNER_TEMP/v3-gh-fly-direct-control.XXXXXXXX")"
-trap 'rm -rf -- "$dir"; boot=""' EXIT
+trap 'rm -rf -- "$dir"; cert=""; key=""' EXIT
 curl --proto '=https' --max-time 20 -fsS \
   -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
   "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=zephyr-v3-fly-source-smoke-v1" \
@@ -31,8 +35,8 @@ jwt="$(jq -er '.value | select(type=="string")' "$dir/oidc.json")"
 [[ $(printf %s "$jwt" | wc -c) -ge 300 &&
    $(printf %s "$jwt" | wc -c) -le 14000 ]] || exit 2
 jq -nc --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
-  --arg attempt "$GITHUB_RUN_ATTEMPT" --arg nonce "$nonce" --arg seed "$boot" \
-  '{sourceSHA:$sha,runID:$run,runAttempt:$attempt,nonce:$nonce,mode:"direct",boot_seed_hex:$seed}' \
+  --arg attempt "$GITHUB_RUN_ATTEMPT" --arg nonce "$nonce" --arg cert "$cert" --arg key "$key" \
+  '{sourceSHA:$sha,runID:$run,runAttempt:$attempt,nonce:$nonce,mode:"direct",cert_b64:$cert,key_b64:$key}' \
   > "$dir/body.json"
 endpoint="https://zephyr-v3-fly-controller.partnerships-536.workers.dev/_zephyr/v3/fly/v1/$action"
 status="$(curl --proto '=https' --max-time 42 -sS -X POST \
