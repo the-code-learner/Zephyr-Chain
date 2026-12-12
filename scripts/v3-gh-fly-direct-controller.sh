@@ -44,8 +44,15 @@ status="$(curl --proto '=https' --max-time 42 -sS -X POST \
   --data-binary "@$dir/body.json" -o "$dir/response.json" -w '%{http_code}' "$endpoint")"
 unset jwt
 if [[ "$status" != 200 ]]; then
+  # Log only the strict public HTTP INTEGER (or null) and deletion BOOLEAN.
+  # Never print the provider error body, source TLS PEM, Fly token, JWT,
+  # exact machine JSON or any arbitrary echoed Cloudflare value.
   reason="$(jq -r '.state // "UNKNOWN"' "$dir/response.json" 2>/dev/null || echo UNKNOWN)"
-  echo "NO-GO V3 GH Fly DIRECT CONTROL $action: HTTP $status; reason $reason" >&2
+  ip_provider_http_status="$(jq -r 'if (.ip_provider_http_status|type)=="number" and
+    .ip_provider_http_status>=200 and .ip_provider_http_status<=599 then
+    (.ip_provider_http_status|tostring) else "null" end' "$dir/response.json" 2>/dev/null || echo null)"
+  ip_cleanup_404="$(jq -r '.app_cleanup_http_404_verified==true' "$dir/response.json" 2>/dev/null || echo false)"
+  echo "NO-GO V3 GH Fly DIRECT CONTROL $action: HTTP $status; reason $reason; ip_provider_http_status=$ip_provider_http_status; exact_app_cleanup_http_404_verified=$ip_cleanup_404" >&2
   exit 1
 fi
 jq -e --arg action "$action" '

@@ -21,7 +21,7 @@ jobs:
       github.repository == 'the-code-learner/Zephyr-Chain' &&
       github.ref == 'refs/heads/main' &&
       startsWith(github.event.head_commit.message,
-        'fix(v3): bounded real Fly dedicated IPv4 provisioning HTTP diagnostic with verified cleanup (#351)')
+        'fix(v3): report original Fly IP allocation HTTP status safely in GitHub CI (#352)')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
