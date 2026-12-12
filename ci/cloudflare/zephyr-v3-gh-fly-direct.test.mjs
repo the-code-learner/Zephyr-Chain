@@ -62,7 +62,7 @@ function db() {
   };
 }
 
-function mockFly({badIP=false,graphqlError=false,privateIP=false,graphqlErrorMessage=null,graphqlBadBody=false,graphqlBadHTTP=false,tamperService=false,wrongImage=false,missingApp=true}={}){
+function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=false,missingIPRegion=false,globalIPLabel=false,graphqlErrorMessage=null,graphqlBadBody=false,graphqlBadHTTP=false,tamperService=false,wrongImage=false,missingApp=true}={}){
  const calls=[];
  const name='zephyr-v3-fly-987654321-'+nonce.slice(0,8);
  const fetcher=async(url,opt)=>{
@@ -86,7 +86,11 @@ function mockFly({badIP=false,graphqlError=false,privateIP=false,graphqlErrorMes
    if(graphqlBadBody)return new Response('broken-graphql-body',{status:200});
    if(graphqlErrorMessage!==null)return respond({errors:[{message:graphqlErrorMessage}]},200);
    if(graphqlError)return respond({errors:[{message:'unverified Fly GraphQL allocation'}]},200);
-   return respond({data:{allocateIpAddress:{ipAddress:{id:'ipv4-test-id',address:privateIP?'10.1.2.3':'209.71.93.224',type:'v4',region:'',createdAt:'2026-12-12T00:00:00Z'}}}});
+   const ipAddress={id:'ipv4-test-id',
+     address:privateIP?'10.1.2.3':'209.71.93.224',type:'v4',
+     createdAt:'2026-12-12T00:00:00Z'};
+   if(!missingIPRegion)ipAddress.region=regionalIP?'iad':globalIPLabel?'global':'';
+   return respond({data:{allocateIpAddress:{ipAddress}}});
   }
   if(url.endsWith('/machines')&&opt.method==='POST')return respond({id:'f123456789ab'},201);
   if(url.endsWith('/machines/f123456789ab')&&opt.method==='GET'){
@@ -269,4 +273,24 @@ test('wrong preconfigured x509, arbitrary IP type, extra application ports/handl
   assert.equal(r.status,403,JSON.stringify(item));
  }
  assert.equal(fly.calls.length,0,'untrusted GraphQL/API injection must never reach provider');
+});
+
+test('direct V3 refuses regional or unproven Fly IPv4 DNS routing before any Machine; global label still permitted',async()=>{
+ for(const option of [{regionalIP:true},{missingIPRegion:true}]){
+  const fly=mockFly(option),e=env(fly);
+  const out=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
+  assert.equal(out.state,'ZEPHYR_V3_FLY_DIRECT_IP_ALLOCATION_NOT_PROVEN');
+  assert.equal(out.ip_failure_class,'GRAPHQL_ALLOCATION_RESULT_UNVERIFIED');
+  assert.equal(out.ip_provider_http_status,200);
+  assert.equal(out.app_cleanup_http_404_verified,true);
+  assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','DELETE','GET']);
+  assert.ok(!fly.calls.some(x=>x.url.endsWith('/machines')));
+  assert.equal(JSON.stringify(out).includes('209.71.93.224'),false);
+ }
+ const fly=mockFly({globalIPLabel:true}),e=env(fly);
+ const start=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
+ assert.equal(start.state,'ZEPHYR_V3_FLY_DIRECT_MACHINE_CREATED_API');
+ assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','POST']);
+ const cleaned=await (await handle(post('cleanup'),e,{fetcher:fly.fetcher})).json();
+ assert.equal(cleaned.app_deleted_verified,true);
 });

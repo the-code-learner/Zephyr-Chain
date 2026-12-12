@@ -116,3 +116,46 @@ reviewed and deployed could distinguish the real provider cause.
 A pull request first requires V3 sourceguard, Go1.27 race tests, signed GitHub OIDC and exact Fly controller/broker tests, canonical gofmt and bash syntax. No Fly resource is touched by ordinary PRs or pushes. After merging to protected `main`, an explicitly authorized one-shot manual workflow can create the temporary public Fly Machine, run live GH↔Fly network and crypto proof, independently verify provider exit code zero, and remove exact Fly app, verifying provider HTTP 404. Any failed gate remains recorded as a NO-GO, not synthetic proof.
 
 Reference: [Fly's public TCP service documentation](https://fly.io/docs/networking/services/) explicitly states that a service with no handlers forwards raw TCP unchanged and a Machines API app requires a separate public IP assignment. Fly's own L4 Anycast proxy is still in the path; this is **direct GH↔Fly application communication**, not direct IP-to-Machine networking, nor Cloudflare transport.
+
+## 12 December 2026 — global-IP DNS admission and IPv6 egress evidence
+
+The direct test dials `<owned-app>.fly.dev:443`, **not** a user-supplied
+regional IP. Fly explains that **regional IP assignments are not included
+in the `.fly.dev` DNS response**; the allocation must therefore prove a
+**global dedicated** public IPv4 address. The broker now refuses a
+regional or absent-region GraphQL result, despite valid IPv4 syntax and
+HTTP 200, before ANY Machine is created. It also refuses shared IPv4:
+Fly's shared IPv4 requires proxy-terminated HTTP/TLS on port 443, whereas
+the original V3 Go peers negotiate raw TCP and their own TLS exporter.
+The exact app must still be deleted with independent GET 404 on refusal.
+Both `region: ""` and the global result label `"global"` are permitted;
+**do not mistake the documented empty GraphQL region input for the
+cause of the preceding provider error**.
+
+Sources:
+- https://community.fly.io/t/dns-resolution-failing-after-creating-dedicated-ip-addresses/24713
+- https://community.fly.io/t/bug-minor-inaccurate-error-message-for-fly-ips-allocate-v4-shared-on-app-with-incompatible-services/10228
+- https://fly.io/docs/machines/api/apps-resource/
+
+The separate two-runner research workflow
+[49031079830](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49031079830)
+on `test/v3-gh-public-ipv6-egress-20261212` succeeded in collecting
+the observations (ubuntu-24.04 and ubuntu-26.04), but both had
+`ipv6_default_route=false`; direct no-proxy IPv6 HTTPS attempts
+failed. A Fly v6-only destination therefore does NOT solve public
+GH-hosted-runner connectivity under these observed conditions.
+
+The latest opt-in Fly attempt
+[49030625255](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49030625255)
+returned **GraphQL HTTP 200 with application errors** classified
+`GRAPHQL_PROVIDER_ERROR`. It created one isolated Fly app (HTTP 201),
+**zero Machines**, and verified the app's deletion with independent
+HTTP 404. The provider-side error remains unproven: do not infer a
+billing, quota, credentials, mutation or regional cause from that
+generic category. This change is solely preventive source hardening
+with deterministic offline tests, not a Fly launch or successful
+network proof; do not auto-dispatch a paid Fly attempt.
+
+**Mainnet NO-GO; future single production protocol remains V3 only.
+Cloudflare is Fly administration only, not a consensus transport, and
+existing CORTEX routes, modules, credentials and resources are unchanged.**

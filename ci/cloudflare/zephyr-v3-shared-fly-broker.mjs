@@ -204,7 +204,12 @@ async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
   if(!packet||typeof packet!=='object'||Array.isArray(packet)||
      (packet.errors!==undefined&&( !Array.isArray(packet.errors)||packet.errors.length!==0))||
      !address||typeof address.id!=='string'||address.id.length<1||address.id.length>200||
-     address.type!=='v4'||!routableIPv4(address.address)){
+     address.type!=='v4'||!routableIPv4(address.address)||
+     // GH dials <app>.fly.dev; Fly's regional IPs are NOT published in
+     // that hostname's DNS, even if they are otherwise public IPv4.
+     // A missing region cannot silently be treated as global either.
+     !Object.prototype.hasOwnProperty.call(address,'region')||
+     !(address.region===null||address.region===''||address.region==='global')){
     // HTTP 200 with GraphQL errors/invalid data is NOT an allocated IP.
     // Never invent a provider HTTP status, retry or launch a Machine.
     return rejectedFlyIPv4('GRAPHQL_ALLOCATION_RESULT_UNVERIFIED',200);
