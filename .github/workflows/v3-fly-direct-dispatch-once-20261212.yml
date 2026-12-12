@@ -1,0 +1,51 @@
+name: V3 ONLY ONE-TIME authorized direct GitHub to Fly Machine research experiment dispatcher
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v3-fly-direct-dispatch-once-20261212.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch-once:
+    name: Exactly one opt-in authorized V3 GH Fly DIRECT research launch; no secrets or Cloudflare data relay
+    if: github.repository == 'the-code-learner/Zephyr-Chain' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'ci(v3): dispatch ONCE direct original GitHub-Fly hybrid PQ research smoke (authorized) (#349)')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Validate only exact protected main run and dispatch the separate V3-only manual workflow with paid Fly opt-in
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == 'the-code-learner/Zephyr-Chain' ]]
+          [[ "$GITHUB_REF" == 'refs/heads/main' && "$GITHUB_EVENT_NAME" == push ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ -n "$GH_TOKEN" ]]
+          # The dedicated manual workflow itself independently validates
+          # workflow_dispatch on protected main, source pin, exact GitHub
+          # OIDC and user-authorized launch_fly:true. No Fly credential here.
+          body='{"ref":"main","inputs":{"launch_fly":"true"}}'
+          status="$(curl --proto '=https' --max-time 25 -sS -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            -H 'Content-Type: application/json' \
+            --data "$body" \
+            -o "$RUNNER_TEMP/zephyr-v3-one-shot-result.txt" -w '%{http_code}' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/v3-gh-fly-direct.yml/dispatches")"
+          if [[ "$status" != 204 ]]; then
+            echo "NO-GO: one-shot opt-in GitHub dispatch did not return 204: HTTP $status" >&2
+            exit 1
+          fi
+          echo 'PASS: EXACTLY ONE main-only short-lived GitHub-token workflow_dispatch was admitted for V3 GH to Fly DIRECT research.'
+          echo 'The dispatched manual workflow alone may create one charged Fly app and temporary dedicated v4.'
+          echo 'It MUST independently verify actual hybrid TLS ML-DSA original GH↔Fly signature and Fly-app deletion HTTP404.'
+          echo 'Cloudflare remains Fly administrative-control ONLY; MAINNET NO-GO.'
