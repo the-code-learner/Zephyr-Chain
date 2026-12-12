@@ -7,7 +7,9 @@ on:
       - 'scripts/v3-gh-cloudflare-edge-receipt.sh'
       - '.github/workflows/v3-cloudflare-edge-wan.yml'
       - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
+      - 'v3/pq-go127/cmd/zephyr-v3-edge-https/**'
       - 'docs/v3-cloudflare-runner-edge-boundary.md'
+      - 'docs/v3-cloudflare-hybrid-request-boundary.md'
   push:
     branches: [main]
     paths:
@@ -15,6 +17,7 @@ on:
       - 'scripts/v3-gh-cloudflare-edge-receipt.sh'
       - '.github/workflows/v3-cloudflare-edge-wan.yml'
       - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
+      - 'v3/pq-go127/cmd/zephyr-v3-edge-https/**'
   workflow_dispatch:
 
 permissions:
@@ -34,6 +37,15 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Reject classical TLS downgrade or unverified public Cloudflare edge connection
+        working-directory: v3/pq-go127
+        env:
+          GOTOOLCHAIN: local
+        run: go test -race -count=2 ./cmd/zephyr-v3-edge-https -timeout=4m
       - name: Node built-in harness; real locally signed RSA JWT, no account credentials
         run: node --test ci/cloudflare/zephyr-v3-oidc-edge.test.mjs
       - name: Bash syntax

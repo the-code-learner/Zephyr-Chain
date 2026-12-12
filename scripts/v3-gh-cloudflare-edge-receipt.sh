@@ -57,15 +57,22 @@ check={
 }
 print("ZEPHYR_V3_OIDC_BOOLEAN_ADMISSION_DIAGNOSTICS="+json.dumps(check,sort_keys=True))
 PY
-status="$(curl --proto '=https' --max-time 35 -sS -o "$work/ack.json" -w '%{http_code}' \
-  -X POST -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' \
-  --data-binary "@$input" "$endpoint")"
-unset jwt
-[[ "$status" == 200 ]] || {
-  diagnostic="$(jq -r '.diagnostic_class // "UNCLASSIFIED"' "$work/ack.json" 2>/dev/null || echo "UNCLASSIFIED")"
-  echo "Cloudflare V3 OIDC edge refused HTTP $status; coarse reason $diagnostic" >&2
+# Unlike curl's default negotiation, the exact request carrying OIDC is
+# now sent by the Go1.27 client with TLS1.3/X25519MLKEM768-only group,
+# same-connection negotiated TLS verification, verified WebPKI and no proxy
+# or redirect. The public Cloudflare certificate chain is STILL classical.
+[[ -n "${GITHUB_WORKSPACE:-}" && -d "$GITHUB_WORKSPACE/v3/pq-go127" ]] || exit 2
+receipt_abs="$(realpath -- "$input")"
+if ! printf '%s' "$jwt" | (
+  cd "$GITHUB_WORKSPACE/v3/pq-go127"
+  GOTOOLCHAIN=local go run ./cmd/zephyr-v3-edge-https \
+    -receipt "$receipt_abs" -ack "$work/ack.json"
+); then
+  unset jwt
+  echo 'Cloudflare V3 HTTPS request failed strict hybrid TLS/source policy; no accepted ACK' >&2
   exit 1
-}
+fi
+unset jwt
 digest="$(sha256sum "$input" | awk '{print $1}')"
 slot="$(jq -er '.slot' "$input")"
 jq -e --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
