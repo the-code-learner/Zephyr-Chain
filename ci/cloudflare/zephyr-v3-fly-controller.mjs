@@ -106,7 +106,7 @@ function machinePayload(sha){
     'echo ZEPHYR_V3_FLY_SOURCE_ONLY_TESTS_EXIT_0_'+sha;
   return {name:'zephyr-v3-pq-lab-source-probe',region:'iad',
     skip_launch:false,skip_service_registration:true,
-    config:{image:'registry-1.docker.io/library/golang:1.27.4-bookworm',
+    config:{image:'registry-1.docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34',
       init:{exec:['/usr/bin/timeout','420','/bin/sh','-c',sh]},
       guest:{cpu_kind:'shared',cpus:2,memory_mb:4096},
       restart:{policy:'no'},auto_destroy:false,services:[]}};
