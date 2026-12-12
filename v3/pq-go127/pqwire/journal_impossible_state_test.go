@@ -56,7 +56,7 @@ func TestV3JournalRejectsDigestCorrectImpossibleLockedStates(t *testing.T) {
 	}
 
 	tests := []struct {
-		name string
+		name   string
 		mutate func(*ExperimentalConservativeLock)
 	}{
 		{
