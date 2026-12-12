@@ -21,7 +21,7 @@ jobs:
       github.repository == 'the-code-learner/Zephyr-Chain' &&
       github.ref == 'refs/heads/main' &&
       startsWith(github.event.head_commit.message,
-        'fix(v3): report original Fly IP allocation HTTP status safely in GitHub CI (#352)')
+        'fix(v3): allocate dedicated public Fly IPv4 through strictly pinned private GraphQL (#353)')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
