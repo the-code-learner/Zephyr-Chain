@@ -224,6 +224,18 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
     const info=await fly(env.FLY_V3_TOKEN,fetcher,'GET','/'+name+'/machines/'+job.machine_id);
     if(info.status!==200||info.json?.id!==job.machine_id)
       return reply(503,'ZEPHYR_V3_FLY_MACHINE_API_UNVERIFIED');
+    // Exit 0 without an API-backed exact source/image/command/config check
+    // is NOT proof that the reviewed V3 binary was run on Fly.
+    const expected=machinePayload(c.sha);
+    const config=info.json?.config;
+    if(info.json.name!==expected.name||info.json.region!==expected.region||
+      config?.image!==expected.config.image||
+      JSON.stringify(config?.init?.exec)!==JSON.stringify(expected.config.init.exec)||
+      config?.restart?.policy!=='no'||config?.auto_destroy!==false||
+      !Array.isArray(config?.services)||config.services.length!==0||
+      config?.guest?.cpu_kind!=='shared'||config?.guest?.cpus!==2||
+      config?.guest?.memory_mb!==4096)
+      return reply(503,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED');
     const status=info.json.state,exit=exitCode(info.json);
     await patch(env,id,{machine_state:typeof status==='string'?status.slice(0,40):null,
       exit_code:exit,checked_ms:now});
