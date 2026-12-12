@@ -113,7 +113,69 @@ function safeResult(method,path,raw){
   }
   return null; // No Fly secret, environment, app inventory or arbitrary provider body.
 }
+// Fly documents GraphQL allocateIpAddress for IPv4/IPv6 provisioning.
+// The existing Machines REST app+Machine API remains untouched. This
+// is a FIXED single-purpose admin mutation, NOT an arbitrary GraphQL
+// proxy. It is called only after independent GitHub OIDC, exact
+// V3-only workflow/source/nonce and allowedCommand() validates
+// /<exact-owned-app>/ip_assignments with body {type:'v4'}.
+// There is NEVER a Fly token, IP address or GraphQL provider error in
+// a public response or GitHub artifact. The same Fly token stays bound
+// solely to the private Postmaster Worker.
+const DIRECT_V4_GRAPHQL='mutation($input: AllocateIPAddressInput!) { allocateIpAddress(input: $input) { ipAddress { id address type region createdAt } } }';
+function routableIPv4(address){
+  if(typeof address!=='string')return false;
+  const octets=address.split('.');
+  if(octets.length!==4||octets.some(x=>!/^(0|[1-9][0-9]{0,2})$/.test(x)||Number(x)>255))return false;
+  const [a,b,c]=octets.map(Number);
+  if(a<1||a>223||a===10||a===127||a===0||a===169&&b===254||
+     a===172&&b>=16&&b<=31||a===192&&(b===168||b===0&&c===0||b===0&&c===2)||
+     a===100&&b>=64&&b<=127||a===198&&(b===18||b===19||b===51&&c===100)||
+     a===203&&b===0&&c===113)return false;
+  return true;
+}
+async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
+  const prefix='/zephyr-v3-fly-';
+  if(method!=='POST'||!path.startsWith(prefix)||!path.endsWith('/ip_assignments')||
+     !/^\/zephyr-v3-fly-[0-9]{1,10}-[a-f0-9]{8}\/ip_assignments$/.test(path)||
+     !body||Object.keys(body).join(',')!=='type'||body.type!=='v4'){
+    return {status:null,json:null};
+  }
+  const exactApp=path.slice(1,-'/ip_assignments'.length);
+  const input={appId:exactApp,type:'v4',region:''};
+  let response;
+  try {
+    response=await fetcher('https://api.fly.io/graphql',{
+      method:'POST',redirect:'manual',signal:AbortSignal.timeout(18000),
+      headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json'},
+      body:JSON.stringify({query:DIRECT_V4_GRAPHQL,variables:{input}})
+    });
+  }catch{return {status:null,json:null};}
+  if(response.redirected||response.status!==200){
+    return {status:Number.isInteger(response.status)?response.status:null,json:null};
+  }
+  let packet;
+  try{
+    const raw=await limited(response.body,8192);
+    packet=JSON.parse(raw);
+  }catch{return {status:null,json:null};}
+  const address=packet?.data?.allocateIpAddress?.ipAddress;
+  if(!packet||typeof packet!=='object'||Array.isArray(packet)||
+     (packet.errors!==undefined&&( !Array.isArray(packet.errors)||packet.errors.length!==0))||
+     !address||typeof address.id!=='string'||address.id.length<1||address.id.length>200||
+     address.type!=='v4'||!routableIPv4(address.address)){
+    // HTTP 200 with GraphQL errors/invalid data is NOT an allocated IP.
+    // Never invent a provider HTTP status, retry or launch a Machine.
+    return {status:null,json:null};
+  }
+  // 201 is this BROKER'S success normalization of authenticated GraphQL
+  // HTTP200 plus exact v4 allocation response, not the GraphQL HTTP code.
+  // Never publish the assigned address, provider response or token.
+  return {status:201,json:null};
+}
 async function fly(token,fetcher,method,path,body){
+  if(method==='POST'&&path.endsWith('/ip_assignments'))
+    return allocateExactDirectFlyIPv4(token,fetcher,method,path,body);
   const init={method,redirect:'manual',signal:AbortSignal.timeout(18000),
     headers:{Authorization:token,Accept:'application/json'}};
   if(body!==null){init.headers['Content-Type']='application/json';init.body=JSON.stringify(body);}
