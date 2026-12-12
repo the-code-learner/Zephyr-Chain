@@ -75,6 +75,8 @@ jobs:
         run: go build ./cmd/zephyr-v3-lab-signer
       - name: Four REAL separate OS processes on TCP sign 3-of-4 ML-DSA PREVOTE/PRECOMMIT QCs
         run: go test -race -count=2 ./cmd/zephyr-v3-lab-signer -run '^TestV3' -timeout=6m
+      - name: Four actual ML-DSA PIDs recover consecutive timeout QCs over mutually authenticated hybrid TLS
+        run: go test -race -count=1 ./cmd/zephyr-v3-lab-signer -run '^TestV3HybridFourPIDBatchTimeoutCatchupAndExecutedVote$' -timeout=5m
       - name: Bounded canonical V3 wire fuzz corpus
         run: go test ./pqwire -run '^$' -fuzz '^FuzzV3WireCanonicalRoundTrip$' -fuzztime=15s -parallel=2 -timeout=90s
       - name: Bounded canonical indexed PQ certificate fuzz corpus

@@ -360,3 +360,21 @@ CI checks this specific module via `.github/workflows/v3-pq-core.yml`.
 Follow [P0 #284](https://github.com/the-code-learner/Zephyr-Chain/issues/284),
 [mainnet #42](https://github.com/the-code-learner/Zephyr-Chain/issues/42),
 and [migration roadmap](../../docs/crypto-pqc-v3-migration.md).
+
+## Atomic local multi-round catch-up over exporter-bound hybrid TLS (NO WAN)
+
+The four-PID verified-only lab can now receive a **contiguous, separately
+authenticated ML-DSA-65 timeout-QC sequence** as a single bounded batch.
+Three independent OS signers issue genuine 3/4 round-0, round-1 and round-2
+ZTC3 certificates; the original fourth PID remains at round 0, rejects
+truncated/replayed/forged/underquorum batches and atomically adopts round 3
+only after every QC re-verifies against its own parent/state/committee pins.
+It then PREVOTEs and conditionally PRECOMMITs a genuinely executed transfer
+block over fresh mutually ML-DSA-exporter-bound TLS1.3 X25519MLKEM768
+connections. This is **one GitHub machine, one test controller, ephemeral
+software keys, volatile round floor and classical TEST x509**, not live
+multi-provider WAN, nonrollbackable remote custody, production TLS identity,
+a complete BFT pacemaker or mainnet. See
+[the explicit local batch recovery evidence boundary](../../docs/v3-hybrid-timeout-batch-catchup-boundary.md)
+and [P0 WAN devnet #327](https://github.com/the-code-learner/Zephyr-Chain/issues/327).
+**Mainnet NO-GO.**
