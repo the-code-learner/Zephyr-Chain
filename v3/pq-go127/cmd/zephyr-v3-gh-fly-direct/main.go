@@ -7,20 +7,17 @@ import (
  "bufio"
  "bytes"
  "context"
- "crypto/ed25519"
  "crypto/mldsa"
  "crypto/rand"
  "crypto/sha256"
  "crypto/tls"
  "crypto/x509"
- "crypto/x509/pkix"
- "encoding/hex"
+ "encoding/base64"
  "encoding/json"
  "errors"
  "flag"
  "fmt"
  "io"
- "math/big"
  "net"
  "os"
  "path/filepath"
@@ -55,28 +52,34 @@ type report struct{
  CloudflareDataRelayUsed,IndependentOperatorsVerified,ExecutedBFTFinalityVerified bool
  GloballyNonrollbackableSignerCustody,MainnetAuthorized bool
 }
-func certificate(seed [32]byte)(tls.Certificate,*x509.CertPool,error){
- private:=ed25519.NewKeyFromSeed(seed[:])
- c:=&x509.Certificate{SerialNumber:big.NewInt(137),Subject:pkix.Name{CommonName:peerName},DNSNames:[]string{peerName},
-  NotBefore:time.Unix(1735689600,0),NotAfter:time.Unix(1893456000,0),
-  KeyUsage:x509.KeyUsageDigitalSignature|x509.KeyUsageCertSign,ExtKeyUsage:[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},IsCA:true,BasicConstraintsValid:true}
- der,err:=x509.CreateCertificate(rand.Reader,c,c,private.Public(),private)
- if err!=nil{return tls.Certificate{},nil,err}
- leaf,err:=x509.ParseCertificate(der);if err!=nil{return tls.Certificate{},nil,err}
- roots:=x509.NewCertPool();roots.AddCert(leaf)
- return tls.Certificate{Certificate:[][]byte{der},PrivateKey:private,Leaf:leaf},roots,nil
+// GitHub creates a fresh short-lived self-signed TEST certificate + private
+// key and provisions Fly through the private administrative controller.
+// The direct TLS channel and GH client never trust a public network-supplied
+// certificate. This is classical x509 preproduction enrollment, NOT PQ WebPKI.
+func serverConfig(certB64,keyB64 string)(*tls.Config,error){
+  rawCert,err:=base64.StdEncoding.Strict().DecodeString(certB64)
+  if err!=nil||len(rawCert)<200||len(rawCert)>4096{return nil,rejected}
+  rawKey,err:=base64.StdEncoding.Strict().DecodeString(keyB64)
+  if err!=nil||len(rawKey)<60||len(rawKey)>4096{return nil,rejected}
+  cert,err:=tls.X509KeyPair(rawCert,rawKey)
+  if err!=nil{return nil,rejected}
+  if len(cert.Certificate)!=1{return nil,rejected}
+  leaf,err:=x509.ParseCertificate(cert.Certificate[0])
+  if err!=nil||leaf.VerifyHostname(peerName)!=nil{return nil,rejected}
+  return &tls.Config{Certificates:[]tls.Certificate{cert},
+    MinVersion:tls.VersionTLS13,MaxVersion:tls.VersionTLS13,
+    CurvePreferences:[]tls.CurveID{tls.X25519MLKEM768},NextProtos:[]string{peerALPN}},nil
 }
-func serverConfig(seed [32]byte)(*tls.Config,error){
- cert,_,err:=certificate(seed);if err!=nil{return nil,err}
- return &tls.Config{Certificates:[]tls.Certificate{cert},MinVersion:tls.VersionTLS13,MaxVersion:tls.VersionTLS13,
-  CurvePreferences:[]tls.CurveID{tls.X25519MLKEM768},NextProtos:[]string{peerALPN}},nil
-}
-func clientConfig(seed [32]byte)(*tls.Config,error){
- _,roots,err:=certificate(seed);if err!=nil{return nil,err}
- return &tls.Config{RootCAs:roots,ServerName:peerName,MinVersion:tls.VersionTLS13,MaxVersion:tls.VersionTLS13,
-  CurvePreferences:[]tls.CurveID{tls.X25519MLKEM768},NextProtos:[]string{peerALPN},
-  VerifyConnection:func(cs tls.ConnectionState)error{if cs.Version!=tls.VersionTLS13||cs.CurveID!=tls.X25519MLKEM768||
-   cs.NegotiatedProtocol!=peerALPN||cs.DidResume||len(cs.VerifiedChains)==0||len(cs.PeerCertificates)!=1{return rejected};return nil}},nil
+func clientConfig(certPEM []byte)(*tls.Config,error){
+  if len(certPEM)<200||len(certPEM)>4096{return nil,rejected}
+  roots:=x509.NewCertPool()
+  if !roots.AppendCertsFromPEM(certPEM)||len(roots.Subjects())!=1{return nil,rejected}
+  return &tls.Config{RootCAs:roots,ServerName:peerName,
+    MinVersion:tls.VersionTLS13,MaxVersion:tls.VersionTLS13,
+    CurvePreferences:[]tls.CurveID{tls.X25519MLKEM768},NextProtos:[]string{peerALPN},
+    VerifyConnection:func(cs tls.ConnectionState)error{if cs.Version!=tls.VersionTLS13||
+      cs.CurveID!=tls.X25519MLKEM768||cs.NegotiatedProtocol!=peerALPN||
+      cs.DidResume||len(cs.VerifiedChains)==0||len(cs.PeerCertificates)!=1{return rejected};return nil}},nil
 }
 func hybrid(conn *tls.Conn,client bool)([32]byte,error){
  cs:=conn.ConnectionState()
@@ -119,9 +122,9 @@ func serveOne(conn *tls.Conn,s scope)error{
  if json.NewEncoder(conn).Encode(response)!=nil{return rejected}
  return nil
 }
-func runServer(s scope,seed [32]byte,bind string)error{
- if !s.ok()||seed==([32]byte{}){return rejected}
- cfg,err:=serverConfig(seed);if err!=nil{return rejected}
+func runServer(s scope,certB64,keyB64,bind string)error{
+ if !s.ok(){return rejected}
+ cfg,err:=serverConfig(certB64,keyB64);if err!=nil{return rejected}
  base,err:=net.Listen("tcp",bind);if err!=nil{return rejected}
  defer base.Close()
  listener:=tls.NewListener(base,cfg);defer listener.Close()
@@ -135,11 +138,11 @@ func runServer(s scope,seed [32]byte,bind string)error{
  }
  return rejected
 }
-func probe(ctx context.Context,s scope,seed [32]byte,address string)(report,error){
- if !s.ok()||seed==([32]byte{})||!validFlyAddr.MatchString(address)||os.Getenv("GITHUB_ACTIONS")!="true"||
+func probe(ctx context.Context,s scope,certPEM []byte,address string)(report,error){
+ if !s.ok()||!validFlyAddr.MatchString(address)||os.Getenv("GITHUB_ACTIONS")!="true"||
  os.Getenv("RUNNER_OS")!="Linux"||os.Getenv("GITHUB_REPOSITORY")!="the-code-learner/Zephyr-Chain"||
  os.Getenv("GITHUB_SHA")!=s.SHA||os.Getenv("GITHUB_RUN_ID")!=s.Run||os.Getenv("GITHUB_RUN_ATTEMPT")!=s.Attempt{return report{},rejected}
- cfg,err:=clientConfig(seed);if err!=nil{return report{},rejected}
+ cfg,err:=clientConfig(certPEM);if err!=nil{return report{},rejected}
  raw,err:=(&tls.Dialer{NetDialer:&net.Dialer{Timeout:7*time.Second},Config:cfg}).DialContext(ctx,"tcp",address)
  if err!=nil{return report{},rejected}
  conn,ok:=raw.(*tls.Conn);if !ok{_ = raw.Close();return report{},rejected}
@@ -166,30 +169,25 @@ func probe(ctx context.Context,s scope,seed [32]byte,address string)(report,erro
 func run(args []string,stdout,stderr io.Writer)int{
  f:=flag.NewFlagSet("zephyr-v3-gh-fly-direct",flag.ContinueOnError);f.SetOutput(stderr)
  mode:=f.String("mode","","serve/probe");sha:=f.String("sha","","");rid:=f.String("run","","")
- attempt:=f.String("attempt","","");addr:=f.String("addr","","");seedFile:=f.String("seed-file","","");out:=f.String("out","","")
+ attempt:=f.String("attempt","","");addr:=f.String("addr","","");certFile:=f.String("cert-file","","");out:=f.String("out","","")
  if f.Parse(args)!=nil||f.NArg()!=0{return 2}
  s:=scope{SHA:*sha,Run:*rid,Attempt:*attempt};if !s.ok(){return 2}
- var seed [32]byte
  if *mode=="serve"{
-  str:=os.Getenv("ZEPHYR_V3_DIRECT_BOOT_SEED_HEX");b,err:=hex.DecodeString(str)
-  if err!=nil||len(b)!=32||hex.EncodeToString(b)!=str||os.Getenv("ZEPHYR_V3_DIRECT_SOURCE_SHA")!=s.SHA||
+  certB64:=os.Getenv("ZEPHYR_V3_DIRECT_CERT_B64");keyB64:=os.Getenv("ZEPHYR_V3_DIRECT_KEY_B64")
+  if os.Getenv("ZEPHYR_V3_DIRECT_SOURCE_SHA")!=s.SHA||
     os.Getenv("ZEPHYR_V3_DIRECT_RUN_ID")!=s.Run||os.Getenv("ZEPHYR_V3_DIRECT_ATTEMPT")!=s.Attempt||
-    *addr!=""||*seedFile!=""||*out!=""{return 2}
-  copy(seed[:],b)
-  if runServer(s,seed,":8080")!=nil{fmt.Fprintln(stderr,"NO-GO: Fly direct source-only peer proof failed");return 1}
+    *addr!=""||*certFile!=""||*out!=""{return 2}
+  if runServer(s,certB64,keyB64,":8080")!=nil{fmt.Fprintln(stderr,"NO-GO: Fly direct source-only peer proof failed");return 1}
   fmt.Fprintln(stdout,"PASS: Fly directly authenticated GH ML-DSA PREVOTE over source-bound hybrid TLS (NO BFT FINALITY)");return 0
  }
  if *mode!="probe"||*out!=filepath.Join(os.Getenv("GITHUB_WORKSPACE"),"v3-gh-fly-direct-report.json")||
- *seedFile!=filepath.Join(os.Getenv("RUNNER_TEMP"),"zephyr-v3-gh-fly-direct-seed.txt"){return 2}
- stat,err:=os.Lstat(*seedFile)
- if err!=nil||!stat.Mode().IsRegular()||stat.Mode().Perm()!=0600||stat.Size()!=65{return 2}
- text,err:=os.ReadFile(*seedFile)
- if err!=nil||len(text)!=65||text[64]!='\n'{return 2}
- b,err:=hex.DecodeString(string(text[:64]));if err!=nil||hex.EncodeToString(b)!=string(text[:64]){return 2}
- copy(seed[:],b)
+ *certFile!=filepath.Join(os.Getenv("RUNNER_TEMP"),"zephyr-v3-gh-fly-direct-cert.pem"){return 2}
+ stat,err:=os.Lstat(*certFile)
+ if err!=nil||!stat.Mode().IsRegular()||stat.Mode().Perm()!=0600||stat.Size()<200||stat.Size()>4096{return 2}
+ certPEM,err:=os.ReadFile(*certFile);if err!=nil{return 2}
  var verified report
  for i:=0;i<18;i++{
-  verified,err=probe(context.Background(),s,seed,*addr)
+  verified,err=probe(context.Background(),s,certPEM,*addr)
   if err==nil{break}
   time.Sleep(8*time.Second)
  }
