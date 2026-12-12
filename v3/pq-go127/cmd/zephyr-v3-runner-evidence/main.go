@@ -298,6 +298,9 @@ func decodeReceipt(raw []byte) (runnerReceipt, error) {
 }
 
 func run(args []string, out, stderr io.Writer) int {
+	if len(args) > 0 && strings.HasPrefix(args[0], "live-") {
+		return runLive(args, out, stderr)
+	}
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "refused: specify emit or verify; no V3 activation")
 		return 2
