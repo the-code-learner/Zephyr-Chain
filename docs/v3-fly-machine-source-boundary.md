@@ -14,6 +14,14 @@
 - Cloudflare records the HTTP 201 app claim and real Machines API 200/201+machine ID. It reports source tests successful only for an exact API-returned machine ID with `stopped` state and an authentic exit event with code zero. A *GitHub* job polls the controller and then always requests cleanup, accepting success only after deleting the exact **newly created Zephyr V3 app** and separately observing HTTP 404. Any uncertainty fails closed.
 - The D1 partial UNIQUE index permits **at most one active Zephyr V3 Fly job**, including an ambiguous app-creation outcome, so a failed network POST can never launch an uncontrolled second VM. An unknown create result is **not** permission to delete an existing or same-named unrelated Fly app.
 
+## Verified isolated Cloudflare deployment (12 December 2026)
+
+- A **new** Worker `zephyr-v3-fly-controller` was deployed and its `workers.dev` subdomain enabled. No existing CORTEX or V2 Worker was modified.
+- A dedicated D1 `zephyr-v3-fly-devnet-lab` was created, schema applied and confirmed with both index names `zephyr_v3_one_active` and `zephyr_v3_cleanup_by_deadline`. Database initially has **zero jobs**.
+- Cloudflare Worker settings were inspected: the ONLY binding is `FLY_V3_DB` pointing to the new database. There is NO `FLY_V3_TOKEN` and no CORTEX service binding. Therefore the V3 Fly POST API cannot run.
+- GitHub Actions source workflow checked actual HTTPS health (200 with no mainnet claim), and unauthenticated launch was refused with HTTP 401. Neither response proves a Fly VM existed.
+- The Fly Machine status path now also checks the returned Fly API image, exact source-pinned launch command, run-region, guest resources, restart policy and absence of public services **before** accepting any exit-zero report, and refuses mismatches.
+
 ## Deployment prerequisites / current blocker
 
 An isolated Fly token is required. Cloudflare cannot retrieve the existing private CORTEX Worker's token value, and it has no V3-scoped launch endpoint. Therefore creating an isolated Worker, D1 and source/test pipeline does NOT in itself create a real Fly VM. Until a dedicated `FLY_V3_TOKEN` is bound and a source-pinned manual workflow is executed successfully, do not report the Fly smoke as passed.
