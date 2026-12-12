@@ -385,7 +385,20 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
     if(config?.auto_destroy!==undefined&&config?.auto_destroy!==false)
       mismatches.push(config.auto_destroy===true?'AUTO_DESTROY_ENABLED':
         config.auto_destroy===null?'AUTO_DESTROY_NULL':'AUTO_DESTROY_INVALID');
-    if(JSON.stringify(config?.services)!==JSON.stringify(expected.config.services))
+    if(c.direct===true){
+      // Provider may omit empty handlers on raw TCP, but may NEVER add
+      // TLS/HTTP/PROXY handlers or alternate external/internal ports.
+      const actual=config?.services;
+      if(!Array.isArray(actual)||actual.length!==1||
+         actual[0]?.protocol!=='tcp'||actual[0]?.internal_port!==8080||
+         !Array.isArray(actual[0]?.ports)||actual[0].ports.length!==1||
+         actual[0].ports[0]?.port!==443||
+         (actual[0].ports[0]?.handlers!==undefined&&
+           (!Array.isArray(actual[0].ports[0].handlers)||
+            actual[0].ports[0].handlers.length!==0)))
+        mismatches.push('SERVICES');
+    }else if(config?.services!==undefined &&
+      (!Array.isArray(config.services)||config.services.length!==0))
       mismatches.push('SERVICES');
     if(config?.guest?.cpu_kind!=='shared')mismatches.push('GUEST_KIND');
     if(config?.guest?.cpus!==2)mismatches.push('GUEST_CPUS');
