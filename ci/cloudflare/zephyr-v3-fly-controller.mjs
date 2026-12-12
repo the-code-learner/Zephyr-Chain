@@ -366,7 +366,7 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       return reply(503,'ZEPHYR_V3_FLY_MACHINE_API_UNVERIFIED');
     // Exit 0 without an API-backed exact source/image/command/config check
     // is NOT proof that the reviewed V3 binary was run on Fly.
-    const expected=c.direct===true?directMachinePayload(c.sha,c.run,c.attempt,o.boot_seed_hex):machinePayload(c.sha);
+    const expected=c.direct===true?directMachinePayload(c.sha,c.run,c.attempt,o.cert_b64,o.key_b64):machinePayload(c.sha);
     const config=info.json?.config;
     // Return only bounded field NAMES, never the provider's raw config,
     // command, environment, image credentials, logs or application secrets.
