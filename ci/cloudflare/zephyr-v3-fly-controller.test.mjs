@@ -104,9 +104,15 @@ test('source pin command has no public services, no V2/P256, Go 1.27 and real V3
   assert.equal(vm.config.restart.policy,'no');
   assert.equal(vm.config.auto_destroy,false);
   const command=vm.config.init.exec.join(' ');
-  for(const s of ['test "$(git rev-parse HEAD)"',sha,'RealMLDSATwoPhaseQuorumsAndCanonicalWire',
+  for(const s of ['test "$(git rev-parse HEAD)"',sha,
+    'go run ./cmd/zephyr-v3-sourceguard -root .',
+    'RealMLDSATwoPhaseQuorumsAndCanonicalWire',
     'HybridTLSRealHandshakeAndExporterSymmetry',
-    'TestV3TwoRealOSProcessMutualPeerIdentityWireAndReplayRefusal'])assert.ok(command.includes(s),s);
+    'HybridTLSClassicalOnlyServerNoFallback',
+    'HybridTLSRefusesUnpinnedTrustAndUnsafeNegotiatedGroups',
+    'TwoRealOSProcessMutualPeerIdentityWireAndReplayRefusal',
+    'PeerLabRejectsPublicListeningAndInvalidUnconfiguredRequest'])
+      assert.ok(command.includes(s),s);
   assert.ok(!/v2-lab|P-256|openssl|FLY_V3_TOKEN/.test(command));
   assert.throws(()=>machinePayload('x;rm -rf /'));
   assert.ok(/^zephyr-v3-fly-/.test(appName({run:'123456789'},nonce)));
