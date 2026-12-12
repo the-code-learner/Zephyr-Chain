@@ -203,6 +203,23 @@ func TestV3LiveSenderAndReceiverVerifyEachPubMessageAndRejectForgedReceipt(t *te
 	if _, err := exchange(context.Background(), ready, "test-jwt", id, "prevote", 0, nil); !errors.Is(err, errNotYet) {
 		t.Fatalf("bounded missing phase not signaled as NOT READY: %v", err)
 	}
+	// This is an actual WAN-negative-only signal: a valid-authenticated
+	// same-run attempt to overwrite a public D1 phase MUST report 409,
+	// not pretend to be a successful new public ML-DSA PREVOTE.
+	conflict := makeClient(func(r *http.Response) {
+		r.StatusCode = 409
+		r.Body = replaceResponseField(t, r, "state", "ZEPHYR_V3_LIVE_IMMUTABLE_SLOT_CONFLICT")
+	})
+	if _, err := exchange(context.Background(), conflict, "test-jwt", id, "prevote", 0, public); !errors.Is(err, errImmutableConflict) {
+		t.Fatalf("real D1 conflicting phase slot was not distinguished as immutable: %v", err)
+	}
+	forgedConflict := makeClient(func(r *http.Response) {
+		r.StatusCode = 409
+		r.Body = replaceResponseField(t, r, "state", "FAKE_CONFLICT")
+	})
+	if _, err := exchange(context.Background(), forgedConflict, "test-jwt", id, "prevote", 0, public); errors.Is(err, errImmutableConflict) {
+		t.Fatal("foreign 409 response was mistaken for a validated immutable D1 conflict")
+	}
 	unsafe := makeClient(func(r *http.Response) { r.StatusCode = 503 })
 	if _, err := exchange(context.Background(), unsafe, "test-jwt", id, "prevote", 0, nil); errors.Is(err, errNotYet) {
 		t.Fatal("Cloudflare failure mistaken for temporary missing public evidence")
