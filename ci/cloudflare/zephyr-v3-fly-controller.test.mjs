@@ -58,7 +58,6 @@ function db(){
         }};
       }};
     }};
-  }};
 }
 function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=200,exit=0,appMissing=true}={}){
   const calls=[];
