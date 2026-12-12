@@ -62,6 +62,7 @@ if [[ "$status" != 200 ]]; then
         "GRAPHQL_AUTHORIZATION_DENIED","GRAPHQL_BILLING_OR_ACCOUNT",
         "GRAPHQL_IP_CAPACITY_OR_QUOTA","GRAPHQL_VALIDATION_REJECTED",
         "GRAPHQL_PROVIDER_ERROR","GRAPHQL_ALLOCATION_RESULT_UNVERIFIED",
+        "GRAPHQL_APP_VISIBILITY_UNVERIFIED",
         "UNCLASSIFIED_PROVIDER_RESPONSE"] | index($v)) != null
     then $v else "UNCLASSIFIED_PROVIDER_RESPONSE" end' "$dir/response.json" 2>/dev/null || echo UNCLASSIFIED_PROVIDER_RESPONSE)"
   echo "NO-GO V3 GH Fly DIRECT CONTROL $action: HTTP $status; reason $reason; ip_provider_http_status=$ip_provider_http_status; ip_failure_class=$ip_failure_class; exact_app_cleanup_http_404_verified=$ip_cleanup_404" >&2

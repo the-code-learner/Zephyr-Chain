@@ -196,7 +196,8 @@ async function fly(env,authorization,claims,nonce,method,path,body,options=null)
         'GRAPHQL_BODY_INVALID','GRAPHQL_SCHEMA_MISMATCH',
         'GRAPHQL_AUTHORIZATION_DENIED','GRAPHQL_BILLING_OR_ACCOUNT',
         'GRAPHQL_IP_CAPACITY_OR_QUOTA','GRAPHQL_VALIDATION_REJECTED',
-        'GRAPHQL_PROVIDER_ERROR','GRAPHQL_ALLOCATION_RESULT_UNVERIFIED'
+        'GRAPHQL_PROVIDER_ERROR','GRAPHQL_ALLOCATION_RESULT_UNVERIFIED',
+         'GRAPHQL_APP_VISIBILITY_UNVERIFIED'
       ]);
       if(diagnostic?.kind==='ZEPHYR_V3_BROKER_PROVIDER_UNVERIFIED'&&
          allowed.has(diagnostic.ip_failure_class)&&
