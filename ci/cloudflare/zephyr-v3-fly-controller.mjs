@@ -94,9 +94,13 @@ function inputAllowed(o,c){
      o.sourceSHA!==c.sha||o.runID!==c.run||o.runAttempt!==c.attempt||
      !NONCE.test(o.nonce||''))return false;
   const keys=Object.keys(o).sort().join(',');
-  if(c.direct===true)return keys==='boot_seed_hex,mode,nonce,runAttempt,runID,sourceSHA'&&
-    o.mode==='direct'&&typeof o.boot_seed_hex==='string'&&
-    /^[0-9a-f]{64}$/.test(o.boot_seed_hex)&&o.boot_seed_hex!=='0'.repeat(64);
+  if(c.direct===true)return keys==='cert_b64,key_b64,mode,nonce,runAttempt,runID,sourceSHA'&&
+    o.mode==='direct'&&typeof o.cert_b64==='string'&&
+    typeof o.key_b64==='string'&&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(o.cert_b64)&&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(o.key_b64)&&
+    o.cert_b64.length>=300&&o.cert_b64.length<=6000&&
+    o.key_b64.length>=80&&o.key_b64.length<=6000;
   return c.direct===false&&keys==='nonce,runAttempt,runID,sourceSHA';
 }
 
@@ -126,9 +130,13 @@ function machinePayload(sha){
 // Seed is an ephemeral GH-generated test TLS deployment secret passed only
 // over administrative GitHub OIDC->CF private broker->Fly Machines API.
 // NEVER interpret this classical test x509 key as PQ production custody.
-function directMachinePayload(sha,run,attempt,seed){
+function directMachinePayload(sha,run,attempt,certB64,keyB64){
   if(!SHA.test(sha)||!NUM.test(String(run))||!NUM.test(String(attempt))||
-     !/^[0-9a-f]{64}$/.test(seed)||seed==='0'.repeat(64))
+     typeof certB64!=='string'||typeof keyB64!=='string'||
+     !/^[A-Za-z0-9+/]+={0,2}$/.test(certB64)||
+     !/^[A-Za-z0-9+/]+={0,2}$/.test(keyB64)||
+     certB64.length<300||certB64.length>6000||
+     keyB64.length<80||keyB64.length>6000)
     throw Error('untrusted V3 GH Fly direct deployment identity');
   const cmd='set -eu; export PATH=/usr/local/go/bin:$PATH; export GOTOOLCHAIN=local; '+
     'git clone --quiet --depth 1 --single-branch --branch main '+
@@ -142,7 +150,7 @@ function directMachinePayload(sha,run,attempt,seed){
     skip_launch:false,skip_service_registration:false,
     config:{image:'registry-1.docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34',
       init:{exec:['/usr/bin/timeout','480','/bin/sh','-c',cmd]},
-      env:{ZEPHYR_V3_DIRECT_BOOT_SEED_HEX:seed,
+      env:{ZEPHYR_V3_DIRECT_CERT_B64:certB64,ZEPHYR_V3_DIRECT_KEY_B64:keyB64,
         ZEPHYR_V3_DIRECT_SOURCE_SHA:sha,ZEPHYR_V3_DIRECT_RUN_ID:String(run),
         ZEPHYR_V3_DIRECT_ATTEMPT:String(attempt)},
       guest:{cpu_kind:'shared',cpus:2,memory_mb:4096},
@@ -168,7 +176,7 @@ async function fly(env,authorization,claims,nonce,method,path,body,options=null)
   const command={sourceSHA:claims.sha,runID:claims.run,runAttempt:claims.attempt,
     nonce,method,path,body:body===undefined?null:body};
   if(options?.mode==='direct'){
-    command.mode='direct';command.boot_seed_hex=options.boot_seed_hex;
+    command.mode='direct';command.cert_b64=options.cert_b64;command.key_b64=options.key_b64;
   }
   try{
     const r=await env.FLY_SHARED_INTERNAL.fetch(new Request(
@@ -269,11 +277,12 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
   const c=await authenticate(request.headers.get('authorization'),fetcher,Math.floor(now/1000));
   if(!c)return reply(401,'ZEPHYR_V3_FLY_GITHUB_OIDC_REQUIRED');
   const len=request.headers.get('content-length');
-  if(len!==null&&(!/^[0-9]+$/.test(len)||Number(len)>1024))
+  const maxInputBytes=c.direct===true?16384:1024;
+  if(len!==null&&(!/^[0-9]+$/.test(len)||Number(len)>maxInputBytes))
     return reply(413,'ZEPHYR_V3_FLY_BODY_TOO_LARGE');
   let o;
   try{
-    const raw=await limitedBodyText(request.body,1024);
+    const raw=await limitedBodyText(request.body,maxInputBytes);
     o=JSON.parse(raw);
   }catch(e){
     return String(e?.message)==='BODY_LIMIT_EXCEEDED'?
@@ -324,7 +333,7 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
         }
       }
       const payload=c.direct===true?
-        directMachinePayload(c.sha,c.run,c.attempt,o.boot_seed_hex):machinePayload(c.sha);
+        directMachinePayload(c.sha,c.run,c.attempt,o.cert_b64,o.key_b64):machinePayload(c.sha);
       const made=await fly(env,request.headers.get('authorization'),c,o.nonce,
         'POST','/'+name+'/machines',payload,options);
       const machine=typeof made.json?.id==='string'&&MID.test(made.json.id)?made.json.id:null;
