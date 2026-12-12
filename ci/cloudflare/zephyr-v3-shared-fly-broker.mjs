@@ -4,7 +4,7 @@
 // GH OIDC RS256 is checked independently of the public Zephyr V3 Worker.
 // ONLY the immutable Zephyr V3 source-only crypto smoke API calls are allowed.
 // No production V3, BFT/QC signer, P-256, mainnet, CORTEX route or database writes.
-import {machinePayload,appName,claimsAllowed} from './zephyr-v3-fly-controller.mjs';
+import {machinePayload,directMachinePayload,appName,claimsAllowed} from './zephyr-v3-fly-controller.mjs';
 
 const PREFIX='/_zephyr/v3/fly/v1/';
 const AUDIENCE='zephyr-v3-fly-source-smoke-v1';
@@ -57,14 +57,17 @@ async function verify(auth,fetcher,now){
       {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
     if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,decode(parts[2]),
       new TextEncoder().encode(parts[0]+'.'+parts[1])))return null;
-    return {sha:claims.sha,run:String(claims.run_id),attempt:String(claims.run_attempt)};
+    return {sha:claims.sha,run:String(claims.run_id),attempt:String(claims.run_attempt),
+      direct:claims.workflow_ref.endsWith('/v3-gh-fly-direct.yml@refs/heads/main')};
   }catch{return null;}
 }
 function contextBody(x,c){
   if(!x||typeof x!=='object'||Array.isArray(x)||!SHA.test(x.sourceSHA||'')||
      !NONCE.test(x.nonce||'')||x.sourceSHA!==c.sha||x.runID!==c.run||
      x.runAttempt!==c.attempt)return false;
-  return true;
+  if(c.direct===true)return x.mode==='direct'&&typeof x.boot_seed_hex==='string'&&
+    /^[0-9a-f]{64}$/.test(x.boot_seed_hex)&&x.boot_seed_hex!=='0'.repeat(64);
+  return x.mode===undefined&&x.boot_seed_hex===undefined;
 }
 function allowedCommand(x,c){
   const base='/'+appName(c,x.nonce);
@@ -75,8 +78,11 @@ function allowedCommand(x,c){
       Object.keys(b).sort().join(',')==='name,org_slug'&&
       b.name===base.slice(1)&&b.org_slug==='personal';
   }
+  if(x.method==='POST'&&x.path===base+'/ip_assignments'){
+    return c.direct===true&&x.body&&Object.keys(x.body).join(',')==='type'&&x.body.type==='v4';
+  }
   if(x.method==='POST'&&x.path===midBase.slice(0,-1)){
-    const expected=machinePayload(c.sha);
+    const expected=c.direct===true?directMachinePayload(c.sha,c.run,c.attempt,x.boot_seed_hex):machinePayload(c.sha);
     return JSON.stringify(x.body)===JSON.stringify(expected);
   }
   if(x.method==='GET'&&x.path===base)return x.body===null;
@@ -139,14 +145,17 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
      env.FLY_READONLY_TOKEN.length<30||env.FLY_READONLY_TOKEN.length>2048)
     return reply(503,'ZEPHYR_V3_BROKER_EXISTING_FLY_CREDENTIAL_UNAVAILABLE');
   if(action==='capabilities'){
-    if(Object.keys(body).sort().join(',')!=='nonce,runAttempt,runID,sourceSHA')
+    if(Object.keys(body).sort().join(',')!==(c.direct===true?
+      'boot_seed_hex,mode,nonce,runAttempt,runID,sourceSHA':'nonce,runAttempt,runID,sourceSHA'))
       return reply(400,'ZEPHYR_V3_BROKER_BAD_CAPABILITY_PAYLOAD');
     return reply(200,'zephyr-v3-fly-existing-token-broker-v1',{
-      v3_source_smoke:true,fly_api_proxy_ready:true,
+      v3_source_smoke:true,v3_direct_tcp_lab:c.direct===true,fly_api_proxy_ready:true,
       sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt
     });
   }
-  if(Object.keys(body).sort().join(',')!=='body,method,nonce,path,runAttempt,runID,sourceSHA'||
+  if(Object.keys(body).sort().join(',')!==(c.direct===true?
+      'body,boot_seed_hex,method,mode,nonce,path,runAttempt,runID,sourceSHA':
+      'body,method,nonce,path,runAttempt,runID,sourceSHA')||
      !allowedCommand(body,c))return reply(403,'ZEPHYR_V3_BROKER_FLY_CALL_DENIED');
   const result=await fly(env.FLY_READONLY_TOKEN,fetcher,body.method,body.path,body.body);
   if(!Number.isInteger(result.status)||result.status<200||result.status>599)
