@@ -220,8 +220,9 @@ adversarial test file and protected CI workflow check:
   provider before any mutating workflow is authorized.
 - **Two separate provider checks are mandatory for cleanup:** the
   exact app GET must return 404 AND an independent, complete
-  WireGuard peer inventory must show the exact peer name absent.
-  Neither one implies the other. The custom network name may continue
+  WireGuard peer inventory must show BOTH the exact peer name absent
+  AND the original GitHub-generated WireGuard public key absent (including
+  under a renamed peer). Neither one implies the other. The custom network name may continue
   to exist even after all app and peer resources are removed, so a
   permanent network-name reservation is not treated as actual cleanup.
 - The unit test contains an explicit synthetic CORTEX app in the
