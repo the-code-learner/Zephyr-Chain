@@ -1,4 +1,4 @@
-name: V3 ONLY ONE-TIME authorized direct GitHub to Fly Machine research experiment dispatcher
+name: V3 authorized one-time guarded GitHub to Fly direct research run dispatcher
 
 on:
   # Parse this YAML on PR without executing: the job guard below is
@@ -16,12 +16,12 @@ permissions:
 
 jobs:
   dispatch-once:
-    name: Exactly one opt-in authorized V3 GH Fly DIRECT research launch; no secrets or Cloudflare data relay
+    name: Unique protected-main authorized V3 GH Fly DIRECT research launch; no secrets or Cloudflare data relay
     if: >-
       github.repository == 'the-code-learner/Zephyr-Chain' &&
       github.ref == 'refs/heads/main' &&
       startsWith(github.event.head_commit.message,
-        'ci(v3): dispatch ONCE direct original GitHub-Fly hybrid PQ research smoke (authorized) (#350)')
+        'fix(v3): bounded real Fly dedicated IPv4 provisioning HTTP diagnostic with verified cleanup (#351)')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -54,7 +54,7 @@ jobs:
             echo "NO-GO: one-shot opt-in GitHub dispatch did not return 204: HTTP $status" >&2
             exit 1
           fi
-          echo 'PASS: EXACTLY ONE main-only short-lived GitHub-token workflow_dispatch was admitted for V3 GH to Fly DIRECT research.'
+          echo 'PASS: One unique main-merge-gated V3 GH Fly direct diagnostic research dispatch admitted; no automatic retry.'
           echo 'The dispatched manual workflow alone may create one charged Fly app and temporary dedicated v4.'
           echo 'It MUST independently verify actual hybrid TLS ML-DSA original GH↔Fly signature and Fly-app deletion HTTP404.'
           echo 'Cloudflare remains Fly administrative-control ONLY; MAINNET NO-GO.'
