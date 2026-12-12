@@ -65,15 +65,27 @@ jobs:
           done
           [[ "$reached" -eq 1 ]] || { echo 'Fly Machine source-only exit 0 not proven' >&2; exit 1; }
           echo 'FLY_MACHINE_REAL_SOURCE_SHA_GO_127_V3_CRYPTO_AND_LOCAL_PEER_TESTS_EXIT_0=PASS'
-      - name: Always attempt exact-run Fly app deletion, require real HTTP 404
+      - name: Always reconcile/delete exact-owned Fly app; retry pending asynchronous deletion until verified 404
         if: always() && steps.nonce.outcome == 'success'
         shell: bash
         run: |
-          bash scripts/v3-gh-fly-controller.sh cleanup \
-            "$RUNNER_TEMP/zephyr-v3-fly-nonce.txt" "$RUNNER_TEMP/v3-fly-cleanup.json"
-          jq -e '.app_deleted_verified==true and
-            .state=="FLY_V3_APP_ABSENT_404_VERIFIED" and .mainnet_authorized==false' \
-            "$RUNNER_TEMP/v3-fly-cleanup.json" >/dev/null
+          set -euo pipefail
+          for i in $(seq 1 12); do
+            rm -f "$RUNNER_TEMP/v3-fly-cleanup.json"
+            if bash scripts/v3-gh-fly-controller.sh cleanup \
+              "$RUNNER_TEMP/zephyr-v3-fly-nonce.txt" "$RUNNER_TEMP/v3-fly-cleanup.json"; then
+              jq -e '.app_deleted_verified==true and
+                .state=="FLY_V3_APP_ABSENT_404_VERIFIED" and
+                .mainnet_authorized==false' \
+                "$RUNNER_TEMP/v3-fly-cleanup.json" >/dev/null
+              echo 'Verified independently from Fly API: exact Zephyr V3 app absent (HTTP 404).'
+              exit 0
+            fi
+            echo "Fly exact-app deletion not yet verified (bounded retry $i of 12)" >&2
+            sleep 5
+          done
+          echo 'P0 INCIDENT: exact Fly app deletion NOT verified; inspect ONLY Zephyr V3 owned app on Fly' >&2
+          exit 1
       - name: No private credentials or signer keys in published evidence
         if: always()
         run: |
