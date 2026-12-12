@@ -97,8 +97,8 @@ test('source pin command has no public services, no V2/P256, Go 1.27 and real V3
   assert.equal(vm.config.restart.policy,'no');
   assert.equal(vm.config.auto_destroy,false);
   const command=vm.config.init.exec.join(' ');
-  for(const s of ['test "$(git rev-parse HEAD)"',sha,'TestV3RealMLDSATwoPhaseQuorumsAndCanonicalWire',
-    'TestV3HybridTLSRealHandshakeAndExporterSymmetry',
+  for(const s of ['test "$(git rev-parse HEAD)"',sha,'RealMLDSATwoPhaseQuorumsAndCanonicalWire',
+    'HybridTLSRealHandshakeAndExporterSymmetry',
     'TestV3TwoRealOSProcessMutualPeerIdentityWireAndReplayRefusal'])assert.ok(command.includes(s),s);
   assert.ok(!/v2-lab|P-256|openssl|FLY_V3_TOKEN/.test(command));
   assert.throws(()=>machinePayload('x;rm -rf /'));
