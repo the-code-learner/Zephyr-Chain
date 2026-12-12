@@ -8,8 +8,13 @@ runs a matrix of **four separate GitHub-hosted Linux runner jobs**.
 Each job checks out the same GitHub commit, starts its own Go 1.27.4
 process, generates its own **ephemeral FIPS204 ML-DSA-65 signing key**,
 reads the Linux kernel `/proc/sys/kernel/random/boot_id`, signs a
-shared source/run-scoped **PREVOTE** (`ZPQ3`) and signs a distinct
-`PurposeWitness` (`ZPQ3`) over its reported boot ID plus matrix slot.
+shared source/run-scoped **PREVOTE** (`ZPQ3`), a separate **PRECOMMIT**
+(`ZPQ3`) over the exact same challenge with a different signature purpose,
+and a distinct `PurposeWitness` (`ZPQ3`) over its reported boot ID
+plus matrix slot. The additional PRECOMMIT stays in a **detached public
+binary artifact** (`precommit-<slot>.zpq3`), preserving the existing
+8-field Cloudflare OIDC receipt schema without requiring an edge Worker
+update or exposing signing keys.
 The signing key stays only in that one job's memory; no private key
 is uploaded, downloaded, re-used after the workflow, copied between
 jobs or provisioned as a GitHub secret.
@@ -37,9 +42,14 @@ verification runner. The verifier:
 5. Builds and re-parses a real 3-of-4 ML-DSA **ZPC3 PREVOTE** quorum
    certificate for one source/run-scoped target; verifies real
    signatures and >2/3 weighted power. It proves 2-of-4 PREVOTEs
-   are insufficient. The report contains a SHA256 digest of the
-   canonical verified quorum bytes, public roster root and nonsecret
-   host-provenance IDs, never a validator secret.
+   are insufficient. It then independently parses four detached
+   PRECOMMIT ZPQ3 proofs, requires **exactly the same four ML-DSA keys**
+   and pinned network/epoch/height/round/target as their verified
+   PREVOTE and host signatures, and builds/re-parses a separate 3-of-4
+   **ZPC3 PRECOMMIT** certificate. Two-of-four PRECOMMITs are also
+   insufficient. The report includes both canonical QC SHA256 digests,
+   the self-assembled roster root and nonsecret host provenance,
+   never validator private keys.
 6. Outputs explicit `false` flags for direct hybrid peer TLS,
    independent operator/provider provenance, authenticated external
    genesis, full execution-backed BFT finality and mainnet approval.
@@ -50,11 +60,12 @@ verification runner. The verifier:
   signatures on separate GitHub-hosted VMs, with Linux boot IDs
   reported by each job and validated for uniqueness.
 - A fifth job authenticated the cryptographic signatures and the
-  fixed GitHub run context and reconstructed a genuine 3/4
-  source-only PREVOTE QC. There is NO coordinator fabrication of
-  private keys or synthetic votes in this stage.
+  fixed GitHub run context and reconstructed genuine 3/4 source-only
+  PREVOTE and PRECOMMIT QCs with mutually distinct signing domains.
+  There is NO coordinator fabrication of private keys or synthetic
+  votes in this stage.
 - The 2/4 no-quorum case is a verifier-side refusal by withholding
-  already signed evidence, **NOT** physical `SIGKILL` or a partition
+  already signed PREVOTE/PRECOMMIT evidence, **NOT** physical `SIGKILL` or a partition
   of two independent live hosts.
 
 ### What it does NOT demonstrate
@@ -62,9 +73,11 @@ verification runner. The verifier:
 - **No direct connections between runner VMs.** Transferring
   artifacts through the GitHub service is not V3 libp2p, TLS1.3
   X25519MLKEM768, or exporter-bound mutual ML-DSA admission.
-- **No BFT PROPOSE/PRECOMMIT/commit finality.** These are only
-  honest, one-time PREVOTE signatures over a common challenge, not
-  execution-validated blocks or a real safe multi-round protocol.
+- **No BFT PROPOSE/live PREVOTE→PRECOMMIT state machine or finality.**
+  Both phases are genuinely signed but predetermined by a static CI
+  challenge; a PRECOMMIT is **not** conditionally signed after receiving
+  an actual live PREVOTE QC/polka, no persistent lock/round fencing,
+  execution-validated block or safe multi-round protocol exists here.
 - **No independent operators/providers.** All jobs share GitHub's
   hosting, CI account, control plane and trust domain. A guest
   Linux boot ID is a self-reported identifier, **not remote
