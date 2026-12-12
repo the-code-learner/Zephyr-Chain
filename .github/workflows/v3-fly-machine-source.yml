@@ -41,6 +41,16 @@ jobs:
           openssl rand -hex 16 > "$RUNNER_TEMP/zephyr-v3-fly-nonce.txt"
           [[ $(wc -c < "$RUNNER_TEMP/zephyr-v3-fly-nonce.txt") -eq 33 ]]
           bash -n scripts/v3-gh-fly-controller.sh
+      - name: Require existing shared Fly secret Worker to advertise independently authenticated V3 broker
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/v3-gh-fly-controller.sh backend-capability \
+            "$RUNNER_TEMP/zephyr-v3-fly-nonce.txt" "$RUNNER_TEMP/v3-fly-broker-capability.json"
+          jq -e '.shared_fly_broker_v3_verified==true and
+            .state=="ZEPHYR_V3_FLY_SHARED_BROKER_CAPABILITY_VERIFIED" and
+            .mainnet_authorized==false and .fly_machine_launched==false' \
+            "$RUNNER_TEMP/v3-fly-broker-capability.json" >/dev/null
       - name: V3-only isolated Cloudflare OIDC request for one ephemeral Fly Machine
         run: |
           bash scripts/v3-gh-fly-controller.sh start \
