@@ -15,12 +15,12 @@ import (
 func edgeVerifiedStateForTest() tls.ConnectionState {
 	cert := &x509.Certificate{}
 	return tls.ConnectionState{
-		HandshakeComplete: true,
-		Version: tls.VersionTLS13,
-		CurveID: tls.X25519MLKEM768,
+		HandshakeComplete:  true,
+		Version:            tls.VersionTLS13,
+		CurveID:            tls.X25519MLKEM768,
 		NegotiatedProtocol: "http/1.1",
-		PeerCertificates: []*x509.Certificate{cert},
-		VerifiedChains: [][]*x509.Certificate{{cert}},
+		PeerCertificates:   []*x509.Certificate{cert},
+		VerifiedChains:     [][]*x509.Certificate{{cert}},
 	}
 }
 
@@ -30,7 +30,7 @@ func TestV3EdgeHTTPSRejectsActuallyNegotiatedClassicalDowngrade(t *testing.T) {
 		t.Fatalf("valid synthetic test state wrongly refused: %v", err)
 	}
 	tests := []struct {
-		name string
+		name   string
 		mutate func(*tls.ConnectionState)
 	}{
 		{"TLS1.2", func(s *tls.ConnectionState) { s.Version = tls.VersionTLS12 }},
