@@ -1,0 +1,67 @@
+name: V3 GitHub-hosted direct public IPv6 egress preflight (NO Fly, NO Cloudflare)
+
+on:
+  push:
+    branches:
+      - test/v3-gh-public-ipv6-egress-20261212
+
+permissions:
+  contents: read
+
+jobs:
+  public-ipv6:
+    name: Research IPv6-only outbound network on ${{ matrix.os }} without proxy or new resources
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    steps:
+      - name: Prove original GH Linux VM has real IPv6 route, DNS, direct outbound TCP/HTTPS; never hit Fly or CF
+        shell: bash
+        env:
+          GH_PLATFORM: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_REPOSITORY}" == 'the-code-learner/Zephyr-Chain' ]]
+          umask 077
+          v6_route=false
+          if ip -6 route show default | grep -Eq '^default '; then v6_route=true; fi
+          v6_dns=false
+          if getent ahostsv6 ipv6.google.com >/dev/null 2>&1; then v6_dns=true; fi
+          google=false
+          if env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy \
+              curl --ipv6 --noproxy '*' --proto '=https' --connect-timeout 4 --max-time 10 \
+                -fsS -o /dev/null 'https://ipv6.google.com/generate_204'; then google=true; fi
+          ipify=false
+          if env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy \
+              curl --ipv6 --noproxy '*' --proto '=https' --connect-timeout 4 --max-time 10 \
+                -fsS -o /dev/null 'https://api64.ipify.org?format=json'; then ipify=true; fi
+          GH_IPV6_ROUTE="$v6_route" GH_IPV6_DNS="$v6_dns" GH_IPV6_GOOGLE="$google" GH_IPV6_IPIFY="$ipify" \
+            python3 - <<'PY'
+          import json,os
+          result={
+            'protocol':'zephyr-v3-gh-ipv6-public-direct-source-only',
+            'github_os':os.environ['GH_PLATFORM'],
+            'ipv6_default_route':os.environ['GH_IPV6_ROUTE']=='true',
+            'ipv6_dns_resolved':os.environ['GH_IPV6_DNS']=='true',
+            'public_direct_ipv6_google_https':os.environ['GH_IPV6_GOOGLE']=='true',
+            'public_direct_ipv6_ipify_https':os.environ['GH_IPV6_IPIFY']=='true',
+            'suitable_to_try_fly_anycast_ipv6_direct':os.environ['GH_IPV6_GOOGLE']=='true' and os.environ['GH_IPV6_IPIFY']=='true',
+            'real_fly_machine_launched':False,
+            'direct_gh_fly_tls_verified':False,
+            'cloudflare_data_relay_used':False,
+            'mainnet_authorized':False
+          }
+          path=os.environ['RUNNER_TEMP']+'/zephyr-v3-raw-ipv6-network.json'
+          with open(path,'w') as f:json.dump(result,f,indent=2,sort_keys=True)
+          print(json.dumps(result,sort_keys=True))
+          PY
+      - name: Publish only safe boolean original GH runner IPv6 facts, NO addresses or credentials
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-ipv6-egress-${{ matrix.os }}
+          path: ${{ runner.temp }}/zephyr-v3-raw-ipv6-network.json
+          retention-days: 7
+          if-no-files-found: error
