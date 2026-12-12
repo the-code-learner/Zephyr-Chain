@@ -123,6 +123,30 @@ test('real RSA JWT verified; wrong repo, workflow, ref, event, audience and sign
   const {fetcher}=mockFly();
   assert.equal((await handle(post('start',input(),jwt(context(),different)),environment(),{fetcher})).status,401);
 });
+test('chunked oversized OIDC-authorized body is rejected before JSON decode and Fly API calls',async()=>{
+  const mock=mockFly();
+  const stream=new ReadableStream({start(controller){
+    controller.enqueue(new TextEncoder().encode(' '.repeat(2048)));
+    controller.close();
+  }});
+  const request=new Request(base+'start',{method:'POST',
+    headers:{authorization:'Bearer '+jwt(),'content-type':'application/json'},
+    body:stream,duplex:'half'});
+  const response=await handle(request,environment(),{fetcher:mock.fetcher});
+  assert.equal(response.status,413);
+  assert.equal((await response.json()).state,'ZEPHYR_V3_FLY_BODY_TOO_LARGE');
+  assert.equal(mock.calls.length,0);
+});
+test('oversized GitHub JWKS response fails authentication before any Fly request',async()=>{
+  const mock=mockFly();
+  const fetcher=async (url,options)=>{
+    if(url.endsWith('/.well-known/jwks'))return new Response(' '.repeat(70000),{status:200});
+    return mock.fetcher(url,options);
+  };
+  const response=await handle(post('start'),environment(),{fetcher});
+  assert.equal(response.status,401);
+  assert.equal(mock.calls.length,0);
+});
 test('missing dedicated Fly binding rejects valid OIDC and NEVER calls Fly or CORTEX',async()=>{
   const mock=mockFly();
   const response=await handle(post('start'),{}, {fetcher:mock.fetcher});
