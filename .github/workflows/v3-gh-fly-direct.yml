@@ -1,0 +1,198 @@
+name: V3 GH Fly DIRECT raw TCP hybrid TLS and ML-DSA live source-only peer proof
+
+on:
+  pull_request:
+    paths:
+      - 'v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/**'
+      - 'ci/cloudflare/zephyr-v3-fly-controller.mjs'
+      - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
+      - 'ci/cloudflare/zephyr-v3-fly-controller.test.mjs'
+      - 'ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs'
+      - 'scripts/v3-gh-fly-direct-controller.sh'
+      - '.github/workflows/v3-gh-fly-direct.yml'
+      - 'docs/v3-gh-fly-direct-boundary.md'
+  push:
+    branches: [main]
+    paths:
+      - 'v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/**'
+      - 'ci/cloudflare/zephyr-v3-fly-controller.mjs'
+      - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
+      - 'scripts/v3-gh-fly-direct-controller.sh'
+      - '.github/workflows/v3-gh-fly-direct.yml'
+  workflow_dispatch:
+    inputs:
+      launch_fly:
+        description: 'Explicitly permit ONE Zephyr-only Fly app/Machine with a paid temporary dedicated IPv4'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-gh-fly-direct-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  security-preflight:
+    name: Adversarial V3 sourceguard, GH OIDC private Fly controller/broker and direct TLS peer gates (NO Fly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Existing private broker and V3 controller signed RSA OIDC and exact source app allowlist
+        run: node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs ci/cloudflare/zephyr-v3-gh-fly-direct.test.mjs
+      - name: V3 canonical AST sourceguard forbids all classical imports in non-test Go source
+        working-directory: v3/pq-go127
+        run: go run ./cmd/zephyr-v3-sourceguard -root .
+      - name: Direct TLS1.3/X25519MLKEM768 + FIPS204 source-only GH-Fly application peer build and adversarial unit tests
+        working-directory: v3/pq-go127
+        run: |
+          go test -race -count=2 ./cmd/zephyr-v3-gh-fly-direct -timeout=4m
+          go build ./cmd/zephyr-v3-gh-fly-direct
+      - name: New Go1.27 source fully gofmt-canonical
+        working-directory: v3/pq-go127
+        run: test -z "$(gofmt -l cmd/zephyr-v3-gh-fly-direct/*.go)"
+      - name: Shell source syntax and hard no-token/no-Cloudflare consensus policy
+        run: |
+          bash -n scripts/v3-gh-fly-direct-controller.sh
+          test -f docs/v3-gh-fly-direct-boundary.md
+          ! grep -Eq 'InsecureSkipVerify|crypto/ed25519|crypto/ecdsa|crypto/rsa' v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/main.go
+          grep -q 'ports:\[{port:443,handlers:\[\]}\]' ci/cloudflare/zephyr-v3-fly-controller.mjs
+
+  actual-direct-GH-fly:
+    name: Real GitHub Linux VM opens DIRECT TCP to original Fly V3 Machine, proves hybrid TLS and mutual FIPS204; always deletes app
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true
+    needs: security-preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Pin exact protected main checkout and mint one disposable TLS TEST certificate (0600; no artifact)
+        id: ephemeral
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == 'the-code-learner/Zephyr-Chain' &&
+             "$GITHUB_REF" == 'refs/heads/main' &&
+             "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+             "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          umask 077
+          openssl rand -hex 16 > "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-nonce.txt"
+          openssl genpkey -algorithm ED25519 -out "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem"
+          openssl req -new -x509 -key "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem" \
+            -out "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" -days 1 \
+            -subj '/CN=zephyr-v3-fly-direct-research.invalid' \
+            -addext 'subjectAltName=DNS:zephyr-v3-fly-direct-research.invalid' \
+            -addext 'basicConstraints=critical,CA:TRUE' \
+            -addext 'keyUsage=critical,digitalSignature,keyCertSign' \
+            -addext 'extendedKeyUsage=serverAuth'
+          openssl x509 -in "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" -noout -checkend 300
+          bash -n scripts/v3-gh-fly-direct-controller.sh
+          test "$(stat -c '%a' "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem")" = 600
+      - name: Existing isolated private Cloudflare controller/broker prove GitHub OIDC exact V3 direct mode; NO Fly API call yet
+        run: |
+          bash scripts/v3-gh-fly-direct-controller.sh backend-capability \
+            "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-nonce.txt" \
+            "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" \
+            "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem" \
+            "$RUNNER_TEMP/v3-gh-fly-direct-broker.json"
+      - name: Create ONE isolated source-pinned Fly app, allocate temporary dedicated IPv4, launch ONE raw TCP passthrough VM
+        id: started
+        run: |
+          bash scripts/v3-gh-fly-direct-controller.sh start \
+            "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-nonce.txt" \
+            "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" \
+            "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem" \
+            "$RUNNER_TEMP/v3-gh-fly-direct-start.json"
+      - name: GH VM DIRECTLY dials Fly app public TCP port 443, verifies real hybrid TLS + original GH/Fly ML-DSA exporter-bound peer signatures
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          host="$(jq -er '.public_app_hostname' "$RUNNER_TEMP/v3-gh-fly-direct-start.json")"
+          go run ./cmd/zephyr-v3-gh-fly-direct \
+            -mode probe -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" \
+            -attempt "$GITHUB_RUN_ATTEMPT" \
+            -addr "$host:443" -cert-file "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" \
+            -out "$GITHUB_WORKSPACE/v3-gh-fly-direct-report.json"
+          jq -e '.DirectGHFlyTCP==true and
+            .NegotiatedHybridTLS==true and
+            .PinnedGHProvisionedTestCertificate==true and
+            .OriginalGHMLDSAPrevoteVerifiedByFly==true and
+            .OriginalFlyMLDSAWitnessVerifiedByGH==true and
+            .TLSSessionExporterBound==true and
+            .FlyGeneratedIndependentEphemeralKey==true and
+            .CloudflareDataRelayUsed==false and
+            .IndependentOperatorsVerified==false and
+            .ExecutedBFTFinalityVerified==false and
+            .MainnetAuthorized==false' "$GITHUB_WORKSPACE/v3-gh-fly-direct-report.json"
+      - name: Provider independently inspects exact configured and exited source-bound Fly Machine
+        run: |
+          set -euo pipefail
+          ok=0
+          for i in $(seq 1 15); do
+            rm -f "$RUNNER_TEMP/v3-gh-fly-direct-status.json"
+            if bash scripts/v3-gh-fly-direct-controller.sh status \
+              "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-nonce.txt" \
+              "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" \
+              "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem" \
+              "$RUNNER_TEMP/v3-gh-fly-direct-status.json" && \
+              jq -e '.state=="ZEPHYR_V3_FLY_SOURCE_EXIT_0_API_VERIFIED" and
+                .machine_state=="stopped" and .machine_exit_code==0 and
+                .executed_bft_finality_verified==false and .mainnet_authorized==false' \
+                "$RUNNER_TEMP/v3-gh-fly-direct-status.json" >/dev/null; then ok=1;break;fi
+            sleep 7
+          done
+          test "$ok" = 1
+      - name: Publish ONLY public source-lab verified flags; NO cert private key, OIDC, Fly credential or signer seed
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-fly-direct-hybrid-fips204-proof
+          path: v3-gh-fly-direct-report.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Always DELETE only this exact source/nonce-owned Fly app; verify provider HTTP 404
+        if: always() && steps.ephemeral.outcome == 'success'
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 15); do
+            rm -f "$RUNNER_TEMP/v3-gh-fly-direct-cleanup.json"
+            if bash scripts/v3-gh-fly-direct-controller.sh cleanup \
+              "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-nonce.txt" \
+              "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" \
+              "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem" \
+              "$RUNNER_TEMP/v3-gh-fly-direct-cleanup.json" && \
+              jq -e '.app_deleted_verified==true and .state=="FLY_V3_APP_ABSENT_404_VERIFIED"' \
+                "$RUNNER_TEMP/v3-gh-fly-direct-cleanup.json" >/dev/null; then
+              echo 'PASS: provider verified exact Fly app absent HTTP 404; temporary dedicated IPv4 released.'
+              exit 0
+            fi
+            sleep 7
+          done
+          echo 'P0 INCIDENT: exact-owned Fly app not independently verified removed; controller lease blocks another billable VM' >&2
+          exit 1
+      - name: Always scrub ephemeral TLS deployment private key and cert from GH runner disk
+        if: always() && steps.ephemeral.outcome == 'success'
+        run: |
+          rm -f -- "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem" \
+            "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem"
+          echo 'MAINNET NO-GO: 2-provider direct TCP source-lab, classical x509 test cert, one height no full BFT or independent custodians.'
