@@ -22,6 +22,25 @@
 - GitHub Actions source workflow checked actual HTTPS health (200 with no mainnet claim), and unauthenticated launch was refused with HTTP 401. Neither response proves a Fly VM existed.
 - The Fly Machine status path now also checks the returned Fly API image, exact source-pinned launch command, run-region, guest resources, restart policy and absence of public services **before** accepting any exit-zero report, and refuses mismatches.
 
+## Immutable test image and asynchronous cleanup
+
+The Go container reference is pinned to the Docker Hub manifest-list digest
+`golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34`,
+observed from the GitHub Docker preflight on 12 December 2026. A separate CI
+Docker preflight now exercises that exact immutable reference. The controller
+refuses a Machine whose Fly API configuration does not match the reviewed
+image, launch command, resource limits or no-listener policy. If Fly normalizes
+the image URL differently, the source-only report must fail closed until the
+actual Fly config and resolved image digest have been reviewed.
+
+Fly app deletion is asynchronous (HTTP 202 may precede GET 404). The GitHub
+workflow retries only the **same authorized app's cleanup** within a bounded
+window, never VM creation; it reports an incident if no independent GET 404
+can be established. Workflow cancellation, runner termination and uncertainty
+after a successful remote create can still leave an operator cleanup incident.
+The D1 uniqueness gate will block a second Fly launch while ownership is
+unresolved; this is **not** automated billing containment.
+
 ## Deployment prerequisites / current blocker
 
 An isolated Fly token is required. Cloudflare cannot retrieve the existing private CORTEX Worker's token value, and it has no V3-scoped launch endpoint. Therefore creating an isolated Worker, D1 and source/test pipeline does NOT in itself create a real Fly VM. Until a dedicated `FLY_V3_TOKEN` is bound and a source-pinned manual workflow is executed successfully, do not report the Fly smoke as passed.
