@@ -1,0 +1,123 @@
+# Zephyr V3 — GitHub↔Fly 6PN/WireGuard research path (NO mainnet)
+
+**Scope: GitHub-hosted-runner readiness only.** This is an alternative research path to
+the Fly public **dedicated IPv4** allocation required by the existing raw-TCP
+`v3-gh-fly-direct.yml` experiment. **It does not replace that production
+design, operate a live Fly validator, or establish BFT.**
+
+## Why investigate it
+
+The latest real protected-main Fly experiment
+[#49036703202](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49036703202)
+created an app through Machines REST (HTTP 201), verified the same exact app
+by Fly GraphQL, then received HTTP 200 **with GraphQL application errors** on
+the sole dedicated-v4 allocation. The safe diagnostic remained
+`GRAPHQL_PROVIDER_ERROR`. No Machine or direct GH↔Fly TCP connection was
+created. Cloudflare D1 recorded exact app deletion HTTP 202 and independent
+GET HTTP 404. This does **not** prove which Fly restriction caused the error.
+
+[Fly's trial rules](https://fly.io/docs/about/free-trial/) explicitly exclude
+**dedicated public IPv4 addresses**. The previously reported
+USD 0.01 / USD 5.00 30-day usage display is *not* proof of a paid account,
+a free-trial status, credit-card enrollment, dedicated-v4 eligibility or
+the specific cause of this GraphQL error. A credit/payment requirement
+must not be claimed as diagnosed without provider/account evidence.
+Shared public IPv4 requires Fly HTTP/TLS processing, and therefore is not
+a raw end-to-end TLS/TCP equivalent. Prior GH runner research
+[#49031079830](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49031079830)
+found no working native outbound IPv6 route, so **public v6 alone is no
+validated substitute**.
+
+Fly documents organization private IPv6 6PN and external
+[WireGuard peer connectivity](https://fly.io/docs/networking/private-networking/).
+[GitHub documents WireGuard support on GitHub-hosted runners](https://docs.github.com/en/actions/how-tos/manage-runners/github-hosted-runners/connect-to-a-private-network/connect-with-wireguard).
+WireGuard transports IPv6 inside a tunnel to Fly over public IPv4/UDP,
+potentially avoiding a dedicated public IPv4. This remains an unproven
+design for Zephyr: do not infer GH UDP reachability, exact access rights,
+or a functioning Fly private network from these documents.
+
+## New source-only executable host prerequisite
+
+`.github/workflows/v3-gh-fly-wireguard-host-preflight.yml` uses an original
+GitHub-hosted Linux runner. It installs `wireguard-tools` and runs
+`scripts/v3-gh-fly-wireguard-host-preflight.sh`, which:
+
+1. Refuses non-GitHub-hosted execution and absent Linux network tools.
+2. Generates a fresh ephemeral WireGuard key **locally with mode 0600**.
+3. Creates an ephemeral Linux WireGuard interface, programs the private
+   key and verifies its derived public key and running interface.
+4. Proves that **no peers and no endpoints** were configured, and adds
+   **no routes** to Fly, CORTEX or the public Internet.
+5. Removes the interface and both keys in an EXIT trap; outputs only
+   non-secret host-capability flags and explicit **MAINNET NO-GO**.
+
+This workflow has **no ID-token permission, Fly credential, GH/Fly API call,
+Fly Machine, public IP, VPN peer or secret artifact**. A green check only
+means GH can create a **local** WireGuard interface. Its host and kernel
+capability may vary by runner image: a failed run is a legitimate NO-GO.
+
+### Original GitHub Ubuntu 26.04 AppArmor regression and bounded fix
+
+The first real source-only Actions run
+[#49038180975](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49038180975)
+installed `wireguard-tools` and passed bash/static guards, but the
+local interface-key setup failed with `fopen: Permission denied`.
+Ubuntu 26.04's AppArmor confinement for `wg` blocks reading a private
+key directly from the runner's temp directory, even with `sudo`.
+This behavior is independently reported in Ubuntu bug
+[2151123](https://bugs.launchpad.net/bugs/2151123); it is a
+**runner client local security policy**, not a Fly API or provider failure.
+
+The test now preserves AppArmor and keeps its temporary key in the
+protected root-owned `/etc/wireguard/<exact-ephemeral-interface>.key`,
+with file mode 0600. It refuses collisions and removes this exact file,
+the runner-local source key, and the ephemeral link in its EXIT trap.
+**Any cleanup failure is a failed test**. No AppArmor or kernel security
+policy is disabled or modified. A follow-up exact-head GH check is
+required before a local-capability PASS can be claimed.
+
+## Future provider-side acceptance gates — NOT implemented by this PR
+
+- **Zephyr-only custom 6PN network required before a peer is created.**
+  Never attach a GitHub ephemeral peer to an organization-wide default
+  private network that could contain CORTEX or other unrelated apps.
+  Refuse any app/peer creation if Fly API does not independently prove
+  exact custom-network ID, membership, supported plan and scope.
+- Continue to use the **one existing Fly token only inside the private
+  Cloudflare Postmaster Zephyr broker** and the separate Zephyr D1 controller;
+  never copy it to GitHub, a Fly Machine, logs or new secrets. Use exact
+  GitHub OIDC repo, workflow, SHA, run, attempt and nonce checks.
+- GH generates **its own volatile WireGuard private key** and sends only the
+  public key to a strictly constrained broker mutation. Never export private
+  keys or expose general GraphQL/organization capabilities.
+- One named peer per approved run, read-only verified expected returned
+  gateway/prefix/endpoint; **exact-name peer revocation and independently
+  checked absence** are mandatory, separately from Fly app HTTP404 cleanup.
+  A crashed runner must leave a D1 lease blocking subsequent resource
+  creation until cleanup is externally verified. Never delete unrelated
+  peers and never claim app deletion also revokes peers.
+- Fly Machine must listen on its **private 6PN interface**, not a public
+  port. GH must prove IPv4/UDP tunnel transport, a real private IPv6
+  TCP connection to the original Fly process, no Cloudflare relay, and
+  original V3 TLS1.3 **X25519MLKEM768-only** handshake plus mutual
+  FIPS204 ML-DSA-65 channel-exporter-bound messages. Any failure is NO-GO.
+- WireGuard uses **classical Curve25519**, so it is only a network overlay,
+  **not** itself a post-quantum authenticated transport or an adequate
+  production signer-custody boundary. The inner V3 protocol must remain
+  mandatory, independently authenticated and anti-replay protected.
+- Even complete two-host application crypto proof would **not** establish
+  4-validator executed BFT, nonrollbackable operator-exclusive keys,
+  independent administrative domains, trusted genesis or public PQ HTTPS.
+  All mainnet release blockers (#42, #290, #292, #327) remain open.
+
+## Decision and costs
+
+Do **not** repeat the existing paid dedicated-IPv4 mutation unchanged.
+First verify account eligibility and the safe classification of any provider
+error, or research the strictly isolated 6PN path. The current GH-host-only
+preflight makes **zero Fly API calls**, so incurs no newly provisioned Fly
+resources. A later real 6PN/Machine run would still consume VM time,
+even if it needs no dedicated IPv4, and requires advance operator notice.
+
+**Future production is V3 only. CORTEX and V2 production are untouched.
+MAINNET NO-GO.**
