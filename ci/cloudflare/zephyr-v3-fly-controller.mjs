@@ -233,11 +233,17 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
   // Do not invoke that route to create a classical-signature V2 VM, and never
   // request a second Fly credential as a workaround. A bounded V3 broker is
   // needed on the shared Worker before source-only V3 starts can be enabled.
-  if(typeof env?.FLY_V3_DB?.prepare!=='function')
-    return reply(503,'ZEPHYR_V3_FLY_DB_UNAVAILABLE');
-  if(typeof env?.FLY_SHARED_INTERNAL?.fetch!=='function')
-    return reply(503,'ZEPHYR_V3_FLY_SHARED_WORKER_NOT_BOUND');
-  return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_ROUTE_UNAVAILABLE');
+  // Production V3 reuses only the private shared Worker service binding.
+  // Until that Worker implements the strict V3 broker, do NOT fall through to
+  // a direct Fly token or the classical-signature V2 launcher.
+  if(typeof env?.FLY_SHARED_INTERNAL?.fetch==='function')
+    return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_ROUTE_UNAVAILABLE');
+  // Historical direct-token controller logic remains testable in isolated
+  // unit mocks but NO production Fly token is installed on this V3 Worker.
+  if(typeof env?.FLY_V3_TOKEN!=='string'||!env.FLY_V3_TOKEN.startsWith('FlyV1 fm2_')||
+     env.FLY_V3_TOKEN.length<30||env.FLY_V3_TOKEN.length>2048||
+     typeof env?.FLY_V3_DB?.prepare!=='function')
+    return reply(503,'ZEPHYR_V3_FLY_DEDICATED_CREDENTIALS_OR_DB_UNAVAILABLE');
   const name=appName(c,o.nonce),id=c.run+'-'+c.attempt+'-'+o.nonce.slice(0,16);
   try{
     if(suffix==='start'){
