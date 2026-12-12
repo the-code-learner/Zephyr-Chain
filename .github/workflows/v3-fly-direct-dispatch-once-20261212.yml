@@ -12,7 +12,7 @@ permissions:
 jobs:
   dispatch-once:
     name: Exactly one opt-in authorized V3 GH Fly DIRECT research launch; no secrets or Cloudflare data relay
-    if: github.repository == 'the-code-learner/Zephyr-Chain' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'ci(v3): dispatch ONCE direct original GitHub-Fly hybrid PQ research smoke (authorized) (#349)'
+    if: github.repository == 'the-code-learner/Zephyr-Chain' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'ci(v3): dispatch ONCE direct original GitHub-Fly hybrid PQ research smoke (authorized) (#349)')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
