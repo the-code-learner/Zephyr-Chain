@@ -94,6 +94,17 @@ Workflow:
    source-only verification report** whose mainnet/finality flags
    are explicitly false.
 
+The auditor also performs a **REAL live negative test against the deployed
+Cloudflare D1 Worker**, under its own correctly scoped GitHub OIDC JWT:
+after verifying both phase QCs it deliberately changes the public boot ID
+of a previously accepted PREVOTE receipt for the exact existing
+source/run/attempt/phase/slot. The Go courier accepts success **only if**
+it receives an authenticated verified-hybrid-TLS response with the
+specific immutable-slot **HTTP 409**, never a generic 401, 404, or
+transport error. The auditor then GETs the source slot afresh and
+byte-compares it to its original independently verified signed
+PREVOTE; any overwrite is a red CI failure.
+
 Unit tests exercise JWT signature and time/ref/repo rejection, cross-run
 replay, forged message, missing 404, D1 immutable conflicts 409,
 unauthorized paths, malformed/oversize public evidence, classical
