@@ -95,7 +95,11 @@ func experimentalJournalDigest(e ExperimentalSigningJournalEntry) [32]byte {
 func (e ExperimentalSigningJournalEntry) Validate() error {
 	if e.Revision == 0 || len(e.ValidatorPublicKey) != PublicKeySize ||
 		e.State.validateShape() != nil ||
-		(e.Revision == 1 && e.PreviousDigest != ([32]byte{})) ||
+		// Revision one is *only* the untouched provisioned genesis entry.
+		// It must never carry an already-signed intent: otherwise a restored
+		// synthetic "genesis" snapshot could masquerade as prior custody.
+		(e.Revision == 1 && (e.PreviousDigest != ([32]byte{}) ||
+			e.State.HasPrevote || e.State.HasPrecommit || e.State.Locked)) ||
 		(e.Revision > 1 && e.PreviousDigest == ([32]byte{})) {
 		return ErrExperimentalFencing
 	}
