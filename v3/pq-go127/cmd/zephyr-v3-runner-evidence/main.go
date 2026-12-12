@@ -65,8 +65,8 @@ type runnerReport struct {
 	QuorumRosterRoot           string   `json:"self_assembled_roster_root_hex"`
 	PrevoteQCDigest            string   `json:"three_of_four_prevote_qc_sha256_hex"`
 	PrecommitQCDigest          string   `json:"three_of_four_precommit_qc_sha256_hex,omitempty"`
-	ThreeOfFourTwoPhaseVerified bool    `json:"three_of_four_two_phase_signatures_verified,omitempty"`
-	TwoOfFourPrecommitRejected bool    `json:"two_of_four_precommit_signatures_rejected,omitempty"`
+	ThreeOfFourTwoPhaseVerifiedbool     `json:"three_of_four_two_phase_signatures_verified,omitempty"`
+	TwoOfFourPrecommitRejected bool     `json:"two_of_four_precommit_signatures_rejected,omitempty"`
 	ReportedBootIDs            []string `json:"reported_boot_ids"`
 	ThreeOfFourVerified        bool     `json:"three_of_four_real_prevote_signatures_verified"`
 	TwoOfFourRejected          bool     `json:"two_of_four_prevote_signatures_rejected"`
