@@ -43,6 +43,8 @@ var (
 	numericShape = regexp.MustCompile(`^[1-9][0-9]*$`)
 )
 
+var errImmutableConflict = errors.New("V3 untrusted public phase slot is already permanently occupied by different bytes")
+
 type identity struct {
 	Commit  string
 	RunID   string
@@ -293,6 +295,22 @@ func exchange(ctx context.Context, client *http.Client, token string,
 		// 404 cannot authorize state change; other non-200 states fail closed.
 		return nil, errNotYet
 	}
+	if post != nil && resp.StatusCode == http.StatusConflict {
+		// A genuine conflicting attempt must not be interpreted as
+		// publication. Only the exact immutable D1 state is a negative
+		// WAN test; it cannot authorize a consensus transition.
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxWireReply+1))
+		if err != nil {
+			return nil, errLiveHTTPS
+		}
+		p, err := parseReply(raw)
+		if err != nil || p.State != "ZEPHYR_V3_LIVE_IMMUTABLE_SLOT_CONFLICT" ||
+			p.MainnetAuthorized || p.ExecutedBFTFinality ||
+			p.VerifiedMLDSAByWorker || p.DirectPeerHybridTLS {
+			return nil, errLiveHTTPS
+		}
+		return nil, errImmutableConflict
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, errLiveHTTPS
 	}
@@ -390,6 +408,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if errors.Is(err, errNotYet) {
 		fmt.Fprintln(stdout, "V3 public phase not yet published; bounded poll may retry")
 		return 3
+	}
+	if errors.Is(err, errImmutableConflict) {
+		fmt.Fprintln(stdout, "V3 research D1 public phase is already immutable: conflicting signed-payload rewrite REFUSED")
+		return 4
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "refused: live Cloudflare source-only relay not authenticated over exact hybrid TLS")
