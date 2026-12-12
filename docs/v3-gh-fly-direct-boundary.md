@@ -159,3 +159,30 @@ network proof; do not auto-dispatch a paid Fly attempt.
 **Mainnet NO-GO; future single production protocol remains V3 only.
 Cloudflare is Fly administration only, not a consensus transport, and
 existing CORTEX routes, modules, credentials and resources are unchanged.**
+
+## 12 December 2026 — consumed paid dispatcher retired and guarded
+
+After the one-time authorized `#357` direct Fly diagnostic was actually
+dispatched and ended fail-closed (no Machine; exact-app HTTP 404 cleanup),
+`.github/workflows/v3-fly-direct-dispatch-once-20261212.yml` is removed
+from the source tree. Its historical trigger was pinned to the unique
+`#357` squash commit message and has already fired; retaining it
+would add an unnecessary second path able to invoke the paid workflow.
+
+A new source-only regression in `zephyr-v3-gh-fly-direct.test.mjs`,
+executed by the protected V3 GH↔Fly source check, enforces that:
+
+- no GitHub workflow contains a REST dispatch call to the V3 paid direct workflow;
+- both dedicated Fly source-workflow jobs remain explicitly gated on
+  protected-main `workflow_dispatch` **and** `launch_fly == true`;
+- `launch_fly` defaults to false and Fly workflows serialize concurrent
+  launches without cancellation.
+
+The original dedicated `v3-gh-fly-direct.yml` and
+`v3-fly-machine-source.yml` opt-in manual research entry points are
+**retained**. No Fly resource was created by this source-only cleanup.
+The previous public cost observation ($0.01 consumed against $5.00
+reported in the last 30 days) does not by itself prove available Fly
+IPv4 inventory or solve the GraphQL HTTP 200 application error.
+
+**MAINNET NO-GO. CORTEX, Cloudflare and Fly deployment/credentials unchanged.**
