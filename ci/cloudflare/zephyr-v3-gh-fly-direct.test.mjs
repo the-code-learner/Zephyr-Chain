@@ -146,7 +146,7 @@ test('valid GH DIRECT OIDC allows exactly scoped source command, one paid IPv4, 
  assert.equal(start.mainnet_authorized,false);
  assert.equal(fly.calls.length,3);
  assert.deepEqual(fly.calls.map(x=>[x.method,x.url.split('/').at(-1)]),
- [['POST','apps'],['POST','ip_assignments'],['POST','machines']]);
+ [['POST','apps'],['POST','graphql'],['POST','machines']]);
  assert.equal(fly.calls[1].url,'https://api.fly.io/graphql');
  assert.deepEqual(fly.calls[1].data.variables,{input:{appId:fly.name,type:'v4',region:''}});
  assert.equal(fly.calls[1].data.query.includes('allocateIpAddress'),true);
