@@ -24,26 +24,44 @@ function jwt(claims=c(),key=kp.privateKey){const message=text64({alg:'RS256',kid
 function post(path,body=scope(),token=jwt()){return new Request(base+path,{method:'POST',
  headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)});}
 const respond=(o,status=200)=>new Response(JSON.stringify(o),{status,headers:{'content-type':'application/json'}});
-function db(){
- const records=new Map();
- return {records,prepare(sql){return {bind(...args){return {
-  async first(){return records.get(args[0])||null;},
-  async run(){
-   if(sql.startsWith('INSERT INTO')){
-    const [id,source_sha,run_id,attempt,nonceValue,app_name,created_ms,deadline_ms]=args;
-    if(records.has(id)||[...records.values()].some(x=>x.state!=='CLEANED'))throw Error('D1 single active');
-    records.set(id,{id,source_sha,run_id,attempt,nonce:nonceValue,app_name,created_ms,deadline_ms,state:'CREATING_APP'});
-    return {meta:{changes:1}};
-   }
-   if(sql.startsWith('UPDATE ')){
-    const names=sql.slice(sql.indexOf(' SET ')+5,sql.indexOf(' WHERE ')).split(',').map(s=>s.trim().split('=')[0]);
-    const old=records.get(args.at(-1));if(!old)return {meta:{changes:0}};
-    names.forEach((name,i)=>old[name]=args[i]);return {meta:{changes:1}};
-   }
-   throw Error('unapproved SQL call');
-  }
- };}}};}};
+function db() {
+  const records = new Map();
+  return {
+    records,
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async first() {
+              return records.get(args[0]) || null;
+            },
+            async run() {
+              if (sql.startsWith('INSERT INTO')) {
+                const [id, source_sha, run_id, attempt, nonceValue, app_name, created_ms, deadline_ms] = args;
+                if (records.has(id) || [...records.values()].some(x => x.state !== 'CLEANED')) {
+                  throw Error('D1 single active');
+                }
+                records.set(id, {id, source_sha, run_id, attempt, nonce: nonceValue,
+                  app_name, created_ms, deadline_ms, state: 'CREATING_APP'});
+                return {meta: {changes: 1}};
+              }
+              if (sql.startsWith('UPDATE ')) {
+                const names = sql.slice(sql.indexOf(' SET ') + 5, sql.indexOf(' WHERE '))
+                  .split(',').map(s => s.trim().split('=')[0]);
+                const old = records.get(args.at(-1));
+                if (!old) return {meta: {changes: 0}};
+                names.forEach((name, i) => {old[name] = args[i];});
+                return {meta: {changes: 1}};
+              }
+              throw Error('unapproved SQL call');
+            }
+          };
+        }
+      };
+    }
+  };
 }
+
 function mockFly({badIP=false,tamperService=false,wrongImage=false,missingApp=true}={}){
  const calls=[];
  const name='zephyr-v3-fly-987654321-'+nonce.slice(0,8);
