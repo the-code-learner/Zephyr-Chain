@@ -301,14 +301,27 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
     // is NOT proof that the reviewed V3 binary was run on Fly.
     const expected=machinePayload(c.sha);
     const config=info.json?.config;
-    if(info.json.name!==expected.name||info.json.region!==expected.region||
-      config?.image!==expected.config.image||
-      JSON.stringify(config?.init?.exec)!==JSON.stringify(expected.config.init.exec)||
-      config?.restart?.policy!=='no'||config?.auto_destroy!==false||
-      (config?.services!==undefined && (!Array.isArray(config.services)||config.services.length!==0))||
-      config?.guest?.cpu_kind!=='shared'||config?.guest?.cpus!==2||
-      config?.guest?.memory_mb!==4096)
-      return reply(503,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED');
+    // Return only bounded field NAMES, never the provider's raw config,
+    // command, environment, image credentials, logs or application secrets.
+    // These labels allow source-only CI to diagnose provider normalization
+    // without weakening any exact source/image/guest/no-service checks.
+    const mismatches=[];
+    if(info.json.name!==expected.name)mismatches.push('NAME');
+    if(info.json.region!==expected.region)mismatches.push('REGION');
+    if(config?.image!==expected.config.image)mismatches.push('IMAGE');
+    if(JSON.stringify(config?.init?.exec)!==JSON.stringify(expected.config.init.exec))
+      mismatches.push('INIT_EXEC');
+    if(config?.restart?.policy!=='no')mismatches.push('RESTART_POLICY');
+    if(config?.auto_destroy!==false)mismatches.push('AUTO_DESTROY');
+    if(config?.services!==undefined &&
+      (!Array.isArray(config.services)||config.services.length!==0))
+      mismatches.push('SERVICES');
+    if(config?.guest?.cpu_kind!=='shared')mismatches.push('GUEST_KIND');
+    if(config?.guest?.cpus!==2)mismatches.push('GUEST_CPUS');
+    if(config?.guest?.memory_mb!==4096)mismatches.push('GUEST_MEMORY');
+    if(mismatches.length)
+      return reply(503,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED_'+mismatches.join('_'),
+        {config_mismatch_fields:mismatches});
     const status=info.json.state,exit=exitCode(info.json);
     await patch(env,id,{machine_state:typeof status==='string'?status.slice(0,40):null,
       exit_code:exit,checked_ms:now});
