@@ -21,7 +21,9 @@ test('derived app, peer, and custom 6PN names are exact source/run/nonce pinned 
   assert.equal(p.appName,'zephyr-v3-fly-987654321-ffffffff');
   assert.equal(p.network,'zephyr-v3-6pn-987654321-ffffffff');
   assert.equal(p.peerName,'zephyr-v3-wg-987654321-ffffffff');
-  assert.deepEqual(a,{name:p.appName,org_slug:'personal',network:p.network});
+  assert.deepEqual(a,{app_name:p.appName,org_slug:'personal',network:p.network});
+  assert.deepEqual(Object.keys(a).sort(),['app_name','network','org_slug']);
+  assert.equal(Object.hasOwn(a,'name'),false);
   assert.equal(a.network==='default',false);
   assert.equal(p.mainnetAuthorized,false);
   assert.equal(p.sourceOnly,true);
@@ -77,7 +79,11 @@ test('refuse incomplete, empty, paginated, collision or tampered provider app li
     {total_apps:2,apps:[unrelated,unrelated]},
     {total_apps:2,apps:[unrelated,{name:plan().appName}]},
     {total_apps:2,apps:[unrelated,{name:plan().appName,network:'default'}]},
-    {total_apps:2,apps:[unrelated,{name:'unrelated',network:plan().network}]}
+    {total_apps:2,apps:[unrelated,{name:'unrelated',network:plan().network}]},
+    {total_apps:2,apps:[{name:'cortex-production'},{name:plan().appName,network:plan().network}]},
+    {total_apps:2,apps:[{name:'cortex-production',network:null},{name:plan().appName,network:plan().network}]},
+    {total_apps:2,apps:[{name:'cortex-production',network:''},{name:plan().appName,network:plan().network}]},
+    {total_apps:2,apps:[{name:'cortex-production',network:'bad/network'},{name:plan().appName,network:plan().network}]}
   ];
   for(const cfg of bad)noGo(()=>verifyExactPrivate6PNInventory(plan(),cfg,'after-create'));
   noGo(()=>verifyExactPrivate6PNInventory(plan(),after(),'before-create'));
@@ -111,7 +117,7 @@ test('GraphQL peer creation is a private CONSTRUCTION-ONLY exact network/name/ke
 test('refuse numeric/missing org IDs and malformed or all-zero WireGuard public keys',()=>{
   const pub=publicKey();
   for(const org of [null,undefined,1234,'1234','','x','Organization with spaces',
-    'cortex@another.invalid','org:123','a'.repeat(257)])
+    'cortex@another.invalid','org:123','personal','default','cortex','a'.repeat(257)])
     noGo(()=>exactPrivatePeerMutationSpec(plan(),org,pub));
   const badKeys=[
     '',null,undefined,1234,'AAAA','A'.repeat(44),
@@ -145,6 +151,9 @@ test('only exact provider peer network and original GH-generated key are accepta
     {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,network:'default'}}},
     {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,pubkey:Buffer.alloc(32,1).toString('base64')}}},
     {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,peerip:'2600::bad'}}},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,peerip:'fdaa:::'}}},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,peerip:'fdaa:deadbeef'}}},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,peerip:'fdaa:1:2:3:4:5:6:7:8'}}},
     {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,endpointip:'evil.example.com'}}},
     {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,endpointip:'cortex.gateway.6pn.dev.evil.invalid'}}},
     {data:{addWireGuardPeer:null}},
