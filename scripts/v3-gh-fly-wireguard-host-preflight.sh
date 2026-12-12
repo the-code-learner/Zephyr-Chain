@@ -21,14 +21,24 @@ created=0
 root_key="/etc/wireguard/${iface}.key"
 owned_root_key=0
 cleanup() {
+  local result=$?
   if [[ "$created" == 1 ]]; then
-    sudo -n ip link delete dev "$iface" >/dev/null 2>&1 || true
+    if ! sudo -n ip link delete dev "$iface" >/dev/null 2>&1; then
+      echo 'P0 INCIDENT: exact temporary WireGuard interface removal failed' >&2
+      result=1
+    fi
   fi
   if [[ "$owned_root_key" == 1 ]]; then
-    sudo -n rm -f -- "$root_key" || echo 'P0 INCIDENT: exact ephemeral WireGuard root key removal failed' >&2
+    if ! sudo -n rm -f -- "$root_key"; then
+      echo 'P0 INCIDENT: exact ephemeral WireGuard root key removal failed' >&2
+      result=1
+    fi
   fi
-  rm -f -- "$dir/key" "$dir/public"
-  rmdir -- "$dir" 2>/dev/null || true
+  if ! rm -f -- "$dir/key" "$dir/public" || ! rmdir -- "$dir"; then
+    echo 'P0 INCIDENT: runner-local key cleanup incomplete' >&2
+    result=1
+  fi
+  exit "$result"
 }
 trap cleanup EXIT
 
