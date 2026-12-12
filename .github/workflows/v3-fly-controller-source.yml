@@ -8,6 +8,9 @@ on:
       - '.github/workflows/v3-fly-controller-source.yml'
       - '.github/workflows/v3-fly-machine-source.yml'
       - 'scripts/v3-gh-fly-controller.sh'
+      - 'scripts/v3-gh-fly-direct-controller.sh'
+      - 'ci/cloudflare/zephyr-v3-gh-fly-direct.test.mjs'
+      - 'v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/**'
       - 'docs/v3-fly-machine-source-boundary.md'
   push:
     branches: [main]
@@ -31,7 +34,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Real ephemeral locally signed GitHub OIDC JWT and mock Fly machine adversarial controller tests
-        run: node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs
+        run: node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs ci/cloudflare/zephyr-v3-gh-fly-direct.test.mjs
       - name: Require existing Fly credential only on shared Worker, never V3 controller
         shell: bash
         run: |
