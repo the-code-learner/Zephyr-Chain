@@ -1,0 +1,44 @@
+name: V3 Fly 6PN exact isolated-network and peer teardown SOURCE-ONLY contract
+
+on:
+  pull_request:
+    paths:
+      - 'ci/cloudflare/zephyr-v3-fly-6pn-private-contract.mjs'
+      - 'ci/cloudflare/zephyr-v3-fly-6pn-private-contract.test.mjs'
+      - '.github/workflows/v3-fly-6pn-private-contract.yml'
+      - 'docs/v3-gh-fly-wireguard-research.md'
+  push:
+    branches: [main]
+    paths:
+      - 'ci/cloudflare/zephyr-v3-fly-6pn-private-contract.mjs'
+      - 'ci/cloudflare/zephyr-v3-fly-6pn-private-contract.test.mjs'
+      - '.github/workflows/v3-fly-6pn-private-contract.yml'
+      - 'docs/v3-gh-fly-wireguard-research.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-fly-6pn-contract-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  no-fly-6pn-contract:
+    name: Adversarial V3 source-only 6PN isolation, peer key and independent teardown proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Node strict provider-response scope and foreign CORTEX network rejection
+        run: |
+          set -euo pipefail
+          node --test ci/cloudflare/zephyr-v3-fly-6pn-private-contract.test.mjs ci/cloudflare/zephyr-v3-fly-6pn-readonly.test.mjs
+      - name: New code is pure source contract; no Fly resource mutation or new privilege
+        run: |
+          set -euo pipefail
+          test -f docs/v3-gh-fly-wireguard-research.md
+          ! grep -Eq 'fetch\(|FLY_READONLY_TOKEN|ACTIONS_ID_TOKEN_REQUEST_TOKEN|FLY_API_TOKEN' ci/cloudflare/zephyr-v3-fly-6pn-private-contract.mjs
+          ! grep -q '^  workflow_dispatch:' .github/workflows/v3-fly-6pn-private-contract.yml
+          ! grep -q 'id-token: write' .github/workflows/v3-fly-6pn-private-contract.yml
