@@ -186,3 +186,52 @@ reported in the last 30 days) does not by itself prove available Fly
 IPv4 inventory or solve the GraphQL HTTP 200 application error.
 
 **MAINNET NO-GO. CORTEX, Cloudflare and Fly deployment/credentials unchanged.**
+
+## 12 December 2026 — read-only Fly GraphQL app visibility preflight (SOURCE ONLY)
+
+The prior six Fly DIRECT trials each created an exact Zephyr app through
+Machines REST (HTTP 201), but the immediately following GraphQL IPv4
+mutation was not verified. The last #49030625255 returned HTTP 200
+**with GraphQL application errors** generically mapped to
+`GRAPHQL_PROVIDER_ERROR`. This alone does **NOT** identify a billing,
+quota, credentials, API schema, propagation, or dedicated-address issue.
+
+Fly's own GraphQL `flyctl` traffic uses a read-only
+`query ($appName: String!) { appbasic:app(name: $appName) { name } }`
+app lookup (see
+https://community.fly.io/t/504-on-deploy-but-retry-works/27966).
+Fly has also previously experienced app-not-found errors immediately
+following new app creation (2026-08-09).
+Neither historical event is proof of our current root cause.
+
+To distinguish app visibility from IP mutation errors **before any
+dedicated IPv4 request**, the V3-only private broker now uses a fixed
+read-only `app(name:$name){name}` lookup with the original sole FlyV1
+token. The name is derived only from the verified GH OIDC source/run/
+nonce-bound app. Two read-only probes MAX, 250 ms apart, with a 1.8 s
+per-probe limit; ONLY exact-name HTTP200/no-error success permits the
+existing ONE fixed `allocateIpAddress` mutation. Missing app after
+two probes, wrong app name, unavailable/invalid/error/redirect result
+all fail closed before mutation/VM creation and must still delete
+the exact source-owned app, independently confirming provider HTTP404.
+
+The new allowlisted diagnostic `GRAPHQL_APP_VISIBILITY_UNVERIFIED`
+does not contain provider messages, account IDs, IP addresses, tokens,
+TLS private keys or arbitrary GraphQL bodies. Real broker+controller
+mock tests prove zero IP mutations on missing/mismatched app, safe
+handling of GraphQL authorization errors, and exactly ONE mutation
+after a successful second read-only observation. This is diagnostic
+and preventive research work only, **not** evidence that Fly allocation
+has succeeded or that the app-visibility hypothesis is correct.
+
+The same account's historical 30-day usage report is USD 0.01 against
+USD 5.00 reported; low spend must not be interpreted as a capability
+proof, paid plan guarantee or permission to bypass source/Fly cleanup.
+
+The private Postmaster Worker must retain the single existing Fly
+secret and all original CORTEX routes, modules, bindings and DO export.
+Source merge alone is NOT a deployed broker update; the new preflight
+requires separate staged Worker module verification before any real
+test. No additional automatic paid Fly dispatcher is installed.
+
+**V3 future-only; MAINNET NO-GO.**

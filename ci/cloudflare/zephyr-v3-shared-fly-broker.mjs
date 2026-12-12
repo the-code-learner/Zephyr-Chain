@@ -123,6 +123,10 @@ function safeResult(method,path,raw){
 // a public response or GitHub artifact. The same Fly token stays bound
 // solely to the private Postmaster Worker.
 const DIRECT_V4_GRAPHQL='mutation($input: AllocateIPAddressInput!) { allocateIpAddress(input: $input) { ipAddress { id address type region createdAt } } }';
+// This read-only pinned-name query runs BEFORE the only mutating IP request.
+// REST app creation can precede GraphQL visibility; never assume HTTP 201
+// proves the separate GraphQL backend sees that exact app yet.
+const DIRECT_V4_APP_VISIBLE_GRAPHQL='query($name: String!) { app(name: $name) { name } }';
 function routableIPv4(address){
   if(typeof address!=='string')return false;
   const octets=address.split('.');
@@ -143,7 +147,8 @@ const V3_FLY_IP_FAILURE_CLASSES=new Set([
   'GRAPHQL_BODY_INVALID','GRAPHQL_SCHEMA_MISMATCH',
   'GRAPHQL_AUTHORIZATION_DENIED','GRAPHQL_BILLING_OR_ACCOUNT',
   'GRAPHQL_IP_CAPACITY_OR_QUOTA','GRAPHQL_VALIDATION_REJECTED',
-  'GRAPHQL_PROVIDER_ERROR','GRAPHQL_ALLOCATION_RESULT_UNVERIFIED'
+  'GRAPHQL_PROVIDER_ERROR','GRAPHQL_ALLOCATION_RESULT_UNVERIFIED',
+  'GRAPHQL_APP_VISIBILITY_UNVERIFIED'
 ]);
 function safeFlyGraphQLFailure(errors) {
   if(!Array.isArray(errors)||errors.length===0||errors.length>20)
@@ -167,6 +172,53 @@ function rejectedFlyIPv4(klass,providerStatus=null) {
   return {status:null,json:null,safe_failure_class:klass,
     provider_http_status:Number.isInteger(providerStatus)?providerStatus:null};
 }
+
+// Exactly two READ-ONLY, bounded Fly GraphQL app-visibility probes at most.
+// The name is derived exclusively from an OIDC-validated, source/nonce-owned
+// app path. Never expose the GraphQL response, app inventory or Fly token.
+// No repeat/retry of the *mutating* allocateIpAddress request is permitted.
+async function ensureExactGraphQLAppVisible(token,fetcher,exactApp){
+  const readQuery=JSON.stringify({
+    query:DIRECT_V4_APP_VISIBLE_GRAPHQL,variables:{name:exactApp}
+  });
+  for(let n=0;n<2;n++){
+    let response;
+    try{
+      response=await fetcher('https://api.fly.io/graphql',{
+        method:'POST',redirect:'manual',signal:AbortSignal.timeout(1800),
+        headers:{Authorization:token,Accept:'application/json','Content-Type':'application/json'},
+        body:readQuery
+      });
+    }catch{return rejectedFlyIPv4('GRAPHQL_NETWORK_UNAVAILABLE');}
+    if(response.redirected || response.status!==200)
+      return rejectedFlyIPv4('GRAPHQL_REDIRECT_OR_HTTP',response.status);
+    let packet;
+    try{packet=JSON.parse(await limited(response.body,4096));}
+    catch{return rejectedFlyIPv4('GRAPHQL_BODY_INVALID',200);}
+    if(!packet||typeof packet!=='object'||Array.isArray(packet)||
+       (packet.errors!==undefined&&!Array.isArray(packet.errors)))
+      return rejectedFlyIPv4('GRAPHQL_BODY_INVALID',200);
+    if(Array.isArray(packet.errors)&&packet.errors.length>0){
+      const errorText=packet.errors.map(e=>typeof e?.message==='string'?e.message.slice(0,320):'').join(' ').toLowerCase();
+      // Fly has previously returned "could not find App" immediately
+      // following app creation. Only a *read* may be retried, never IP
+      // mutation. Keep the provider's raw error wholly private.
+      if(/could not find app|app.*not found|unknown app|app does not exist/.test(errorText)){
+        if(n===0){await new Promise(resolve=>setTimeout(resolve,250));continue;}
+        return rejectedFlyIPv4('GRAPHQL_APP_VISIBILITY_UNVERIFIED',200);
+      }
+      return rejectedFlyIPv4(safeFlyGraphQLFailure(packet.errors),200);
+    }
+    const seen=packet?.data?.app?.name;
+    if(seen===exactApp)return {status:200,json:null};
+    // A wrong-name response is a security inconsistency, not a transient.
+    if(seen!==null&&seen!==undefined)
+      return rejectedFlyIPv4('GRAPHQL_APP_VISIBILITY_UNVERIFIED',200);
+    if(n===0){await new Promise(resolve=>setTimeout(resolve,250));continue;}
+  }
+  return rejectedFlyIPv4('GRAPHQL_APP_VISIBILITY_UNVERIFIED',200);
+}
+
 async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
   const prefix='/zephyr-v3-fly-';
   if(method!=='POST'||!path.startsWith(prefix)||!path.endsWith('/ip_assignments')||
@@ -175,6 +227,11 @@ async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
     return {status:null,json:null};
   }
   const exactApp=path.slice(1,-'/ip_assignments'.length);
+  // A true REST-created app can still be invisible to Fly's GraphQL
+  // backend. Prove exact-name read access first; no public IP allocation
+  // and NO Machine may follow an unverified/mismatched response.
+  const visible=await ensureExactGraphQLAppVisible(token,fetcher,exactApp);
+  if(visible.status!==200)return visible;
   const input={appId:exactApp,type:'v4',region:''};
   let response;
   try {
