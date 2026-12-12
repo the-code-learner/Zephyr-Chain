@@ -1,0 +1,75 @@
+name: V3 isolated Fly Machine controller source and preflight
+
+on:
+  pull_request:
+    paths:
+      - 'ci/cloudflare/zephyr-v3-fly-*'
+      - '.github/workflows/v3-fly-controller-source.yml'
+      - '.github/workflows/v3-fly-machine-source.yml'
+      - 'scripts/v3-gh-fly-controller.sh'
+      - 'docs/v3-fly-machine-source-boundary.md'
+  push:
+    branches: [main]
+    paths:
+      - 'ci/cloudflare/zephyr-v3-fly-*'
+      - '.github/workflows/v3-fly-controller-source.yml'
+      - '.github/workflows/v3-fly-machine-source.yml'
+      - 'scripts/v3-gh-fly-controller.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Real ephemeral locally signed GitHub OIDC JWT and mock Fly machine adversarial controller tests
+        run: node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs
+      - name: V3 only Fly launcher shell must parse
+        run: bash -n scripts/v3-gh-fly-controller.sh
+      - name: SQL single-active lease and poisoned-app isolation
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          con=sqlite3.connect(':memory:')
+          con.executescript(Path('ci/cloudflare/zephyr-v3-fly-d1.sql').read_text())
+          def create(id,state):
+            con.execute("""INSERT INTO zephyr_v3_fly_jobs
+              (id,source_sha,run_id,attempt,nonce,app_name,state,created_ms,deadline_ms)
+              VALUES (?,?,?,?,?,?,?,?,?)""",
+              (id,'a'*40,id,'1','b'*32,'zephyr-v3-fly-'+id+'-bbbbbbbb',state,1,100))
+          create('1','CREATING_APP')
+          try: create('2','CREATING_APP')
+          except sqlite3.IntegrityError: pass
+          else: raise AssertionError('concurrent Fly active jobs were allowed')
+          con.execute("UPDATE zephyr_v3_fly_jobs SET state='CREATE_APP_UNCERTAIN' WHERE id='1'")
+          try: create('2','RUNNING')
+          except sqlite3.IntegrityError: pass
+          else: raise AssertionError('unproven Fly create allowed a second app')
+          con.execute("UPDATE zephyr_v3_fly_jobs SET state='CLEANED' WHERE id='1'")
+          create('2','CREATING_APP')
+          print('PASS: standalone V3 D1 denies duplicate, uncertain outcome and permits only cleaned next job')
+          PY
+      - name: Pin Fly container runtime commands before any cloud VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --pull always --entrypoint /bin/sh golang:1.27.4-bookworm -c '
+            set -eu
+            command -v git
+            command -v /usr/bin/timeout
+            export PATH=/usr/local/go/bin:$PATH
+            go version
+            command -v go
+          '
+      - name: Explicit evidence boundary
+        run: |
+          echo 'Source, SQL and Docker tests only; no real Fly Machine is launched in this workflow.'
+          echo 'Live Fly can only be launched with a dedicated new FLY_V3_TOKEN bound on a separate Zephyr V3 Worker and opt-in main dispatch.'
