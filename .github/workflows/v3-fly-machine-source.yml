@@ -1,0 +1,82 @@
+name: V3 opt-in actual Fly Machine source-only crypto smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      launch_fly:
+        description: 'Explicitly permit ONE Zephyr-only Fly Machine (may incur Fly charges)'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-opt-in-one-fly-source-smoke
+  cancel-in-progress: false
+
+jobs:
+  fly-v3-one-host:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require exact Zephyr repo and genuine source HEAD
+        id: nonce
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "the-code-learner/Zephyr-Chain" ]]
+          [[ "$GITHUB_REF" == "refs/heads/main" ]]
+          [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          umask 077
+          openssl rand -hex 16 > "$RUNNER_TEMP/zephyr-v3-fly-nonce.txt"
+          [[ $(wc -c < "$RUNNER_TEMP/zephyr-v3-fly-nonce.txt") -eq 33 ]]
+          bash -n scripts/v3-gh-fly-controller.sh
+      - name: V3-only isolated Cloudflare OIDC request for one ephemeral Fly Machine
+        run: |
+          bash scripts/v3-gh-fly-controller.sh start \
+            "$RUNNER_TEMP/zephyr-v3-fly-nonce.txt" "$RUNNER_TEMP/v3-fly-start.json"
+      - name: Fly control plane must confirm machine with exit code zero (not finality)
+        shell: bash
+        run: |
+          set -euo pipefail
+          reached=0
+          for i in $(seq 1 36); do
+            rm -f "$RUNNER_TEMP/v3-fly-status.json"
+            bash scripts/v3-gh-fly-controller.sh status \
+              "$RUNNER_TEMP/zephyr-v3-fly-nonce.txt" "$RUNNER_TEMP/v3-fly-status.json"
+            if jq -e '.state=="ZEPHYR_V3_FLY_SOURCE_EXIT_0_API_VERIFIED" and
+              .source_tests_exit_zero==true and
+              .executed_bft_finality_verified==false and .mainnet_authorized==false' \
+              "$RUNNER_TEMP/v3-fly-status.json" >/dev/null; then
+              reached=1
+              break
+            fi
+            sleep 15
+          done
+          [[ "$reached" -eq 1 ]] || { echo 'Fly Machine source-only exit 0 not proven' >&2; exit 1; }
+          echo 'FLY_MACHINE_REAL_SOURCE_SHA_GO_127_V3_CRYPTO_AND_LOCAL_PEER_TESTS_EXIT_0=PASS'
+      - name: Always attempt exact-run Fly app deletion, require real HTTP 404
+        if: always() && steps.nonce.outcome == 'success'
+        shell: bash
+        run: |
+          bash scripts/v3-gh-fly-controller.sh cleanup \
+            "$RUNNER_TEMP/zephyr-v3-fly-nonce.txt" "$RUNNER_TEMP/v3-fly-cleanup.json"
+          jq -e '.app_deleted_verified==true and
+            .state=="FLY_V3_APP_ABSENT_404_VERIFIED" and .mainnet_authorized==false' \
+            "$RUNNER_TEMP/v3-fly-cleanup.json" >/dev/null
+      - name: No private credentials or signer keys in published evidence
+        if: always()
+        run: |
+          echo 'Fly token remains bound only on the dedicated V3 Cloudflare Worker.'
+          echo 'Go source and local peer tests on one Fly VM are NOT GH-Fly mutual TLS or BFT.'
+          echo 'Machine/app creation cannot prove independent operator/custody or mainnet GO.'
