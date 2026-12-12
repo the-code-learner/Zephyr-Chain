@@ -115,7 +115,7 @@ test('workflow source OIDC is exact: unrelated repo, V2, PR, source-only workflo
   const identity={...c(),...bad};
   if(bad.workflow_ref?.includes('v3-fly-machine-source')){
    assert.equal(claimsAllowed(identity,now()),true);
-   assert.equal((await handle(post('start',scope(),jwt(identity)),e,{fetcher:fly.fetcher})).status,400);
+   assert.equal((await handle(post('start',scope(),jwt(identity)),e,{fetcher:fly.fetcher})).status,413);
   } else assert.equal((await handle(post('start',scope(),jwt(identity)),e,{fetcher:fly.fetcher})).status,401);
  }
  const evil=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey;
@@ -141,7 +141,7 @@ test('valid GH DIRECT OIDC allows exactly scoped source command, one paid IPv4, 
  assert.equal((await handle(post('start'),e,{fetcher:fly.fetcher})).status,409);
  assert.equal(fly.calls.length,3);
  const status=await (await handle(post('status'),e,{fetcher:fly.fetcher})).json();
- assert.equal(status.machine_api_verified,true);
+ assert.equal(status.machine_api_verified,true,JSON.stringify(status));
  assert.equal(status.source_tests_exit_zero,true);
  assert.equal(status.machine_exit_code,0);
  assert.equal(status.direct_peer_hybrid_tls_verified,false);
@@ -157,7 +157,7 @@ test('wrong direct TLS handler, injected image or service rejected on provider s
   const fly=mockFly(option),e=env(fly);
   assert.equal((await handle(post('start'),e,{fetcher:fly.fetcher})).status,200);
   const state=await (await handle(post('status'),e,{fetcher:fly.fetcher})).json();
-  assert.ok(state.state.startsWith('ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED_'));
+  assert.ok(state.state.startsWith('ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED_'),JSON.stringify(state));
   assert.equal(state.source_tests_exit_zero,undefined);
   assert.equal(state.mainnet_authorized,false);
   assert.equal(state.config_mismatch_fields.includes(option.tamperService?'SERVICES':'IMAGE'),true);
