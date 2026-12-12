@@ -63,7 +63,7 @@ function db() {
   };
 }
 
-function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=false,missingIPRegion=false,globalIPLabel=false,appInvisible=false,appInitiallyInvisible=false,appWrongName=false,appReadErrorMessage=null,graphqlErrorMessage=null,graphqlBadBody=false,graphqlBadHTTP=false,tamperService=false,wrongImage=false,missingApp=true}={}){
+function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=false,missingIPRegion=false,globalIPLabel=false,appInvisible=false,appInitiallyInvisible=false,appWrongName=false,appReadMalformed=false,appReadErrorMessage=null,graphqlErrorMessage=null,graphqlBadBody=false,graphqlBadHTTP=false,tamperService=false,wrongImage=false,missingApp=true}={}){
  const calls=[];
  let visibilityReads=0;
  const name='zephyr-v3-fly-987654321-'+nonce.slice(0,8);
@@ -80,6 +80,7 @@ function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=fals
     assert.equal(JSON.stringify(data).includes(cert),false);
     assert.equal(JSON.stringify(data).includes(privateKey),false);
     visibilityReads++;
+    if(appReadMalformed)return new Response('not-json',{status:200});
     if(appReadErrorMessage!==null)return respond({errors:[{message:appReadErrorMessage}]},200);
     if(appInvisible||appInitiallyInvisible&&visibilityReads===1)
      return respond({data:{app:null}},200);
@@ -339,7 +340,8 @@ test('GraphQL app visibility is checked read-only and bounded before ANY paid IP
   {appInvisible:true,expected:'GRAPHQL_APP_VISIBILITY_UNVERIFIED',reads:2},
   {appWrongName:true,expected:'GRAPHQL_APP_VISIBILITY_UNVERIFIED',reads:1},
   {appReadErrorMessage:'Could not find App',expected:'GRAPHQL_APP_VISIBILITY_UNVERIFIED',reads:2},
-  {appReadErrorMessage:'Forbidden app lookup for account',expected:'GRAPHQL_AUTHORIZATION_DENIED',reads:1}
+  {appReadErrorMessage:'Forbidden app lookup for account',expected:'GRAPHQL_AUTHORIZATION_DENIED',reads:1},
+  {appReadMalformed:true,expected:'GRAPHQL_BODY_INVALID',reads:1}
  ]){
   const fly=mockFly(option),e=env(fly);
   const out=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
