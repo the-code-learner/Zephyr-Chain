@@ -1,0 +1,177 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  exactPrivate6PNPlan,exactPrivateAppCreateBody,
+  verifyExactPrivate6PNInventory,exactPrivatePeerMutationSpec,
+  verifyPrivatePeerReceipt,verifyIndependentPrivate6PNTeardown,
+  FIXED_6PN_PEER_MUTATION
+} from './zephyr-v3-fly-6pn-private-contract.mjs';
+
+const original={sourceSHA:'a'.repeat(40),runID:'987654321',runAttempt:'1',nonce:'f'.repeat(32)};
+const plan=()=>exactPrivate6PNPlan(original);
+const input=()=>exactPrivateAppCreateBody(plan());
+const publicKey=()=>btoa(String.fromCharCode(...Uint8Array.from({length:32},(_,i)=>i+1)));
+const unrelated={name:'cortex-production',network:'default',id:'unrelated'};
+const before=()=>({total_apps:1,apps:[unrelated]});
+const after=()=>({total_apps:2,apps:[unrelated,{name:plan().appName,network:plan().network}]});
+const noGo=fn=>assert.throws(fn,/V3_6PN_NO_GO_/);
+
+test('derived app, peer, and custom 6PN names are exact source/run/nonce pinned and unrelated to default network',()=>{
+  const p=plan(),a=input();
+  assert.equal(p.appName,'zephyr-v3-fly-987654321-ffffffff');
+  assert.equal(p.network,'zephyr-v3-6pn-987654321-ffffffff');
+  assert.equal(p.peerName,'zephyr-v3-wg-987654321-ffffffff');
+  assert.deepEqual(a,{name:p.appName,org_slug:'personal',network:p.network});
+  assert.equal(a.network==='default',false);
+  assert.equal(p.mainnetAuthorized,false);
+  assert.equal(p.sourceOnly,true);
+  assert.equal(Object.isFrozen(p),true);
+  assert.equal(Object.isFrozen(a),true);
+  assert.equal(a.network.includes('cortex'),false);
+});
+test('reject invalid, extra, missing or forged source/run/attempt/nonce before provider contact',()=>{
+  const invalid=[
+    {},null,[],{...original,extra:'v2'},{...original,mode:'direct'},
+    {...original,sourceSHA:'0'.repeat(39)},
+    {...original,sourceSHA:'g'.repeat(40)},
+    {...original,nonce:'0'.repeat(31)},
+    {...original,nonce:'Z'.repeat(32)},
+    {...original,runID:'0'},
+    {...original,runID:'1234567890123456789'},
+    {...original,runID:'10; rm -rf /'},
+    {...original,runAttempt:'0'},
+    {...original,runAttempt:'x'}
+  ];
+  for(const sample of invalid)noGo(()=>exactPrivate6PNPlan(sample));
+  const mutated=[
+    {...plan(),network:'default'},
+    {...plan(),network:'cortex-production'},
+    {...plan(),orgSlug:'cortex'},
+    {...plan(),appName:'cortex-production'},
+    {...plan(),peerName:'cortex-wg'},
+    {...plan(),runID:'999'},
+    {...plan(),nonce:'0'.repeat(32)},
+    {...plan(),sourceOnly:false},
+    {...plan(),mainnetAuthorized:true},
+    {...plan(),extra:'source'}
+  ];
+  for(const fake of mutated)noGo(()=>exactPrivateAppCreateBody(fake));
+});
+test('provider inventory must be complete, no pre-existing run network, and exact single postcreate member',()=>{
+  assert.deepEqual(verifyExactPrivate6PNInventory(plan(),before(),'before-create'),{
+    phase:'before-create',network_members:0,exact_owned_app_count:0,
+    default_network_used:false,mainnetAuthorized:false
+  });
+  assert.deepEqual(verifyExactPrivate6PNInventory(plan(),after(),'after-create'),{
+    phase:'after-create',network_members:1,exact_owned_app_count:1,
+    default_network_used:false,mainnetAuthorized:false
+  });
+});
+test('refuse incomplete, empty, paginated, collision or tampered provider app list',()=>{
+  const bad=[
+    {},null,[],{total_apps:2,apps:[unrelated]},
+    {total_apps:202,apps:[unrelated]},
+    {total_apps:-1,apps:[]},
+    {total_apps:1.5,apps:[unrelated]},
+    {total_apps:1,apps:[null]},
+    {total_apps:2,apps:[unrelated,unrelated]},
+    {total_apps:2,apps:[unrelated,{name:plan().appName}]},
+    {total_apps:2,apps:[unrelated,{name:plan().appName,network:'default'}]},
+    {total_apps:2,apps:[unrelated,{name:'unrelated',network:plan().network}]}
+  ];
+  for(const cfg of bad)noGo(()=>verifyExactPrivate6PNInventory(plan(),cfg,'after-create'));
+  noGo(()=>verifyExactPrivate6PNInventory(plan(),after(),'before-create'));
+  noGo(()=>verifyExactPrivate6PNInventory(plan(),before(),'after-create'));
+  noGo(()=>verifyExactPrivate6PNInventory(plan(),before(),'production'));
+  noGo(()=>verifyExactPrivate6PNInventory({...plan(),network:'default'},before(),'before-create'));
+});
+test('foreign CORTEX member in the exact custom network causes fail closed, not a network join',()=>{
+  const p=plan();
+  const foreign={total_apps:2,apps:[
+    {name:'cortex-production',network:p.network},
+    {name:p.appName,network:p.network}
+  ]};
+  noGo(()=>verifyExactPrivate6PNInventory(p,foreign,'after-create'));
+  const inherited={total_apps:1,apps:[{name:'not-zephyr',network:p.network}]};
+  noGo(()=>verifyExactPrivate6PNInventory(p,inherited,'before-create'));
+});
+test('GraphQL peer creation is a private CONSTRUCTION-ONLY exact network/name/key spec, never a generic query',()=>{
+  const pub=publicKey();
+  const spec=exactPrivatePeerMutationSpec(plan(),'Organization_xyz4',pub);
+  assert.equal(spec.query,FIXED_6PN_PEER_MUTATION);
+  assert.deepEqual(spec.variables.input,{
+    organizationId:'Organization_xyz4',
+    name:plan().peerName,network:plan().network,pubkey:pub,region:'iad',ephemeral:true
+  });
+  assert.equal(spec.sourceOnly,true);
+  assert.equal(spec.mainnetAuthorized,false);
+  assert.equal(Object.isFrozen(spec.variables.input),true);
+  assert.equal(JSON.stringify(spec).includes('private-key'),false);
+});
+test('refuse numeric/missing org IDs and malformed or all-zero WireGuard public keys',()=>{
+  const pub=publicKey();
+  for(const org of [null,undefined,1234,'1234','','x','Organization with spaces',
+    'cortex@another.invalid','org:123','a'.repeat(257)])
+    noGo(()=>exactPrivatePeerMutationSpec(plan(),org,pub));
+  const badKeys=[
+    '',null,undefined,1234,'AAAA','A'.repeat(44),
+    Buffer.alloc(32).toString('base64'),
+    Buffer.alloc(31,1).toString('base64'),
+    Buffer.alloc(33,1).toString('base64'),
+    Buffer.alloc(32,1).toString('base64').replace(/=/g,''),
+    Buffer.alloc(32,1).toString('base64')+'\n'
+  ];
+  for(const key of badKeys)
+    noGo(()=>exactPrivatePeerMutationSpec(plan(),'Organization_xyz4',key));
+  noGo(()=>exactPrivatePeerMutationSpec({...plan(),network:'default'},'Organization_xyz4',pub));
+});
+test('only exact provider peer network and original GH-generated key are acceptable',()=>{
+  const pub=publicKey();
+  const packet={data:{addWireGuardPeer:{
+    network:plan().network,pubkey:pub,peerip:'fdaa:6:7985:a7b:ce2:0:a:402',
+    endpointip:'iad1.gateway.6pn.dev'
+  }}};
+  const receipt=verifyPrivatePeerReceipt(plan(),pub,packet);
+  assert.equal(receipt.exactCustomNetworkVerified,true);
+  assert.equal(receipt.peerKeyMatchesOriginalGH,true);
+  assert.equal(receipt.peerRevokedVerified,false);
+  assert.equal(receipt.actualTunnelVerified,false);
+  assert.equal(receipt.directTLSVerified,false);
+  assert.equal(receipt.mainnetAuthorized,false);
+  assert.equal(JSON.stringify(receipt).includes('iad1'),false);
+  assert.equal(JSON.stringify(receipt).includes('fdaa'),false);
+  for(const bad of [
+    {...packet,errors:[{message:'private'}]},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,network:'default'}}},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,pubkey:Buffer.alloc(32,1).toString('base64')}}},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,peerip:'2600::bad'}}},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,endpointip:'evil.example.com'}}},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,endpointip:'cortex.gateway.6pn.dev.evil.invalid'}}},
+    {data:{addWireGuardPeer:null}},
+    {errors:[{message:'private'}]},
+    null,[],{},'unsafe'
+  ])noGo(()=>verifyPrivatePeerReceipt(plan(),pub,bad));
+});
+test('both independent exact-app 404 and complete peer-absence proof required to finish cleanup',()=>{
+  const p=plan();
+  const proof={app_http_status:404,peers_http_status:200,
+    total_peers:1,peers:[{name:'other-service'}]};
+  const done=verifyIndependentPrivate6PNTeardown(p,proof);
+  assert.deepEqual(done,{exactAppAbsentHTTP404:true,
+    originalPeerAbsentInCompleteList:true,networkNameMayPersist:true,
+    mainnetAuthorized:false});
+  assert.equal(Object.isFrozen(done),true);
+  const bad=[
+    {...proof,app_http_status:202},
+    {...proof,app_http_status:null},
+    {...proof,peers_http_status:503},
+    {...proof,total_peers:2},
+    {...proof,peers:[{name:p.peerName}]},
+    {...proof,peers:[{name:'other-service'},{name:p.peerName}],total_peers:2},
+    {...proof,peers:[{}]},
+    {...proof,extra:'unverified'},
+    {...proof,total_peers:1000},
+    {app_http_status:404},null
+  ];
+  for(const b of bad)noGo(()=>verifyIndependentPrivate6PNTeardown(p,b));
+});
