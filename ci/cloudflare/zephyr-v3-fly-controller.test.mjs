@@ -292,7 +292,9 @@ test('genuine Fly API ID plus exit 0 with changed image MUST NOT prove V3 source
   const mock=mockFly({tamperedImage:true});const env=environment(mock);
   await handle(post('start'),env,{fetcher:mock.fetcher});
   const result=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
-  assert.equal(result.state,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED');
+  assert.equal(result.state,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED_IMAGE');
+  assert.deepEqual(result.config_mismatch_fields,['IMAGE']);
+  assert.equal(JSON.stringify(result).includes('FLY_READONLY_TOKEN'),false);
   assert.equal(result.mainnet_authorized,false);
 });
 test('Fly API may omit empty services, but any actual public listener is rejected',async()=>{
@@ -306,7 +308,8 @@ test('Fly API may omit empty services, but any actual public listener is rejecte
     const mock=mockFly({addPublicService:true});const env=environment(mock);
     await handle(post('start'),env,{fetcher:mock.fetcher});
     const result=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
-    assert.equal(result.state,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED');
+    assert.equal(result.state,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED_SERVICES');
+    assert.deepEqual(result.config_mismatch_fields,['SERVICES']);
   }
 });
 test('provider-machine mismatch never claims source test success',async()=>{
