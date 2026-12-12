@@ -55,26 +55,26 @@ type checkedRunner struct {
 }
 
 type runnerReport struct {
-	Protocol                   string   `json:"protocol"`
-	Commit                     string   `json:"commit_sha"`
-	RunID                      string   `json:"github_run_id"`
-	Attempt                    string   `json:"github_attempt"`
-	GitHubRunnerJobs           int      `json:"github_runner_jobs"`
-	DistinctReportedBootIDs    int      `json:"distinct_reported_linux_boot_ids"`
-	DistinctEphemeralMLDSAKeys int      `json:"distinct_ephemeral_ml_dsa_keys"`
-	QuorumRosterRoot           string   `json:"self_assembled_roster_root_hex"`
-	PrevoteQCDigest            string   `json:"three_of_four_prevote_qc_sha256_hex"`
-	PrecommitQCDigest          string   `json:"three_of_four_precommit_qc_sha256_hex,omitempty"`
-	ThreeOfFourTwoPhaseVerifiedbool     `json:"three_of_four_two_phase_signatures_verified,omitempty"`
-	TwoOfFourPrecommitRejected bool     `json:"two_of_four_precommit_signatures_rejected,omitempty"`
-	ReportedBootIDs            []string `json:"reported_boot_ids"`
-	ThreeOfFourVerified        bool     `json:"three_of_four_real_prevote_signatures_verified"`
-	TwoOfFourRejected          bool     `json:"two_of_four_prevote_signatures_rejected"`
-	DirectPeerTLSVerified      bool     `json:"direct_peer_hybrid_tls_verified"`
-	IndependentOperators       bool     `json:"independent_provider_operators_verified"`
-	ExternalRosterPinned       bool     `json:"externally_authenticated_roster_pinned"`
-	ExecutedBFTFinality        bool     `json:"executed_bft_finality_verified"`
-	MainnetAuthorized          bool     `json:"mainnet_authorized"`
+	Protocol                    string   `json:"protocol"`
+	Commit                      string   `json:"commit_sha"`
+	RunID                       string   `json:"github_run_id"`
+	Attempt                     string   `json:"github_attempt"`
+	GitHubRunnerJobs            int      `json:"github_runner_jobs"`
+	DistinctReportedBootIDs     int      `json:"distinct_reported_linux_boot_ids"`
+	DistinctEphemeralMLDSAKeys  int      `json:"distinct_ephemeral_ml_dsa_keys"`
+	QuorumRosterRoot            string   `json:"self_assembled_roster_root_hex"`
+	PrevoteQCDigest             string   `json:"three_of_four_prevote_qc_sha256_hex"`
+	PrecommitQCDigest           string   `json:"three_of_four_precommit_qc_sha256_hex,omitempty"`
+	ThreeOfFourTwoPhaseVerified bool     `json:"three_of_four_two_phase_signatures_verified,omitempty"`
+	TwoOfFourPrecommitRejected  bool     `json:"two_of_four_precommit_signatures_rejected,omitempty"`
+	ReportedBootIDs             []string `json:"reported_boot_ids"`
+	ThreeOfFourVerified         bool     `json:"three_of_four_real_prevote_signatures_verified"`
+	TwoOfFourRejected           bool     `json:"two_of_four_prevote_signatures_rejected"`
+	DirectPeerTLSVerified       bool     `json:"direct_peer_hybrid_tls_verified"`
+	IndependentOperators        bool     `json:"independent_provider_operators_verified"`
+	ExternalRosterPinned        bool     `json:"externally_authenticated_roster_pinned"`
+	ExecutedBFTFinality         bool     `json:"executed_bft_finality_verified"`
+	MainnetAuthorized           bool     `json:"mainnet_authorized"`
 }
 
 func (c challenge) validate() error {
