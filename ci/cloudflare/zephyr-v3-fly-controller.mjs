@@ -183,6 +183,32 @@ async function fly(env,authorization,claims,nonce,method,path,body,options=null)
       'https://zephyr-v3-private.invalid/_zephyr/v3/fly/v1/execute',{
       method:'POST',headers:{authorization,'content-type':'application/json'},
       body:JSON.stringify(command),signal:AbortSignal.timeout(18000)}));
+    if(r.status===503&&options?.mode==='direct'&&method==='POST'&&
+       path===allowedBase+'/ip_assignments'){
+      // The private broker may classify a GraphQL error without exposing
+      // provider error text, token, allocated IP, or Fly app details.
+      // Status remains UNCERTAIN; no source can bypass fail-closed cleanup.
+      let diagnostic;
+      try{diagnostic=JSON.parse(await limitedBodyText(r.body,4096));}
+      catch{return {status:null,json:null};}
+      const allowed=new Set([
+        'GRAPHQL_NETWORK_UNAVAILABLE','GRAPHQL_REDIRECT_OR_HTTP',
+        'GRAPHQL_BODY_INVALID','GRAPHQL_SCHEMA_MISMATCH',
+        'GRAPHQL_AUTHORIZATION_DENIED','GRAPHQL_BILLING_OR_ACCOUNT',
+        'GRAPHQL_IP_CAPACITY_OR_QUOTA','GRAPHQL_VALIDATION_REJECTED',
+        'GRAPHQL_PROVIDER_ERROR','GRAPHQL_ALLOCATION_RESULT_UNVERIFIED'
+      ]);
+      if(diagnostic?.kind==='ZEPHYR_V3_BROKER_PROVIDER_UNVERIFIED'&&
+         allowed.has(diagnostic.ip_failure_class)&&
+         (diagnostic.ip_provider_http_status===null||
+           (Number.isInteger(diagnostic.ip_provider_http_status)&&
+            diagnostic.ip_provider_http_status>=200&&
+            diagnostic.ip_provider_http_status<=599))){
+        return {status:null,json:{safe_failure_class:diagnostic.ip_failure_class,
+          provider_http_status:diagnostic.ip_provider_http_status}};
+      }
+      return {status:null,json:null};
+    }
     if(r.status!==200)return {status:null,json:null};
     const packet=JSON.parse(await limitedBodyText(r.body,65536));
     if(packet?.kind!=='zephyr-v3-fly-existing-token-broker-result-v1'||
@@ -332,7 +358,10 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
           return reply(503,'ZEPHYR_V3_FLY_DIRECT_IP_ALLOCATION_NOT_PROVEN',{
             // Provider HTTP status only, NEVER original provider body,
             // Fly token, underlying app config or IP assignment data.
-            ip_provider_http_status:Number.isInteger(ip.status)?ip.status:null,
+            ip_provider_http_status:Number.isInteger(ip.status)?ip.status:
+              Number.isInteger(ip.json?.provider_http_status)?ip.json.provider_http_status:null,
+            ip_failure_class:typeof ip.json?.safe_failure_class==='string'?
+              ip.json.safe_failure_class:'UNCLASSIFIED_PROVIDER_RESPONSE',
             app_cleanup_http_404_verified:cleanup.status===200
           });
         }

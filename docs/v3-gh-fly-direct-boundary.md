@@ -64,6 +64,53 @@ The previous private Fly GraphQL implementation accidentally prefixed the *alrea
 
 This is a researched probable cause, **not an assertion that the next live Fly allocation or original hybrid TLS exchange has succeeded**. A new approved one-shot run on protected main must verify IP assignment, original Fly VM, direct GH↔Fly TCP TLS1.3/X25519MLKEM768/ML-DSA, and exact app cleanup.
 
+## 12 December 2026 — fifth direct attempt and zero-leak Fly GraphQL diagnosis
+
+After #354 source fix deployed as Postmaster Worker version **237**, the user
+authorized one exact protected-main launch via [PR #355](https://github.com/the-code-learner/Zephyr-Chain/pull/355).
+The resulting actual GitHub Actions workflow
+[#49028163499](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49028163499)
+passed its signed OIDC / Go1.27 TLS / ML-DSA source-preflight and
+GitHub OIDC controller capability, but Fly **once again returned no
+verifiable dedicated public IPv4 GraphQL allocation**; the controller
+reported `ZEPHYR_V3_FLY_DIRECT_IP_ALLOCATION_NOT_PROVEN`,
+`ip_provider_http_status=null`. Its source-owned Fly app was genuinely
+created HTTP201 and deleted HTTP202; independently, Fly GET returned
+HTTP404. The Zephyr-only D1 lease reports `CLEANED`,
+`create_machine_http=NULL`, `machine_id=NULL`. This was a real but
+**unsuccessful** provider-control experiment, **not** a GH↔Fly socket,
+VM, PQ handshake or consensus vote.
+
+Because Fly GraphQL can use **HTTP200 and an `errors` array**, a generic
+null provider status is not enough to distinguish a changed GraphQL
+schema, account permissions, dedicated IPv4 limit, billing/account
+requirement, input validation or malformed response. The private
+broker now inspects only the bounded GraphQL error object while **never
+publishing original provider messages, account IDs, IPs, credentials,
+certificate keys, arbitrary extensions or raw JSON**. It maps the
+outcome to one of ten fixed, non-authorizing categories:
+`GRAPHQL_SCHEMA_MISMATCH`,
+`GRAPHQL_AUTHORIZATION_DENIED`,
+`GRAPHQL_BILLING_OR_ACCOUNT`,
+`GRAPHQL_IP_CAPACITY_OR_QUOTA`,
+`GRAPHQL_VALIDATION_REJECTED`,
+`GRAPHQL_PROVIDER_ERROR`,
+`GRAPHQL_ALLOCATION_RESULT_UNVERIFIED`,
+`GRAPHQL_BODY_INVALID`,
+`GRAPHQL_REDIRECT_OR_HTTP`,
+`GRAPHQL_NETWORK_UNAVAILABLE`.
+All still **fail closed**. A fixed failure category and numeric HTTP
+status, when available, are the only diagnostics relayed back to the
+V3-only controller and GitHub source-run logs. Even an apparent GraphQL
+HTTP200 error cannot authorize a Machine, extra Fly calls or app reuse;
+the original exact-owned app cleanup must be independently verified
+HTTP404. The source-only smoke remains unmodified and other CORTEX /
+Postmaster Worker routes do not forward consensus messages.
+
+Only a separately authorized follow-up run after the diagnostic is
+reviewed and deployed could distinguish the real provider cause.
+**MAINNET NO-GO.**
+
 ## Source and runtime gates
 
 A pull request first requires V3 sourceguard, Go1.27 race tests, signed GitHub OIDC and exact Fly controller/broker tests, canonical gofmt and bash syntax. No Fly resource is touched by ordinary PRs or pushes. After merging to protected `main`, an explicitly authorized one-shot manual workflow can create the temporary public Fly Machine, run live GH↔Fly network and crypto proof, independently verify provider exit code zero, and remove exact Fly app, verifying provider HTTP 404. Any failed gate remains recorded as a NO-GO, not synthetic proof.
