@@ -1,0 +1,172 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
+import {handle,directMachinePayload,machinePayload,claimsAllowed} from './zephyr-v3-fly-controller.mjs';
+import {handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
+if(!globalThis.crypto)globalThis.crypto=webcrypto;
+const kp=generateKeyPairSync('rsa',{modulusLength:2048});
+const pub={...kp.publicKey.export({format:'jwk'}),kid:'gh-fly-direct-test',use:'sig',alg:'RS256'};
+const now=()=>Math.floor(Date.now()/1000);
+const sha='a'.repeat(40),nonce='3'.repeat(32),repo='the-code-learner/Zephyr-Chain';
+const c=()=>({iss:'https://token.actions.githubusercontent.com',aud:'zephyr-v3-fly-source-smoke-v1',
+ repository:repo,repository_id:'1014484821',repository_owner_id:'142033899',
+ repository_visibility:'public',runner_environment:'github-hosted',
+ workflow_ref:repo+'/.github/workflows/v3-gh-fly-direct.yml@refs/heads/main',
+ ref:'refs/heads/main',event_name:'workflow_dispatch',
+ sub:'repo:'+repo+':ref:refs/heads/main',sha,
+ run_id:'987654321',run_attempt:'1',iat:now(),nbf:now()-1,exp:now()+600});
+const cert=Buffer.from('-----BEGIN CERTIFICATE-----\n'+'A'.repeat(510)+'\n-----END CERTIFICATE-----\n').toString('base64');
+const privateKey=Buffer.from('-----BEGIN PRIVATE KEY-----\n'+'B'.repeat(180)+'\n-----END PRIVATE KEY-----\n').toString('base64');
+const scope=()=>({sourceSHA:sha,runID:'987654321',runAttempt:'1',nonce,mode:'direct',cert_b64:cert,key_b64:privateKey});
+const base='https://controller.example/_zephyr/v3/fly/v1/';
+const text64=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
+function jwt(claims=c(),key=kp.privateKey){const message=text64({alg:'RS256',kid:pub.kid})+'.'+text64(claims);return message+'.'+sign('RSA-SHA256',Buffer.from(message),key).toString('base64url');}
+function post(path,body=scope(),token=jwt()){return new Request(base+path,{method:'POST',
+ headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)});}
+const respond=(o,status=200)=>new Response(JSON.stringify(o),{status,headers:{'content-type':'application/json'}});
+function db(){
+ const records=new Map();
+ return {records,prepare(sql){return {bind(...args){return {
+  async first(){return records.get(args[0])||null;},
+  async run(){
+   if(sql.startsWith('INSERT INTO')){
+    const [id,source_sha,run_id,attempt,nonceValue,app_name,created_ms,deadline_ms]=args;
+    if(records.has(id)||[...records.values()].some(x=>x.state!=='CLEANED'))throw Error('D1 single active');
+    records.set(id,{id,source_sha,run_id,attempt,nonce:nonceValue,app_name,created_ms,deadline_ms,state:'CREATING_APP'});
+    return {meta:{changes:1}};
+   }
+   if(sql.startsWith('UPDATE ')){
+    const names=sql.slice(sql.indexOf(' SET ')+5,sql.indexOf(' WHERE ')).split(',').map(s=>s.trim().split('=')[0]);
+    const old=records.get(args.at(-1));if(!old)return {meta:{changes:0}};
+    names.forEach((name,i)=>old[name]=args[i]);return {meta:{changes:1}};
+   }
+   throw Error('unapproved SQL call');
+  }
+ };}}};}};
+}
+function mockFly({badIP=false,tamperService=false,wrongImage=false,missingApp=true}={}){
+ const calls=[];
+ const name='zephyr-v3-fly-987654321-'+nonce.slice(0,8);
+ const fetcher=async(url,opt)=>{
+  if(url==='https://token.actions.githubusercontent.com/.well-known/jwks')return respond({keys:[pub]});
+  const data=opt.body?JSON.parse(opt.body):null;
+  calls.push({url,method:opt.method,data});
+  if(url==='https://api.machines.dev/v1/apps'&&opt.method==='POST')return respond({},201);
+  if(url.endsWith('/ip_assignments')&&opt.method==='POST')return respond({ip:'192.0.2.21',type:'v4'},badIP?403:201);
+  if(url.endsWith('/machines')&&opt.method==='POST')return respond({id:'f123456789ab'},201);
+  if(url.endsWith('/machines/f123456789ab')&&opt.method==='GET'){
+   const vm=directMachinePayload(sha,'987654321','1',cert,privateKey);
+   const services=tamperService?[{protocol:'tcp',internal_port:8080,ports:[{port:443,handlers:['tls']}]}]:vm.config.services;
+   return respond({id:'f123456789ab',name:vm.name,region:'iad',state:'stopped',
+    config:{...vm.config,services,image:wrongImage?'untrusted:latest':vm.config.image},
+    events:[{request:{exit_event:{exit_code:0}}}]});
+  }
+  if(url.endsWith('?force=true')&&opt.method==='DELETE')return respond({},202);
+  if(url.endsWith('/'+name)&&opt.method==='GET')return respond({},missingApp?404:200);
+  throw Error('unexpected Fly API '+url);
+ };
+ return {fetcher,calls,name};
+}
+const token='FlyV1 fm2_'+'K'.repeat(70);
+function env(fly=mockFly()){
+ return {FLY_V3_DB:db(),FLY_SHARED_INTERNAL:{fetch:async r=>
+  await handleZephyrV3FlyBroker(r,{FLY_READONLY_TOKEN:token},{fetcher:fly.fetcher})}};
+}
+test('real original source-only Fly smoke is unchanged: no public TCP or env and exact original workflow',()=>{
+ const old=machinePayload(sha);
+ assert.deepEqual(old.config.services,[]);assert.equal(old.skip_service_registration,true);
+ assert.equal(old.config.env,undefined);
+ const direct=directMachinePayload(sha,'987654321','1',cert,privateKey);
+ assert.equal(direct.skip_service_registration,false);
+ assert.deepEqual(direct.config.services,[{protocol:'tcp',internal_port:8080,ports:[{port:443,handlers:[]}]}]);
+ assert.equal(direct.config.restart.policy,'no');assert.equal(direct.config.auto_destroy,false);
+ assert.deepEqual(direct.config.init.exec.slice(0,3),['/usr/bin/timeout','480','/bin/sh']);
+ assert.ok(direct.config.init.exec.join(' ').includes('go run ./cmd/zephyr-v3-sourceguard -root .'));
+ assert.ok(direct.config.init.exec.join(' ').includes('test "$(git rev-parse HEAD)"'));
+ assert.ok(direct.config.init.exec.join(' ').includes('go run ./cmd/zephyr-v3-gh-fly-direct -mode=serve'));
+ assert.ok(!direct.config.init.exec.join(' ').includes('v2'));
+ assert.throws(()=>directMachinePayload(sha,'987654321','1',cert,''));
+ assert.throws(()=>directMachinePayload(sha,'987654321','1','invalid',privateKey));
+});
+test('workflow source OIDC is exact: unrelated repo, V2, PR, source-only workflow, forged RSA denied',async()=>{
+ const fly=mockFly(),e=env(fly);
+ for(const bad of [{aud:'other'},{repository_id:'999'},
+   {workflow_ref:repo+'/.github/workflows/v3-fly-machine-source.yml@refs/heads/main'},
+   {workflow_ref:repo+'/.github/workflows/v2-mixed-gh-fly-live.yml@refs/heads/main'},
+   {event_name:'pull_request'},{ref:'refs/heads/develop'},{exp:now()-1}]) {
+  const identity={...c(),...bad};
+  if(bad.workflow_ref?.includes('v3-fly-machine-source')){
+   assert.equal(claimsAllowed(identity,now()),true);
+   assert.equal((await handle(post('start',scope(),jwt(identity)),e,{fetcher:fly.fetcher})).status,400);
+  } else assert.equal((await handle(post('start',scope(),jwt(identity)),e,{fetcher:fly.fetcher})).status,401);
+ }
+ const evil=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey;
+ assert.equal((await handle(post('start',scope(),jwt(c(),evil)),e,{fetcher:fly.fetcher})).status,401);
+ assert.equal(fly.calls.length,0);
+});
+test('valid GH DIRECT OIDC allows exactly scoped source command, one paid IPv4, original Fly VM, 404 cleanup',async()=>{
+ const fly=mockFly(),e=env(fly);
+ const cap=await (await handle(post('backend-capability'),e,{fetcher:fly.fetcher})).json();
+ assert.equal(cap.state,'ZEPHYR_V3_FLY_SHARED_BROKER_CAPABILITY_VERIFIED');
+ assert.equal(cap.shared_fly_broker_v3_verified,true);
+ assert.equal(fly.calls.length,0);
+ const start=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
+ assert.equal(start.state,'ZEPHYR_V3_FLY_DIRECT_MACHINE_CREATED_API');
+ assert.equal(start.fly_raw_tcp_passthrough_configured,true);
+ assert.equal(start.public_app_hostname,fly.name+'.fly.dev');
+ assert.equal(start.mainnet_authorized,false);
+ assert.equal(fly.calls.length,3);
+ assert.deepEqual(fly.calls.map(x=>[x.method,x.url.split('/').at(-1)]),
+ [['POST','apps'],['POST','ip_assignments'],['POST','machines']]);
+ assert.deepEqual(fly.calls[1].data,{type:'v4'});
+ assert.equal(JSON.stringify(fly.calls[2].data).includes('FLY_READONLY_TOKEN'),false);
+ assert.equal((await handle(post('start'),e,{fetcher:fly.fetcher})).status,409);
+ assert.equal(fly.calls.length,3);
+ const status=await (await handle(post('status'),e,{fetcher:fly.fetcher})).json();
+ assert.equal(status.machine_api_verified,true);
+ assert.equal(status.source_tests_exit_zero,true);
+ assert.equal(status.machine_exit_code,0);
+ assert.equal(status.direct_peer_hybrid_tls_verified,false);
+ assert.equal(JSON.stringify(status).includes(privateKey),false);
+ const cleanup=await (await handle(post('cleanup'),e,{fetcher:fly.fetcher})).json();
+ assert.equal(cleanup.state,'FLY_V3_APP_ABSENT_404_VERIFIED');
+ assert.equal(cleanup.app_deleted_verified,true);
+ assert.equal(fly.calls.at(-2).method,'DELETE');
+ assert.equal(fly.calls.at(-1).method,'GET');
+});
+test('wrong direct TLS handler, injected image or service rejected on provider status',async()=>{
+ for(const option of [{tamperService:true},{wrongImage:true}]){
+  const fly=mockFly(option),e=env(fly);
+  assert.equal((await handle(post('start'),e,{fetcher:fly.fetcher})).status,200);
+  const state=await (await handle(post('status'),e,{fetcher:fly.fetcher})).json();
+  assert.ok(state.state.startsWith('ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED_'));
+  assert.equal(state.source_tests_exit_zero,undefined);
+  assert.equal(state.mainnet_authorized,false);
+  assert.equal(state.config_mismatch_fields.includes(option.tamperService?'SERVICES':'IMAGE'),true);
+ }
+});
+test('IP allocation failure is fail-closed and always deletes exact-owned Fly app; never creates VM',async()=>{
+ const fly=mockFly({badIP:true}),e=env(fly);
+ const result=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
+ assert.equal(result.state,'ZEPHYR_V3_FLY_DIRECT_IP_ALLOCATION_NOT_PROVEN');
+ assert.equal(fly.calls.length,4);
+ assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','DELETE','GET']);
+ assert.ok(!fly.calls.some(x=>x.url.endsWith('/machines')));
+ assert.equal((await handle(post('start'),e,{fetcher:fly.fetcher})).status,409);
+});
+test('wrong preconfigured x509, arbitrary IP type, extra application ports/handlers and CORTEX app never reach Fly API',async()=>{
+ const fly=mockFly(),e=env(fly);
+ for(const overrides of [
+  {cert_b64:'bad'},{key_b64:'bad'},{mode:'source'}, {extra:'command'},
+  {sourceSHA:'b'.repeat(40)},{runAttempt:'2'}, {nonce:'WRONG'}]){
+  assert.equal((await handle(post('start',{...scope(),...overrides}),e,{fetcher:fly.fetcher})).status,400);
+ }
+ assert.equal(fly.calls.length,0);
+ const cmd={...scope(),method:'POST',path:'',body:{name:'cortex-production',org_slug:'personal'}};
+ const original='https://postmaster-private.invalid/_zephyr/v3/fly/v1/execute';
+ const r=await handleZephyrV3FlyBroker(new Request(original,{method:'POST',
+  headers:{authorization:'Bearer '+jwt(),'content-type':'application/json'},body:JSON.stringify(cmd)}),
+  {FLY_READONLY_TOKEN:token},{fetcher:fly.fetcher});
+ assert.equal(r.status,403);
+ assert.equal(fly.calls.length,0);
+});
