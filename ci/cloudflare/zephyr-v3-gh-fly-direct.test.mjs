@@ -167,6 +167,10 @@ test('IP allocation failure is fail-closed and always deletes exact-owned Fly ap
  const fly=mockFly({badIP:true}),e=env(fly);
  const result=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
  assert.equal(result.state,'ZEPHYR_V3_FLY_DIRECT_IP_ALLOCATION_NOT_PROVEN');
+ assert.equal(result.ip_provider_http_status,403);
+ assert.equal(result.app_cleanup_http_404_verified,true);
+ assert.equal(JSON.stringify(result).includes('FlyV1'),false);
+ assert.equal(JSON.stringify(result).includes('BEGIN PRIVATE KEY'),false);
  assert.equal(fly.calls.length,4);
  assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','DELETE','GET']);
  assert.ok(!fly.calls.some(x=>x.url.endsWith('/machines')));
