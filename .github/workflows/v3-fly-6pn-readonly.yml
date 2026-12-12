@@ -1,0 +1,63 @@
+name: V3 Fly 6PN read-only org plan OIDC preflight (NO Fly resources)
+
+on:
+  pull_request:
+    paths:
+      - 'ci/cloudflare/zephyr-v3-fly-controller.mjs'
+      - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
+      - 'ci/cloudflare/zephyr-v3-fly-6pn-readonly.test.mjs'
+      - 'scripts/v3-fly-6pn-readonly-capability.sh'
+      - '.github/workflows/v3-fly-6pn-readonly.yml'
+      - 'docs/v3-gh-fly-wireguard-research.md'
+  push:
+    branches: [main]
+    paths:
+      - 'ci/cloudflare/zephyr-v3-fly-controller.mjs'
+      - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
+      - 'ci/cloudflare/zephyr-v3-fly-6pn-readonly.test.mjs'
+      - 'scripts/v3-fly-6pn-readonly-capability.sh'
+      - '.github/workflows/v3-fly-6pn-readonly.yml'
+      - 'docs/v3-gh-fly-wireguard-research.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-fly-6pn-readonly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sourceguard:
+    name: 6PN read-only signed OIDC broker/controller and zero-write adversarial tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Node 6PN read-only negative tests plus existing original Fly source guards
+        run: |
+          set -euo pipefail
+          node --test ci/cloudflare/zephyr-v3-fly-6pn-readonly.test.mjs ci/cloudflare/zephyr-v3-fly-controller.test.mjs ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs ci/cloudflare/zephyr-v3-gh-fly-direct.test.mjs
+      - name: Shell syntax and forbid Fly secrets or mutations on this GH source-only route
+        run: |
+          set -euo pipefail
+          bash -n scripts/v3-fly-6pn-readonly-capability.sh
+          ! grep -Eq 'FLY_READONLY_TOKEN|FLY_API_TOKEN|FlyV1|allocateIpAddress|addWireGuardPeer|removeWireGuardPeer' scripts/v3-fly-6pn-readonly-capability.sh
+          test -f docs/v3-gh-fly-wireguard-research.md
+
+  actual-provider-read-only:
+    name: Original main-push GH VM reads fixed Fly personal paidPlan over private Zephyr broker (NO Fly mutations)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: sourceguard
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Live read-only Fly GraphQL personal-org plan signal through signed GitHub OIDC
+        run: bash scripts/v3-fly-6pn-readonly-capability.sh

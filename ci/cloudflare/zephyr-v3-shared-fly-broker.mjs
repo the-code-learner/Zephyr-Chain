@@ -58,13 +58,16 @@ async function verify(auth,fetcher,now){
     if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,decode(parts[2]),
       new TextEncoder().encode(parts[0]+'.'+parts[1])))return null;
     return {sha:claims.sha,run:String(claims.run_id),attempt:String(claims.run_attempt),
-      direct:claims.workflow_ref.endsWith('/v3-gh-fly-direct.yml@refs/heads/main')};
+      direct:claims.workflow_ref.endsWith('/v3-gh-fly-direct.yml@refs/heads/main'),
+      networkReadOnly:claims.workflow_ref.endsWith('/v3-fly-6pn-readonly.yml@refs/heads/main')};
   }catch{return null;}
 }
 function contextBody(x,c){
   if(!x||typeof x!=='object'||Array.isArray(x)||!SHA.test(x.sourceSHA||'')||
      !NONCE.test(x.nonce||'')||x.sourceSHA!==c.sha||x.runID!==c.run||
      x.runAttempt!==c.attempt)return false;
+  if(c.networkReadOnly===true)return x.mode==='6pn-readonly'&&
+    Object.keys(x).sort().join(',')==='mode,nonce,runAttempt,runID,sourceSHA';
   if(c.direct===true)return x.mode==='direct'&&typeof x.cert_b64==='string'&&typeof x.key_b64==='string'&&
     /^[A-Za-z0-9+/]+={0,2}$/.test(x.cert_b64)&&
     /^[A-Za-z0-9+/]+={0,2}$/.test(x.key_b64)&&
@@ -73,6 +76,7 @@ function contextBody(x,c){
   return x.mode===undefined&&x.cert_b64===undefined&&x.key_b64===undefined;
 }
 function allowedCommand(x,c){
+  if(c.networkReadOnly===true)return false;
   const base='/'+appName(c,x.nonce);
   const midBase=base+'/machines/';
   if(x.method==='POST'&&x.path===''){
@@ -276,6 +280,33 @@ async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
   // Never publish the assigned address, provider response or token.
   return {status:201,json:null};
 }
+// Fixed provider query: only the personal organization plan boolean.
+// No app inventory, org global/node ID, wireguard peer or token is returned.
+// Fly paidPlan does NOT by itself prove paid-v4 capacity or trial eligibility.
+const V3_6PN_READONLY_QUERY='query { organization(slug: "personal") { slug paidPlan } }';
+async function queryFly6PNOrgReadOnly(token,fetcher){
+  let r;
+  try{
+    r=await fetcher('https://api.fly.io/graphql',{
+      method:'POST',redirect:'manual',signal:AbortSignal.timeout(6000),
+      headers:{Authorization:token,Accept:'application/json','Content-Type':'application/json'},
+      body:JSON.stringify({query:V3_6PN_READONLY_QUERY})
+    });
+  }catch{return {status:503,kind:'ZEPHYR_V3_FLY_6PN_ORG_READ_UNVERIFIED'};}
+  if(r.redirected||r.status!==200)
+    return {status:503,kind:'ZEPHYR_V3_FLY_6PN_ORG_READ_UNVERIFIED'};
+  let packet;
+  try{packet=JSON.parse(await limited(r.body,4096));}
+  catch{return {status:503,kind:'ZEPHYR_V3_FLY_6PN_ORG_READ_UNVERIFIED'};}
+  if(!packet||typeof packet!=='object'||Array.isArray(packet)||
+     packet.errors!==undefined&&(!Array.isArray(packet.errors)||packet.errors.length!==0)||
+     packet.data?.organization?.slug!=='personal'||
+     typeof packet.data?.organization?.paidPlan!=='boolean')
+    return {status:503,kind:'ZEPHYR_V3_FLY_6PN_ORG_READ_UNVERIFIED'};
+  return {status:200,kind:'zephyr-v3-fly-6pn-org-readonly-v1',
+    fly_paid_plan_flag:packet.data.organization.paidPlan};
+}
+
 async function fly(token,fetcher,method,path,body){
   if(method==='POST'&&path.endsWith('/ip_assignments'))
     return allocateExactDirectFlyIPv4(token,fetcher,method,path,body);
@@ -298,7 +329,8 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
     if(!url.pathname.startsWith(PREFIX))return null; // CORTEX unchanged.
     if(url.search||url.hash||request.method!=='POST')return reply(404,'ZEPHYR_V3_BROKER_ROUTE_DENIED');
     action=url.pathname.slice(PREFIX.length);
-    if(action!=='capabilities'&&action!=='execute')return reply(404,'ZEPHYR_V3_BROKER_ROUTE_DENIED');
+    if(action!=='capabilities'&&action!=='execute'&&action!=='network-readonly')
+      return reply(404,'ZEPHYR_V3_BROKER_ROUTE_DENIED');
   }catch{return reply(404,'ZEPHYR_V3_BROKER_ROUTE_DENIED');}
   if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')
     return reply(415,'ZEPHYR_V3_BROKER_JSON_ONLY');
@@ -312,6 +344,18 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
      !env.FLY_READONLY_TOKEN.startsWith('FlyV1 fm2_')||
      env.FLY_READONLY_TOKEN.length<30||env.FLY_READONLY_TOKEN.length>2048)
     return reply(503,'ZEPHYR_V3_BROKER_EXISTING_FLY_CREDENTIAL_UNAVAILABLE');
+  if(c.networkReadOnly===true){
+    if(action!=='network-readonly')return reply(403,'ZEPHYR_V3_BROKER_READ_ONLY_ACTION_REFUSED');
+    if(Object.keys(body).sort().join(',')!=='mode,nonce,runAttempt,runID,sourceSHA')
+      return reply(403,'ZEPHYR_V3_BROKER_READ_ONLY_CONTEXT_REFUSED');
+    const result=await queryFly6PNOrgReadOnly(env.FLY_READONLY_TOKEN,fetcher);
+    if(result.status!==200)return reply(503,result.kind);
+    return reply(200,result.kind,{
+      sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt,
+      fly_paid_plan_flag:result.fly_paid_plan_flag,fly_resources_created:false
+    });
+  }
+  if(action==='network-readonly')return reply(403,'ZEPHYR_V3_BROKER_READ_ONLY_ACTION_REFUSED');
   if(action==='capabilities'){
     if(Object.keys(body).sort().join(',')!==(c.direct===true?
       'cert_b64,key_b64,mode,nonce,runAttempt,runID,sourceSHA':'nonce,runAttempt,runID,sourceSHA'))

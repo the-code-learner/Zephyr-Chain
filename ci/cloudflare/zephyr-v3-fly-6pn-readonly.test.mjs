@@ -1,0 +1,171 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
+import {handle as controller,claimsAllowed} from './zephyr-v3-fly-controller.mjs';
+import {handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
+if(!globalThis.crypto)globalThis.crypto=webcrypto;
+
+const repo='the-code-learner/Zephyr-Chain';
+const workflow=repo+'/.github/workflows/v3-fly-6pn-readonly.yml@refs/heads/main';
+const base='https://controller.example/_zephyr/v3/fly/v1/';
+const shared='https://private-broker.invalid/_zephyr/v3/fly/v1/';
+const jwks='https://token.actions.githubusercontent.com/.well-known/jwks';
+const provider='https://api.fly.io/graphql';
+const query='query { organization(slug: "personal") { slug paidPlan } }';
+const sha='a'.repeat(40),nonce='5'.repeat(32),token='FlyV1 fm2_'+'k'.repeat(70);
+const kp=generateKeyPairSync('rsa',{modulusLength:2048});
+const pub={...kp.publicKey.export({format:'jwk'}),kid:'read-only-test',use:'sig',alg:'RS256'};
+const now=()=>Math.floor(Date.now()/1000);
+const b64=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+function claims(){return {
+  iss:'https://token.actions.githubusercontent.com',aud:'zephyr-v3-fly-source-smoke-v1',
+  repository:repo,repository_id:'1014484821',repository_owner_id:'142033899',
+  repository_visibility:'public',runner_environment:'github-hosted',
+  workflow_ref:workflow,ref:'refs/heads/main',event_name:'push',
+  sub:'repo:'+repo+':ref:refs/heads/main',sha,
+  run_id:'987654321',run_attempt:'1',iat:now(),nbf:now()-1,exp:now()+600
+};}
+function jwt(c=claims(),privateKey=kp.privateKey){
+  const msg=b64({alg:'RS256',kid:pub.kid})+'.'+b64(c);
+  return msg+'.'+sign('RSA-SHA256',Buffer.from(msg),privateKey).toString('base64url');
+}
+const context=()=>({mode:'6pn-readonly',sourceSHA:sha,runID:'987654321',runAttempt:'1',nonce});
+function post(path,body=context(),auth=jwt()){
+  return new Request(base+path,{method:'POST',
+    headers:{authorization:'Bearer '+auth,'content-type':'application/json'},
+    body:JSON.stringify(body)});
+}
+const json=(o,status=200)=>new Response(JSON.stringify(o),{status,headers:{'content-type':'application/json'}});
+function mock({paidPlan=true,providerResponse=null,providerStatus=200,tokenPresent=true}={}){
+  const calls=[];
+  const fly=async(url,opt)=>{
+    if(url===jwks)return json({keys:[pub]});
+    calls.push({url,method:opt.method,query:opt.body,headers:opt.headers});
+    assert.equal(url,provider);
+    assert.equal(opt.method,'POST');
+    assert.equal(opt.redirect,'manual');
+    assert.equal(opt.headers.Authorization,token);
+    assert.equal(opt.headers['Content-Type'],'application/json');
+    assert.equal(opt.body,JSON.stringify({query}));
+    const body=providerResponse===null?{data:{organization:{slug:'personal',paidPlan}}}:providerResponse;
+    return typeof body==='string'?new Response(body,{status:providerStatus}):json(body,providerStatus);
+  };
+  const sharedEnv={FLY_READONLY_TOKEN:tokenPresent?token:undefined};
+  const env={FLY_SHARED_INTERNAL:{fetch:r=>handleZephyrV3FlyBroker(r,sharedEnv,{fetcher:fly})}};
+  const run=r=>controller(r,env,{fetcher:fly});
+  const broker=(action,body=context(),auth=jwt())=>
+    handleZephyrV3FlyBroker(new Request(shared+action,{method:'POST',
+      headers:{authorization:'Bearer '+auth,'content-type':'application/json'},
+      body:JSON.stringify(body)}),sharedEnv,{fetcher:fly});
+  return {calls,env,run,broker};
+}
+
+test('exact signed protected main push can read ONLY Fly personal paidPlan, never create resources',async()=>{
+  for(const plan of [true,false]){
+    const x=mock({paidPlan:plan});
+    const response=await x.run(post('network-readonly'));
+    assert.equal(response.status,200);
+    const out=await response.json();
+    assert.equal(out.state,'ZEPHYR_V3_FLY_6PN_ORG_READ_ONLY_VERIFIED');
+    assert.equal(out.fly_paid_plan_flag,plan);
+    assert.equal(out.fly_account_is_in_trial_verified,false);
+    assert.equal(out.fly_dedicated_ipv4_permission_verified,false);
+    assert.equal(out.custom_6pn_permission_verified,false);
+    assert.equal(out.fly_resources_created,false);
+    assert.equal(out.mainnet_authorized,false);
+    assert.equal(out.executed_bft_finality_verified,false);
+    assert.deepEqual(x.calls.map(c=>c.method),['POST']);
+    assert.equal(x.calls[0].query,JSON.stringify({query}));
+    assert.equal(JSON.stringify(out).includes('fm2_'),false);
+    assert.equal(JSON.stringify(out).includes('organizationId'),false);
+  }
+});
+test('read-only OIDC identity cannot be upgraded to create/status/cleanup/capabilities',async()=>{
+  const x=mock();
+  for(const action of ['start','status','cleanup','backend-capability']){
+    const r=await x.run(post(action));
+    assert.equal(r.status,403,action);
+    const p=await r.json();assert.equal(p.mainnet_authorized,false);
+  }
+  for(const action of ['execute','capabilities']){
+    const r=await x.broker(action);
+    assert.equal(r.status,403,action);
+  }
+  assert.equal(x.calls.length,0);
+});
+test('read-only OIDC refuses PR, other workflow, arbitrary refs, forged RSA, stale JWT',async()=>{
+  const cases=[
+    {event_name:'workflow_dispatch'}, {event_name:'pull_request'},
+    {workflow_ref:repo+'/.github/workflows/v3-gh-fly-direct.yml@refs/heads/main'},
+    {workflow_ref:repo+'/.github/workflows/v3-fly-machine-source.yml@refs/heads/main'},
+    {workflow_ref:repo+'/.github/workflows/v3-fly-6pn-readonly.yml@refs/heads/evil'},
+    {ref:'refs/heads/evil'}, {repository:'the-code-learner/CORTEX'},
+    {repository_id:'x'}, {repository_owner_id:'x'}, {runner_environment:'self-hosted'},
+    {exp:now()-1}, {sub:'repo:'+repo+':pull_request'}
+  ];
+  for(const bad of cases){
+    const c={...claims(),...bad};
+    if(bad.workflow_ref?.includes('gh-fly-direct')||bad.workflow_ref?.includes('machine-source')){
+      assert.equal(claimsAllowed(c,now()),false);
+    }
+    const x=mock();
+    assert.equal((await x.run(post('network-readonly',context(),jwt(c)))).status,401,JSON.stringify(bad));
+    assert.equal(x.calls.length,0);
+  }
+  const x=mock();
+  const evil=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey;
+  assert.equal((await x.run(post('network-readonly',context(),jwt(claims(),evil)))).status,401);
+  assert.equal(x.calls.length,0);
+});
+test('no custom GraphQL input, arbitrary network, peer, mutation or extra context can reach Fly',async()=>{
+  const x=mock();
+  const cases=[
+    {mode:'direct'},
+    {mode:'6pn-readonly',query:'mutation {addWireGuardPeer}'},
+    {mode:'6pn-readonly',network:'cortex-default'},
+    {mode:'6pn-readonly',org_slug:'another'},
+    {mode:'6pn-readonly',nonce:'bad'},
+    {mode:'6pn-readonly',sourceSHA:'b'.repeat(40)},
+    {mode:'6pn-readonly',runAttempt:'2'},
+    {mode:'6pn-readonly',runID:'123'}
+  ];
+  for(const item of cases){
+    const body={...context(),...item};
+    assert.equal((await x.run(post('network-readonly',body))).status,400,JSON.stringify(item));
+    assert.equal((await x.broker('network-readonly',body)).status,403,JSON.stringify(item));
+  }
+  assert.equal(x.calls.length,0);
+});
+test('provider refusal, errors, bad org, bad paidPlan and arbitrary response fail closed',async()=>{
+  const cases=[
+    {providerResponse:'BROKEN'},
+    {providerResponse:{errors:[{message:'Billing account 1234 private token'}]}},
+    {providerResponse:{data:{organization:{slug:'other',paidPlan:true}}}},
+    {providerResponse:{data:{organization:{slug:'personal',paidPlan:'true'}}}},
+    {providerResponse:{data:{organization:null}}},
+    {providerResponse:{data:{organization:{slug:'personal'}}}},
+    {providerResponse:{data:{organization:{slug:'personal',paidPlan:false}},errors:[{message:'private'}]}},
+    {providerResponse:{data:{organization:{slug:'personal',paidPlan:true}}},providerStatus:401},
+    {providerResponse:'x'.repeat(6000)}
+  ];
+  for(const cfg of cases){
+    const x=mock(cfg);
+    const response=await x.run(post('network-readonly'));
+    assert.equal(response.status,503,JSON.stringify(cfg).slice(0,80));
+    const out=JSON.stringify(await response.json());
+    assert.equal(out.includes('Billing account'),false);
+    assert.equal(out.includes('FlyV1'),false);
+    assert.equal(out.includes('paidPlan'),false);
+    assert.equal(x.calls.length,1);
+  }
+});
+test('missing private Fly binding/credential cannot probe provider or return inferred paid flag',async()=>{
+  const x=mock({tokenPresent:false});
+  assert.equal((await x.run(post('network-readonly'))).status,503);
+  assert.equal(x.calls.length,0);
+  const y=mock();
+  const noBinding=await controller(post('network-readonly'),{},{fetcher:async url=>{
+    assert.equal(url,jwks);return json({keys:[pub]});
+  }});
+  assert.equal(noBinding.status,503);
+});

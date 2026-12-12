@@ -121,3 +121,51 @@ even if it needs no dedicated IPv4, and requires advance operator notice.
 
 **Future production is V3 only. CORTEX and V2 production are untouched.
 MAINNET NO-GO.**
+
+## 13 December 2026 — signed, zero-resource Fly organization read-only preflight
+
+Source work adds `v3-fly-6pn-readonly.yml`, with two deliberately separate jobs:
+a PR/push **sourceguard**, and an original GitHub-hosted-runner **main-push
+read-only provider query** requiring signed GitHub OIDC. Neither job can
+provision any Fly IP, VPN peer, application or Machine.
+
+The isolated Zephyr controller accepts a new GitHub workflow identity **only**
+for `event_name=push` on protected `main`, exact repository IDs and
+`v3-fly-6pn-readonly.yml@refs/heads/main`, with one new
+`network-readonly` action. It forbids that identity on all existing
+`start`, `status`, `cleanup`, `backend-capability` and Fly proxy
+actions. Existing paid workflows retain their original
+`workflow_dispatch` gating. It never writes the D1 job table.
+
+The unchanged-secret **private shared broker** independently checks the
+same signed JWT and requires the strict source/run/attempt/nonce context.
+Its only Fly call on this route is this fixed read-only GraphQL query:
+
+```graphql
+query { organization(slug: "personal") { slug paidPlan } }
+```
+
+All response content is bounded to 4 KiB, redirects and malformed/partial
+schema responses fail closed. Only a Boolean `fly_paid_plan_flag` and
+strict source-only/no-resource flags reach the GitHub runner. The organization
+node ID, app inventory, provider errors, private credential and arbitrary
+Fly response bodies never leave the existing private Worker.
+
+**Interpretation:** `paidPlan` is one Fly-provided organization-level
+field. Even a value of `true` is **not** proof of dedicated public IPv4
+authorization or a guarantee that `addWireGuardPeer`/custom 6PN is
+permitted. A value of `false` does **not** authorize bypassing billing
+restrictions or using CORTEX. A provider GraphQL error is NO-GO, not a
+reason to repeat mutating operations.
+
+**Deployment ordering:** the source-only GH PR tests must succeed first;
+the updated additive Postmaster module and isolated Zephyr controller need
+exact-source, binding-preserving staged deployments **before** the new
+protected-main push triggers the read-only workflow. Merely merging source
+without deploying these private Workers is not a valid live probe.
+
+No Fly resource mutation, public IP, WireGuard peering, Machine or PQ
+handshake is part of this phase. The next phase must separately prove
+Zephyr-only 6PN app isolation, **real** WireGuard peer create+independent
+revocation, UDP tunnel reachability and original V3 inner TLS/ML-DSA.
+CORTEX unchanged. **MAINNET NO-GO.**
