@@ -126,8 +126,8 @@ async function fly(env,authorization,claims,nonce,method,path,body){
       (method==='POST'&&path===allowedBase+'/machines')||
       (method==='GET'&&path===allowedBase)||
       (method==='DELETE'&&path===allowedBase+'?force=true')||
-      (method==='GET'&&/^\\/[a-z0-9-]+\\/machines\\/[a-f0-9]{10,36}$/.test(path)&&
-        path.startsWith(allowedBase+'/machines/'))))
+      (method==='GET'&&path.startsWith(allowedBase+'/machines/')&&
+        /^[a-f0-9]{10,36}$/.test(path.slice((allowedBase+'/machines/').length))))
     return {status:null,json:null};
   const command={sourceSHA:claims.sha,runID:claims.run,runAttempt:claims.attempt,
     nonce,method,path,body:body===undefined?null:body};
