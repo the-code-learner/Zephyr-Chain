@@ -67,6 +67,7 @@ jobs:
         with:
           script: |
             const { owner, repo } = context.repo;
+            const expectedHead = context.payload.pull_request?.head?.sha ?? process.env.GITHUB_SHA;
             const wanted = 'v3-gh-live-polka';
             for (let attempt = 0; attempt < 110; attempt++) {
               const { data } = await github.rest.actions.listWorkflowRunArtifacts({
@@ -75,7 +76,7 @@ jobs:
               const found = data.artifacts.filter(a =>
                 a.name === wanted && !a.expired &&
                 a.workflow_run?.id === context.runId &&
-                a.workflow_run?.head_sha === process.env.GITHUB_SHA
+                a.workflow_run?.head_sha === expectedHead
               );
               if (found.length === 1) {
                 core.setOutput('artifact-id', String(found[0].id));
@@ -141,6 +142,7 @@ jobs:
         with:
           script: |
             const { owner, repo } = context.repo;
+            const expectedHead = context.payload.pull_request?.head?.sha ?? process.env.GITHUB_SHA;
             const names = [0, 1, 2, 3].map(i => 'v3-gh-live-prevote-' + i);
             for (let attempt = 0; attempt < 110; attempt++) {
               const { data } = await github.rest.actions.listWorkflowRunArtifacts({
@@ -151,7 +153,7 @@ jobs:
                 const matching = data.artifacts.filter(a =>
                   a.name === name && !a.expired &&
                   a.workflow_run?.id === context.runId &&
-                  a.workflow_run?.head_sha === process.env.GITHUB_SHA
+                  a.workflow_run?.head_sha === expectedHead
                 );
                 if (matching.length > 1) throw Error('duplicate original VM artifact');
                 if (matching.length !== 1) break;
