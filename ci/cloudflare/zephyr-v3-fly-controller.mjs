@@ -18,6 +18,23 @@ function reply(status,state,extra={}){
     direct_peer_hybrid_tls_verified:false,executed_bft_finality_verified:false,
     mainnet_authorized:false,...extra}),{status,headers});
 }
+async function limitedBodyText(stream,maxBytes){
+  if(!stream)throw Error('BODY_MISSING');
+  const chunks=[];let total=0;
+  const reader=stream.getReader();
+  try{
+    while(true){
+      const next=await reader.read();
+      if(next.done)break;
+      total+=next.value.byteLength;
+      if(total>maxBytes)throw Error('BODY_LIMIT_EXCEEDED');
+      chunks.push(next.value);
+    }
+  }catch(e){try{await reader.cancel();}catch{}throw e;}
+  const bytes=new Uint8Array(total);let offset=0;
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+  return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+}
 function b64(part) {
   if(typeof part!=='string'||part.length>14000||!/^[A-Za-z0-9_-]+$/.test(part)) throw Error('untrusted JWT');
   const raw=atob(part.replace(/-/g,'+').replace(/_/g,'/'));
@@ -51,8 +68,8 @@ async function authenticate(header,fetcher,now){
     const r=await fetcher(JWKS,{method:'GET',redirect:'manual',
       signal:AbortSignal.timeout(6000),headers:{Accept:'application/json'}});
     if(r.status!==200||r.redirected)return null;
-    const raw=await r.text();
-    if(raw.length<2||raw.length>65536)return null;
+    const raw=await limitedBodyText(r.body,65536);
+    if(raw.length<2)return null;
     const keys=JSON.parse(raw).keys;
     if(!Array.isArray(keys)||keys.length>30)return null;
     const matches=keys.filter(k=>k.kid===head.kid&&k.kty==='RSA'&&
@@ -107,8 +124,8 @@ async function fly(token,fetcher,method,path,body){
   let json=null;
   if(r.status>=200&&r.status<300){
     try{
-      const data=await r.text();
-      if(data.length<=65536&&data.length>0)json=JSON.parse(data);
+      const data=await limitedBodyText(r.body,65536);
+      if(data.length>0)json=JSON.parse(data);
     }catch{}
   }
   return {status:r.status,json};
@@ -170,9 +187,13 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
     return reply(413,'ZEPHYR_V3_FLY_BODY_TOO_LARGE');
   let o;
   try{
-    const raw=await request.text();
-    if(raw.length>1024)o=null;else o=JSON.parse(raw);
-  }catch{}
+    const raw=await limitedBodyText(request.body,1024);
+    o=JSON.parse(raw);
+  }catch(e){
+    return String(e?.message)==='BODY_LIMIT_EXCEEDED'?
+      reply(413,'ZEPHYR_V3_FLY_BODY_TOO_LARGE'):
+      reply(400,'ZEPHYR_V3_FLY_BAD_SOURCE_CONTEXT');
+  }
   if(!inputAllowed(o,c))return reply(400,'ZEPHYR_V3_FLY_BAD_SOURCE_CONTEXT');
   // No fallback to shared Postmaster/CORTEX Worker, V2 gateway or GH secrets.
   if(typeof env?.FLY_V3_TOKEN!=='string'||!env.FLY_V3_TOKEN.startsWith('FlyV1 fm2_')||
