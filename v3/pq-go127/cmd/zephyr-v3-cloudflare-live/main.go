@@ -36,11 +36,11 @@ const (
 )
 
 var (
-	errLiveHTTPS  = errors.New("V3 research live public transport refused insecure, unscoped or malformed data")
-	errNotYet     = errors.New("V3 public message has not been published")
-	jwtShape      = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$`)
-	shaShape      = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	numericShape  = regexp.MustCompile(`^[1-9][0-9]*$`)
+	errLiveHTTPS = errors.New("V3 research live public transport refused insecure, unscoped or malformed data")
+	errNotYet    = errors.New("V3 public message has not been published")
+	jwtShape     = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$`)
+	shaShape     = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	numericShape = regexp.MustCompile(`^[1-9][0-9]*$`)
 )
 
 type identity struct {
@@ -60,21 +60,21 @@ type publicRequest struct {
 }
 
 type publicReply struct {
-	State                      string `json:"state"`
-	Commit                     string `json:"commit_sha"`
-	RunID                      string `json:"github_run_id"`
-	Attempt                    string `json:"github_attempt"`
-	Phase                      string `json:"phase"`
-	Slot                       int    `json:"slot"`
-	PayloadB64                 string `json:"payload_b64"`
-	PayloadDigest              string `json:"payload_sha256_hex"`
-	VerifiedMLDSAByWorker      bool   `json:"verified_ml_dsa_by_worker"`
-	MainnetAuthorized          bool   `json:"mainnet_authorized"`
-	ExecutedBFTFinality        bool   `json:"executed_bft_finality_verified"`
-	DirectPeerHybridTLS        bool   `json:"direct_peer_hybrid_tls_verified"`
-	IndependentOperators       bool   `json:"independent_provider_operators_verified"`
-	NonrollbackableCustody      bool   `json:"globally_nonrollbackable_signing_custody"`
-	DurablePublicStorage       bool   `json:"durable_public_message_storage"`
+	State                  string `json:"state"`
+	Commit                 string `json:"commit_sha"`
+	RunID                  string `json:"github_run_id"`
+	Attempt                string `json:"github_attempt"`
+	Phase                  string `json:"phase"`
+	Slot                   int    `json:"slot"`
+	PayloadB64             string `json:"payload_b64"`
+	PayloadDigest          string `json:"payload_sha256_hex"`
+	VerifiedMLDSAByWorker  bool   `json:"verified_ml_dsa_by_worker"`
+	MainnetAuthorized      bool   `json:"mainnet_authorized"`
+	ExecutedBFTFinality    bool   `json:"executed_bft_finality_verified"`
+	DirectPeerHybridTLS    bool   `json:"direct_peer_hybrid_tls_verified"`
+	IndependentOperators   bool   `json:"independent_provider_operators_verified"`
+	NonrollbackableCustody bool   `json:"globally_nonrollbackable_signing_custody"`
+	DurablePublicStorage   bool   `json:"durable_public_message_storage"`
 }
 
 func (id identity) valid() bool {
@@ -140,20 +140,20 @@ func completedHybridConnection(cs tls.ConnectionState) error {
 
 func newPublicClient() *http.Client {
 	c := &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		MaxVersion: tls.VersionTLS13,
-		ServerName: liveHost,
-		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
-		NextProtos: []string{"http/1.1"},
+		MinVersion:         tls.VersionTLS13,
+		MaxVersion:         tls.VersionTLS13,
+		ServerName:         liveHost,
+		CurvePreferences:   []tls.CurveID{tls.X25519MLKEM768},
+		NextProtos:         []string{"http/1.1"},
 		ClientSessionCache: nil,
-		VerifyConnection: verifiedHybridConnection,
+		VerifyConnection:   verifiedHybridConnection,
 	}
 	tr := &http.Transport{
-		TLSClientConfig: c,
+		TLSClientConfig:   c,
 		ForceAttemptHTTP2: false,
 		DisableKeepAlives: true,
-		MaxConnsPerHost: 1,
-		Proxy: nil,
+		MaxConnsPerHost:   1,
+		Proxy:             nil,
 	}
 	return &http.Client{
 		Timeout: 28 * time.Second, Transport: tr,
