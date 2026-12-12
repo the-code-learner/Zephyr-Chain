@@ -64,6 +64,9 @@ type runnerReport struct {
 	DistinctEphemeralMLDSAKeys int      `json:"distinct_ephemeral_ml_dsa_keys"`
 	QuorumRosterRoot           string   `json:"self_assembled_roster_root_hex"`
 	PrevoteQCDigest            string   `json:"three_of_four_prevote_qc_sha256_hex"`
+	PrecommitQCDigest          string   `json:"three_of_four_precommit_qc_sha256_hex,omitempty"`
+	ThreeOfFourTwoPhaseVerified bool    `json:"three_of_four_two_phase_signatures_verified,omitempty"`
+	TwoOfFourPrecommitRejected bool    `json:"two_of_four_precommit_signatures_rejected,omitempty"`
 	ReportedBootIDs            []string `json:"reported_boot_ids"`
 	ThreeOfFourVerified        bool     `json:"three_of_four_real_prevote_signatures_verified"`
 	TwoOfFourRejected          bool     `json:"two_of_four_prevote_signatures_rejected"`
@@ -308,6 +311,8 @@ func run(args []string, out, stderr io.Writer) int {
 	slot := flags.Int("slot", -1, "unique GitHub matrix slot, emit only")
 	path := flags.String("out", "", "output public-only JSON receipt or report")
 	dir := flags.String("dir", "", "input directory of four public JSON receipts, verify only")
+	phaseOut := flags.String("phase-out", "", "additional public-only signed PRECOMMIT ZPQ3 file, emit only")
+	phaseDir := flags.String("phase-dir", "", "directory of four public PRECOMMIT files, verify only")
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *path == "" {
 		fmt.Fprintln(stderr, "refused: invalid explicit source/run/evidence arguments")
 		return 2
@@ -321,7 +326,7 @@ func run(args []string, out, stderr io.Writer) int {
 	case "emit":
 		// Trust only GitHub-hosted CI env as a test precondition. None of
 		// these env values constitutes independent hardware attestation.
-		if *dir != "" || *slot < 0 || *slot > 3 ||
+		if *dir != "" || *phaseDir != "" || *slot < 0 || *slot > 3 ||
 			os.Getenv("GITHUB_ACTIONS") != "true" ||
 			os.Getenv("RUNNER_OS") != "Linux" ||
 			os.Getenv("GITHUB_SHA") != c.Commit ||
@@ -346,10 +351,14 @@ func run(args []string, out, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "refused: cannot emit public-only signed CI receipt")
 			return 2
 		}
-		fmt.Fprintf(out, "V3 disposable GH runner slot %d signed a PREVOTE; not finality\n", *slot)
+		if *phaseOut != "" && writeIndependentPrecommit(*phaseOut, key, c) != nil {
+			fmt.Fprintln(stderr, "refused: cannot emit public-only signed PRECOMMIT phase")
+			return 2
+		}
+		fmt.Fprintf(out, "V3 disposable GH runner slot %d signed public phase evidence; not finality\n", *slot)
 		return 0
 	case "verify":
-		if *dir == "" || *slot != -1 {
+		if *dir == "" || *slot != -1 || *phaseOut != "" {
 			fmt.Fprintln(stderr, "refused: expected four separate public runner receipt paths")
 			return 2
 		}
@@ -375,6 +384,13 @@ func run(args []string, out, stderr io.Writer) int {
 			}
 		}
 		report, err := verifyReceipts(c, receipts)
+		if err == nil && *phaseDir != "" {
+			var precommit [][]byte
+			precommit, err = readIndependentPrecommit(*phaseDir)
+			if err == nil {
+				report, err = verifyIndependentTwoPhaseRunnerProof(c, receipts, precommit)
+			}
+		}
 		if err != nil || writeJSON(*path, report) != nil {
 			fmt.Fprintln(stderr, "refused: unproven host uniqueness, signed challenge or quorum")
 			return 2
