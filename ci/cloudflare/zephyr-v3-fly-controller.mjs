@@ -122,13 +122,14 @@ async function fly(env,authorization,claims,nonce,method,path,body){
   // This is NOT a generic HTTP/Fly proxy. The shared broker independently
   // checks OIDC, deterministic V3 app ownership and exact machine command.
   const allowedBase='/'+appName(claims,nonce);
-  if(!((method==='POST'&&path==='')||
-      (method==='POST'&&path===allowedBase+'/machines')||
-      (method==='GET'&&path===allowedBase)||
-      (method==='DELETE'&&path===allowedBase+'?force=true')||
-      (method==='GET'&&path.startsWith(allowedBase+'/machines/')&&
-        /^[a-f0-9]{10,36}$/.test(path.slice((allowedBase+'/machines/').length))))
-    return {status:null,json:null};
+  const midPrefix=allowedBase+'/machines/';
+  const permitted=(method==='POST'&&path==='')||
+    (method==='POST'&&path===midPrefix.slice(0,-1))||
+    (method==='GET'&&path===allowedBase)||
+    (method==='DELETE'&&path===allowedBase+'?force=true')||
+    (method==='GET'&&path.startsWith(midPrefix)&&
+      MID.test(path.slice(midPrefix.length)));
+  if(!permitted)return {status:null,json:null};
   const command={sourceSHA:claims.sha,runID:claims.run,runAttempt:claims.attempt,
     nonce,method,path,body:body===undefined?null:body};
   try{
