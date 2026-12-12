@@ -138,6 +138,28 @@ case "$mode" in
       .direct_peer_hybrid_tls_verified==false and
       .independent_provider_operators_verified==false' \
       "$GITHUB_WORKSPACE/report/v3-live-cloudflare-conditional-phase.json"
+    # Genuine adversarial WAN write on a PREVIOUSLY STORED slot, using a
+    # fresh valid same-source GitHub OIDC token. The relay MUST return
+    # immutable HTTP 409; a mismatched JWT/TLS/404 is NOT a passed test.
+    original="$RUNNER_TEMP/v3-original-public-prevote-0.json"
+    mv -- "$GITHUB_WORKSPACE/public/validator-0.json" "$original"
+    jq '.linux_boot_id="ffffffff-ffff-ffff-ffff-ffffffffffff"' "$original" \
+      > "$GITHUB_WORKSPACE/public/validator-0.json"
+    new_token
+    status=0
+    printf '%s' "$jwt" | "$courier" -action post -phase prevote -slot 0 \
+      "${common[@]}" -in "$GITHUB_WORKSPACE/public/validator-0.json" || status=$?
+    [[ "$status" == 4 ]] || {
+      echo 'CRITICAL: live D1 immutable signed PREVOTE overwrite was not authentically refused with 409' >&2
+      exit 1
+    }
+    rm -f -- "$GITHUB_WORKSPACE/public/validator-0.json"
+    poll prevote 0
+    cmp -s -- "$original" "$GITHUB_WORKSPACE/public/validator-0.json" || {
+      echo 'CRITICAL: D1 original ML-DSA PREVOTE changed after attempted equivocation' >&2
+      exit 1
+    }
+    echo 'PASS: REAL WAN D1 duplicate slot 409 refusal; authenticated GET proves original signed bytes unchanged.'
     echo 'V3 LIVE CLOUDFLARE SOURCE LAB VERIFIED: 4 GH original VM keys, real independent polka, 3/4 phase QCs and 4 signed QC witnesses. NO mainnet.'
     ;;
 esac
