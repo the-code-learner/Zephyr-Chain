@@ -1,0 +1,155 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
+import {handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
+import {appName,machinePayload} from './zephyr-v3-fly-controller.mjs';
+if(!globalThis.crypto)globalThis.crypto=webcrypto;
+const pair=generateKeyPairSync('rsa',{modulusLength:2048});
+const pub=pair.publicKey.export({format:'jwk'});
+const key={...pub,kid:'broker-rsa-key-1',use:'sig',alg:'RS256'};
+const ts=Math.floor(Date.now()/1000),sha='b'.repeat(40),nonce='e'.repeat(32);
+const repo='the-code-learner/Zephyr-Chain';
+const c={iss:'https://token.actions.githubusercontent.com',
+ aud:'zephyr-v3-fly-source-smoke-v1',repository:repo,repository_id:'1014484821',
+ repository_owner_id:'142033899',repository_visibility:'public',runner_environment:'github-hosted',
+ workflow_ref:repo+'/.github/workflows/v3-fly-machine-source.yml@refs/heads/main',
+ ref:'refs/heads/main',event_name:'workflow_dispatch',
+ sub:'repo:'+repo+':ref:refs/heads/main',sha,run_id:'4567891',run_attempt:'1',
+ iat:ts,nbf:ts-1,exp:ts+600};
+const context={sourceSHA:sha,runID:c.run_id,runAttempt:c.run_attempt,nonce};
+const b64=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
+function jwt(claims=c,priv=pair.privateKey){
+ const payload=b64({alg:'RS256',kid:key.kid})+'.'+b64(claims);
+ return payload+'.'+sign('RSA-SHA256',Buffer.from(payload),priv).toString('base64url');
+}
+const base='https://postmaster-private.invalid/_zephyr/v3/fly/v1/';
+const reply=(obj,status=200)=>new Response(JSON.stringify(obj),{status,headers:{'content-type':'application/json'}});
+function request(path,obj=context,auth=jwt()){
+ return new Request(base+path,{method:'POST',
+  headers:{authorization:'Bearer '+auth,'content-type':'application/json'},body:JSON.stringify(obj)});
+}
+function backend(){
+ const calls=[];
+ const fetcher=async(url,init)=>{
+  if(url==='https://token.actions.githubusercontent.com/.well-known/jwks')return reply({keys:[key]});
+  calls.push({url,method:init.method,headers:init.headers,
+    data:init.body?JSON.parse(init.body):null});
+  if(url==='https://api.machines.dev/v1/apps'&&init.method==='POST')return reply({},201);
+  if(url.endsWith('/machines')&&init.method==='POST')return reply({id:'1234567890abcdef'},201);
+  if(url.endsWith('/machines/1234567890abcdef')&&init.method==='GET'){
+   const vm=machinePayload(sha);
+   return reply({id:'1234567890abcdef',name:vm.name,region:vm.region,
+    state:'stopped',config:vm.config,
+    events:[{request:{exit_event:{exit_code:0}}}],
+    exposedFlyInternalSecret:'must-not-cross-worker'},200);
+  }
+  if(url.endsWith('?force=true')&&init.method==='DELETE')return reply({},202);
+  return reply({},404);
+ };
+ return {fetcher,calls};
+}
+const token='FlyV1 fm2_'+'a'.repeat(60);
+
+test('unrelated CORTEX routes remain completely outside the broker',async()=>{
+ const b=backend();
+ const result=await handleZephyrV3FlyBroker(new Request('https://cortex.invalid/api/mail/health'),
+   {FLY_READONLY_TOKEN:token},{fetcher:b.fetcher});
+ assert.equal(result,null);
+ assert.equal(b.calls.length,0);
+});
+test('independent verified GitHub OIDC required, V2 workflow and unrelated claims rejected',async()=>{
+ const b=backend(),env={FLY_READONLY_TOKEN:token};
+ for(const altered of [
+  {aud:'zephyr-v2-fly-mixed-worker-v1'},
+  {workflow_ref:repo+'/.github/workflows/v2-mixed-gh-fly-live.yml@refs/heads/main'},
+  {repository_id:'0'},{ref:'refs/heads/v2'},{event_name:'pull_request'},{exp:ts-5}
+ ]){
+  const res=await handleZephyrV3FlyBroker(request('capabilities',context,jwt({...c,...altered})),
+    env,{fetcher:b.fetcher});
+  assert.equal(res.status,401);
+ }
+ const otherPriv=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey;
+ const forged=await handleZephyrV3FlyBroker(request('capabilities',context,jwt(c,otherPriv)),
+   env,{fetcher:b.fetcher});
+ assert.equal(forged.status,401);
+ assert.equal(b.calls.length,0);
+});
+test('existing secret stays only in Postmaster; V3 capability is run-bound',async()=>{
+ const b=backend(),env={FLY_READONLY_TOKEN:token};
+ const r=await handleZephyrV3FlyBroker(request('capabilities'),env,{fetcher:b.fetcher});
+ assert.equal(r.status,200);
+ const result=await r.json();
+ assert.equal(result.kind,'zephyr-v3-fly-existing-token-broker-v1');
+ assert.equal(result.sourceSHA,sha);
+ assert.equal(result.runID,'4567891');
+ assert.equal(result.v3_source_smoke,true);
+ assert.equal(result.fly_api_proxy_ready,true);
+ assert.equal(result.mainnetAuthorized,false);
+ assert.equal(JSON.stringify(result).includes(token),false);
+ assert.equal(b.calls.length,0);
+ const missing=await handleZephyrV3FlyBroker(request('capabilities'),{}, {fetcher:b.fetcher});
+ assert.equal(missing.status,503);
+ assert.equal(b.calls.length,0);
+});
+test('exact source-only V3 Fly actions forward to existing credential without leaking token',async()=>{
+ const b=backend(),env={FLY_READONLY_TOKEN:token},name=appName({run:c.run_id},nonce);
+ const command={...context,method:'POST',path:'',body:{name,org_slug:'personal'}};
+ const a=await handleZephyrV3FlyBroker(request('execute',command),env,{fetcher:b.fetcher});
+ assert.equal(a.status,200);
+ let p=await a.json();
+ assert.equal(p.kind,'zephyr-v3-fly-existing-token-broker-result-v1');
+ assert.equal(p.fly_http_status,201);
+ const vm=machinePayload(sha);
+ const machine=await handleZephyrV3FlyBroker(request('execute',
+  {...context,method:'POST',path:'/'+name+'/machines',body:vm}),env,{fetcher:b.fetcher});
+ p=await machine.json();
+ assert.equal(p.fly_result.id,'1234567890abcdef');
+ const status=await handleZephyrV3FlyBroker(request('execute',
+  {...context,method:'GET',path:'/'+name+'/machines/1234567890abcdef',body:null}),
+   env,{fetcher:b.fetcher});
+ p=await status.json();
+ assert.equal(p.fly_http_status,200);
+ assert.equal(p.fly_result.state,'stopped');
+ assert.equal(p.fly_result.events[0].request.exit_event.exit_code,0);
+ assert.equal(JSON.stringify(p).includes('exposedFlyInternalSecret'),false);
+ const cleanup=await handleZephyrV3FlyBroker(request('execute',
+  {...context,method:'DELETE',path:'/'+name+'?force=true',body:null}),env,{fetcher:b.fetcher});
+ assert.equal((await cleanup.json()).fly_http_status,202);
+ const absent=await handleZephyrV3FlyBroker(request('execute',
+  {...context,method:'GET',path:'/'+name,body:null}),env,{fetcher:b.fetcher});
+ assert.equal((await absent.json()).fly_http_status,404);
+ assert.equal(b.calls.length,5);
+ assert.equal(b.calls[0].headers.Authorization,token);
+});
+test('forged app, V2 app, arbitrary API, changed VM image/command/public service all fail closed',async()=>{
+ const b=backend(),env={FLY_READONLY_TOKEN:token},name=appName({run:c.run_id},nonce);
+ const vm=machinePayload(sha);
+ const forbidden=[
+  {...context,method:'POST',path:'',body:{name:'cortex-production',org_slug:'personal'}},
+  {...context,method:'POST',path:'',body:{name:'zephyr-v2-mixed-123456',org_slug:'personal'}},
+  {...context,method:'DELETE',path:'/cortex-app?force=true',body:null},
+  {...context,method:'GET',path:'/cortex-app',body:null},
+  {...context,method:'POST',path:'/'+name+'/machines',body:{...vm,config:{...vm.config,image:'golang:latest'}}},
+  {...context,method:'POST',path:'/'+name+'/machines',body:{...vm,config:{...vm.config,services:[{internal_port:8080}]}}},
+  {...context,method:'POST',path:'/'+name+'/machines',body:{...vm,config:{...vm.config,init:{exec:['/bin/sh','-c','whoami']}}}},
+  {...context,method:'POST',path:'/'+name+'/secrets',body:{}},
+  {...context,method:'PUT',path:'/'+name+'/machines',body:vm},
+  {...context,method:'POST',path:'/'+name+'/machines',body:{...vm,unexpected:true}},
+ ];
+ for(const item of forbidden){
+  const r=await handleZephyrV3FlyBroker(request('execute',item),env,{fetcher:b.fetcher});
+  assert.equal(r.status,403,JSON.stringify(item).slice(0,200));
+ }
+ assert.equal(b.calls.length,0);
+});
+test('broker returns no capability on OIDC-bound but tampered run/nonce, and never invokes provider',async()=>{
+ const b=backend(),env={FLY_READONLY_TOKEN:token};
+ for(const altered of [{sourceSHA:'c'.repeat(40)},{runID:'500'}, {nonce:'bad'},
+  {unexpected:'x'}]){
+  const r=await handleZephyrV3FlyBroker(request('execute',
+   {...context,...altered,method:'POST',path:'',body:{name:'x',org_slug:'personal'}}),
+   env,{fetcher:b.fetcher});
+  assert.ok([403,400].includes(r.status));
+ }
+ assert.equal(b.calls.length,0);
+});

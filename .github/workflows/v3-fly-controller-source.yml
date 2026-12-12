@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'ci/cloudflare/zephyr-v3-fly-*'
+      - 'ci/cloudflare/zephyr-v3-shared-fly-broker*'
       - '.github/workflows/v3-fly-controller-source.yml'
       - '.github/workflows/v3-fly-machine-source.yml'
       - 'scripts/v3-gh-fly-controller.sh'
@@ -12,6 +13,7 @@ on:
     branches: [main]
     paths:
       - 'ci/cloudflare/zephyr-v3-fly-*'
+      - 'ci/cloudflare/zephyr-v3-shared-fly-broker*'
       - '.github/workflows/v3-fly-controller-source.yml'
       - '.github/workflows/v3-fly-machine-source.yml'
       - 'scripts/v3-gh-fly-controller.sh'
@@ -29,7 +31,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Real ephemeral locally signed GitHub OIDC JWT and mock Fly machine adversarial controller tests
-        run: node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs
+        run: node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs
+      - name: Require existing Fly credential only on shared Worker, never V3 controller
+        shell: bash
+        run: |
+          set -euo pipefail
+          ! grep -q 'env.FLY_V3_TOKEN' ci/cloudflare/zephyr-v3-fly-controller.mjs
+          grep -q 'FLY_SHARED_INTERNAL.fetch' ci/cloudflare/zephyr-v3-fly-controller.mjs
+          grep -q 'env.FLY_READONLY_TOKEN' ci/cloudflare/zephyr-v3-shared-fly-broker.mjs
+          echo 'PASS: existing shared Fly token remains held exclusively by Postmaster Worker.'
       - name: V3 only Fly launcher shell must parse
         run: bash -n scripts/v3-gh-fly-controller.sh
       - name: SQL single-active lease and poisoned-app isolation
@@ -89,4 +99,4 @@ jobs:
       - name: Explicit evidence boundary
         run: |
           echo 'Source, SQL and Docker tests only; no real Fly Machine is launched in this workflow.'
-          echo 'Live Fly can only be launched with a dedicated new FLY_V3_TOKEN bound on a separate Zephyr V3 Worker and opt-in main dispatch.'
+          echo 'Fly credential stays on existing shared Postmaster Worker; live V3 still requires additive verified V3 broker route on that private Worker.'

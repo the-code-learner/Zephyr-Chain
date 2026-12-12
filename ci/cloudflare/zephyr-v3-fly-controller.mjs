@@ -1,11 +1,14 @@
 // Isolated, opt-in Zephyr V3 Fly Machines **source-only** smoke controller.
-// The only Fly credential must be FLY_V3_TOKEN on THIS Worker, never CORTEX.
+// Reuse the existing Fly credential ONLY through a private, version-gated same-account Worker service binding.
+// This V3 Worker never reads or copies the shared Fly secret; there is no V3 broker in Postmaster yet.
 // Not a live validator, consensus bridge, independent trust root or mainnet.
 const AUD='zephyr-v3-fly-source-smoke-v1';
 const REPO='the-code-learner/Zephyr-Chain';
 const WORKFLOW=REPO+'/.github/workflows/v3-fly-machine-source.yml@refs/heads/main';
 const API='https://api.machines.dev/v1/apps';
 const PREFIX='/_zephyr/v3/fly/v1/';
+const SHARED_CAPABILITY_PATH='/_zephyr/v3/fly/v1/capabilities';
+const SHARED_CAPABILITY_KIND='zephyr-v3-fly-existing-token-broker-v1';
 const JWKS='https://token.actions.githubusercontent.com/.well-known/jwks';
 const SHA=/^[a-f0-9]{40}$/, NONCE=/^[a-f0-9]{32}$/, NUM=/^[1-9][0-9]{0,17}$/;
 const MID=/^[a-f0-9]{10,36}$/;
@@ -112,24 +115,38 @@ function machinePayload(sha){
       guest:{cpu_kind:'shared',cpus:2,memory_mb:4096},
       restart:{policy:'no'},auto_destroy:false,services:[]}};
 }
-async function fly(token,fetcher,method,path,body){
-  const init={method,redirect:'manual',signal:AbortSignal.timeout(18000),
-    headers:{Authorization:token,Accept:'application/json'}};
-  if(body!==undefined){
-    init.headers['Content-Type']='application/json';
-    init.body=JSON.stringify(body);
-  }
-  let r;
-  try{r=await fetcher(API+path,init);}catch{return {status:null,json:null};}
-  if(r.redirected)return {status:null,json:null};
-  let json=null;
-  if(r.status>=200&&r.status<300){
-    try{
-      const data=await limitedBodyText(r.body,65536);
-      if(data.length>0)json=JSON.parse(data);
-    }catch{}
-  }
-  return {status:r.status,json};
+// Private same-account service binding: the Fly secret lives ONLY inside
+// postmaster-v10-kaggle-autolaunch, never this V3 controller or GitHub.
+async function fly(env,authorization,claims,nonce,method,path,body){
+  if(typeof env?.FLY_SHARED_INTERNAL?.fetch!=='function')return {status:null,json:null};
+  // This is NOT a generic HTTP/Fly proxy. The shared broker independently
+  // checks OIDC, deterministic V3 app ownership and exact machine command.
+  const allowedBase='/'+appName(claims,nonce);
+  const midPrefix=allowedBase+'/machines/';
+  const permitted=(method==='POST'&&path==='')||
+    (method==='POST'&&path===midPrefix.slice(0,-1))||
+    (method==='GET'&&path===allowedBase)||
+    (method==='DELETE'&&path===allowedBase+'?force=true')||
+    (method==='GET'&&path.startsWith(midPrefix)&&
+      MID.test(path.slice(midPrefix.length)));
+  if(!permitted)return {status:null,json:null};
+  const command={sourceSHA:claims.sha,runID:claims.run,runAttempt:claims.attempt,
+    nonce,method,path,body:body===undefined?null:body};
+  try{
+    const r=await env.FLY_SHARED_INTERNAL.fetch(new Request(
+      'https://zephyr-v3-private.invalid/_zephyr/v3/fly/v1/execute',{
+      method:'POST',headers:{authorization,'content-type':'application/json'},
+      body:JSON.stringify(command),signal:AbortSignal.timeout(18000)}));
+    if(r.status!==200)return {status:null,json:null};
+    const packet=JSON.parse(await limitedBodyText(r.body,65536));
+    if(packet?.kind!=='zephyr-v3-fly-existing-token-broker-result-v1'||
+       packet.sourceSHA!==claims.sha||packet.runID!==claims.run||
+       packet.runAttempt!==claims.attempt||packet.method!==method||
+       packet.path!==path||!Number.isInteger(packet.fly_http_status)||
+       packet.fly_http_status<200||packet.fly_http_status>599)
+      return {status:null,json:null};
+    return {status:packet.fly_http_status,json:packet.fly_result||null};
+  }catch{return {status:null,json:null};}
 }
 async function row(env,id){
   return env.FLY_V3_DB.prepare('SELECT * FROM zephyr_v3_fly_jobs WHERE id=?').bind(id).first();
@@ -152,19 +169,46 @@ function exitCode(machine){
   }
   return null;
 }
-async function clean(env,job,fetcher,now){
+async function clean(env,job,authorization,claims,now){
   if(job.create_app_http!==201||job.app_name!==appName({run:job.run_id},job.nonce))
     return reply(409,'FLY_V3_NO_PROVEN_APP_OWNERSHIP');
   await patch(env,job.id,{state:'CLEANUP_PENDING',checked_ms:now});
   const base='/'+job.app_name;
-  const del=await fly(env.FLY_V3_TOKEN,fetcher,'DELETE',base+'?force=true');
-  const check=await fly(env.FLY_V3_TOKEN,fetcher,'GET',base);
+  const del=await fly(env,authorization,claims,job.nonce,'DELETE',base+'?force=true');
+  const check=await fly(env,authorization,claims,job.nonce,'GET',base);
   if(check.status===404){
     await patch(env,job.id,{state:'CLEANED',destroy_app_http:del.status,cleanup_http:404,checked_ms:now});
     return reply(200,'FLY_V3_APP_ABSENT_404_VERIFIED',{app_deleted_verified:true});
   }
   await patch(env,job.id,{state:'CLEANUP_PENDING',destroy_app_http:del.status,cleanup_http:check.status,checked_ms:now});
   return reply(503,'FLY_V3_CLEANUP_UNVERIFIED');
+}
+async function checkSharedBrokerCapability(env,authorization,c,o){
+    // Strict probe: no Fly API request, no machine, no replayable backend authority.
+    // The existing private Worker must independently validate the same GitHub OIDC
+    // and explicitly advertise the V3-only capability. V2 endpoints NEVER count.
+    if(typeof env?.FLY_SHARED_INTERNAL?.fetch!=='function')
+      return reply(503,'ZEPHYR_V3_FLY_SHARED_WORKER_NOT_BOUND');
+    let r;
+    try{
+      r=await env.FLY_SHARED_INTERNAL.fetch(new Request(
+        'https://zephyr-v3-private.invalid'+SHARED_CAPABILITY_PATH,{
+        method:'POST',headers:{authorization:authorization,
+          'content-type':'application/json'},body:JSON.stringify(o),
+        signal:AbortSignal.timeout(6000)}));
+    }catch{return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_UNREACHABLE');}
+    if(r.status!==200)return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_ROUTE_UNAVAILABLE',
+      {backend_http_status:Number.isInteger(r.status)?r.status:null});
+    let capability;
+    try{capability=JSON.parse(await limitedBodyText(r.body,4096));}
+    catch{return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_INVALID_RESPONSE');}
+    if(capability?.kind!==SHARED_CAPABILITY_KIND||capability?.v3_source_smoke!==true||
+       capability?.sourceSHA!==c.sha||capability?.runID!==c.run||
+       capability?.runAttempt!==c.attempt||capability?.fly_api_proxy_ready!==true||
+       capability?.mainnetAuthorized!==false)
+      return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_INVALID_RESPONSE');
+    return reply(200,'ZEPHYR_V3_FLY_SHARED_BROKER_CAPABILITY_VERIFIED',
+      {shared_fly_broker_v3_verified:true,fly_machine_launched:false});
 }
 async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
   let suffix;
@@ -175,9 +219,11 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
   }catch{return reply(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');}
   if(suffix==='health'&&request.method==='GET'){
     return reply(200,'ZEPHYR_V3_FLY_SOURCE_CONTROLLER_PREPRODUCTION',
-      {fly_machine_launched:false,app_credentials_exposed:false});
+      {fly_machine_launched:false,app_credentials_exposed:false,
+        shared_worker_service_binding_configured:typeof env?.FLY_SHARED_INTERNAL?.fetch==='function',
+        shared_fly_broker_v3_verified:false});
   }
-  if(!['start','status','cleanup'].includes(suffix)||request.method!=='POST')
+  if(!['start','status','cleanup','backend-capability'].includes(suffix)||request.method!=='POST')
     return reply(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');
   if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')
     return reply(415,'ZEPHYR_V3_FLY_JSON_ONLY');
@@ -196,11 +242,16 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       reply(400,'ZEPHYR_V3_FLY_BAD_SOURCE_CONTEXT');
   }
   if(!inputAllowed(o,c))return reply(400,'ZEPHYR_V3_FLY_BAD_SOURCE_CONTEXT');
-  // No fallback to shared Postmaster/CORTEX Worker, V2 gateway or GH secrets.
-  if(typeof env?.FLY_V3_TOKEN!=='string'||!env.FLY_V3_TOKEN.startsWith('FlyV1 fm2_')||
-     env.FLY_V3_TOKEN.length<30||env.FLY_V3_TOKEN.length>2048||
-     typeof env?.FLY_V3_DB?.prepare!=='function')
-    return reply(503,'ZEPHYR_V3_FLY_DEDICATED_CREDENTIALS_OR_DB_UNAVAILABLE');
+  if(suffix==='backend-capability')
+    return checkSharedBrokerCapability(env,request.headers.get('authorization'),c,o);
+  if(typeof env?.FLY_V3_DB?.prepare!=='function')
+    return reply(503,'ZEPHYR_V3_FLY_DB_UNAVAILABLE');
+  if(typeof env?.FLY_SHARED_INTERNAL?.fetch!=='function')
+    return reply(503,'ZEPHYR_V3_FLY_SHARED_WORKER_NOT_BOUND');
+  if(suffix==='start'){
+    const cap=await checkSharedBrokerCapability(env,request.headers.get('authorization'),c,o);
+    if(cap.status!==200)return cap; // Before any D1 job claim or billed VM!
+  }
   const name=appName(c,o.nonce),id=c.run+'-'+c.attempt+'-'+o.nonce.slice(0,16);
   try{
     if(suffix==='start'){
@@ -212,17 +263,17 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
           "INSERT INTO zephyr_v3_fly_jobs (id,source_sha,run_id,attempt,nonce,app_name,state,created_ms,deadline_ms) VALUES (?,?,?,?,?,?,'CREATING_APP',?,?)")
           .bind(id,c.sha,c.run,c.attempt,o.nonce,name,now,limit).run();
       }catch{return reply(409,'ZEPHYR_V3_FLY_ALREADY_CLAIMED_OR_ACTIVE');}
-      const created=await fly(env.FLY_V3_TOKEN,fetcher,'POST','',{name,org_slug:'personal'});
+      const created=await fly(env,request.headers.get('authorization'),c,o.nonce,'POST','',{name,org_slug:'personal'});
       if(created.status!==201){
         await patch(env,id,{state:'CREATE_APP_UNCERTAIN',create_app_http:created.status,checked_ms:now});
         return reply(503,'ZEPHYR_V3_FLY_APP_CREATE_NOT_PROVEN');
       }
       await patch(env,id,{state:'APP_CREATED',create_app_http:201,checked_ms:now});
-      const made=await fly(env.FLY_V3_TOKEN,fetcher,'POST','/'+name+'/machines',machinePayload(c.sha));
+      const made=await fly(env,request.headers.get('authorization'),c,o.nonce,'POST','/'+name+'/machines',machinePayload(c.sha));
       const machine=typeof made.json?.id==='string'&&MID.test(made.json.id)?made.json.id:null;
       if(![200,201].includes(made.status)||!machine){
         await patch(env,id,{state:'CLEANUP_PENDING',create_machine_http:made.status,checked_ms:now});
-        return await clean(env,await row(env,id),fetcher,now);
+        return await clean(env,await row(env,id),request.headers.get('authorization'),c,now);
       }
       await patch(env,id,{state:'RUNNING',machine_id:machine,
         machine_state:'pending',create_machine_http:made.status,checked_ms:now});
@@ -235,15 +286,15 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       return reply(404,'ZEPHYR_V3_FLY_RUN_NOT_FOUND');
     if(suffix==='cleanup'){
       if(job.state==='CLEANED'){
-        const check=await fly(env.FLY_V3_TOKEN,fetcher,'GET','/'+name);
+        const check=await fly(env,request.headers.get('authorization'),c,o.nonce,'GET','/'+name);
         return check.status===404?reply(200,'FLY_V3_APP_ABSENT_404_VERIFIED',{app_deleted_verified:true}):
           reply(503,'FLY_V3_CLEANUP_HISTORY_UNTRUSTED');
       }
-      return clean(env,job,fetcher,now);
+      return clean(env,job,request.headers.get('authorization'),c,now);
     }
     if(job.state!=='RUNNING')return reply(409,'ZEPHYR_V3_FLY_NOT_RUNNING');
     if(now>job.deadline_ms)return reply(409,'ZEPHYR_V3_FLY_LEASE_EXPIRED_CLEANUP_REQUIRED');
-    const info=await fly(env.FLY_V3_TOKEN,fetcher,'GET','/'+name+'/machines/'+job.machine_id);
+    const info=await fly(env,request.headers.get('authorization'),c,o.nonce,'GET','/'+name+'/machines/'+job.machine_id);
     if(info.status!==200||info.json?.id!==job.machine_id)
       return reply(503,'ZEPHYR_V3_FLY_MACHINE_API_UNVERIFIED');
     // Exit 0 without an API-backed exact source/image/command/config check

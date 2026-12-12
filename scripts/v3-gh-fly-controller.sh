@@ -2,9 +2,9 @@
 # Dedicated opt-in Zephyr V3 GitHub->Cloudflare->Fly SOURCE LAB only.
 # No Fly or Cloudflare token on GitHub, no CORTEX or V2 gateway.
 set -euo pipefail
-[[ $# == 3 ]] || { echo 'usage: v3-gh-fly-controller.sh start|status|cleanup nonce.txt response.json' >&2; exit 2; }
+[[ $# == 3 ]] || { echo 'usage: v3-gh-fly-controller.sh backend-capability|start|status|cleanup nonce.txt response.json' >&2; exit 2; }
 action="$1" nonce_file="$2" response_file="$3"
-case "$action" in start|status|cleanup);; *) exit 2;; esac
+case "$action" in backend-capability|start|status|cleanup);; *) exit 2;; esac
 [[ -f "$nonce_file" && ! -L "$nonce_file" && ! -e "$response_file" ]] || exit 2
 nonce="$(cat "$nonce_file")"
 [[ "$nonce" =~ ^[a-f0-9]{32}$ ]] || exit 2
@@ -44,7 +44,10 @@ jq -e --arg action "$action" '
   .independent_operators_verified==false and
   .executed_bft_finality_verified==false and
   .mainnet_authorized==false and
-  (if $action=="start" then
+  (if $action=="backend-capability" then
+    .state=="ZEPHYR_V3_FLY_SHARED_BROKER_CAPABILITY_VERIFIED" and
+    .shared_fly_broker_v3_verified==true and .fly_machine_launched==false
+   elif $action=="start" then
     .state=="ZEPHYR_V3_FLY_MACHINE_CREATED_API" and .machine_created_verified==true
    elif $action=="status" then
     (.state=="ZEPHYR_V3_FLY_SOURCE_EXIT_0_API_VERIFIED" or

@@ -2,6 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {handle,claimsAllowed,machinePayload,appName,exitCode} from './zephyr-v3-fly-controller.mjs';
+import {handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const keys=generateKeyPairSync('rsa',{modulusLength:2048});
@@ -87,7 +88,15 @@ function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=2
   return {fetcher,calls};
 }
 const token='FlyV1 fm2_'+'X'.repeat(60);
-function environment(){return {FLY_V3_TOKEN:token,FLY_V3_DB:db()};}
+function environment(mock=mockFly()){
+  return {FLY_V3_DB:db(),FLY_SHARED_INTERNAL:{
+    fetch:async request=>{
+      const response=await handleZephyrV3FlyBroker(request,
+        {FLY_READONLY_TOKEN:token},{fetcher:mock.fetcher});
+      return response||json({kind:'ZEPHYR_V3_BROKER_NO_ROUTE'},404);
+    }
+  }};
+}
 
 test('health and arbitrary routes reveal no CORTEX or Fly control',async()=>{
   let h=await (await handle(new Request(base+'health'))).json();
@@ -95,6 +104,67 @@ test('health and arbitrary routes reveal no CORTEX or Fly control',async()=>{
   assert.equal(h.mainnet_authorized,false);
   assert.equal((await handle(new Request('https://v3-fly.example/_zephyr/mixed/v1/start'))).status,404);
   assert.equal((await handle(new Request(base+'start'))).status,404);
+});
+test('shared Worker binding advertised without copying a token and V2 endpoint still denied',async()=>{
+  const mock=mockFly();
+  const env={FLY_V3_DB:db(),FLY_SHARED_INTERNAL:{fetch:async()=>json({},404)}};
+  const health=await (await handle(new Request(base+'health'),env)).json();
+  assert.equal(health.shared_worker_service_binding_configured,true);
+  assert.equal(health.shared_fly_broker_v3_verified,false);
+  const out=await (await handle(post('start'),env,{fetcher:mock.fetcher})).json();
+  assert.equal(out.state,'ZEPHYR_V3_FLY_SHARED_BROKER_ROUTE_UNAVAILABLE');
+  assert.equal(mock.calls.length,0);
+});
+test('private V3-only capability probe forwards scoped OIDC, never token, and refuses absent backend',async()=>{
+  const mock=mockFly();
+  let called=0;
+  const env={FLY_V3_DB:db(),FLY_SHARED_INTERNAL:{fetch:async(request)=>{
+    called++;
+    assert.equal(request.method,'POST');
+    assert.equal(new URL(request.url).pathname,'/_zephyr/v3/fly/v1/capabilities');
+    assert.ok(request.headers.get('authorization').startsWith('Bearer '));
+    const data=await request.json();
+    assert.equal(data.sourceSHA,sha);
+    assert.deepEqual(Object.keys(data).sort(),['nonce','runAttempt','runID','sourceSHA']);
+    return json({state:'ZEPHYR_V2_ONLY'},404);
+  }}};
+  const res=await handle(post('backend-capability'),env,{fetcher:mock.fetcher});
+  assert.equal(res.status,503);
+  assert.equal((await res.json()).state,'ZEPHYR_V3_FLY_SHARED_BROKER_ROUTE_UNAVAILABLE');
+  assert.equal(called,1);
+  assert.equal(mock.calls.length,0);
+});
+test('private broker capability response must match exact V3 kind, signed SHA and run',async()=>{
+  const mock=mockFly();
+  const baseCapability={
+    kind:'zephyr-v3-fly-existing-token-broker-v1',
+    v3_source_smoke:true,sourceSHA:sha,runID:'123456789',runAttempt:'1',
+    fly_api_proxy_ready:true,mainnetAuthorized:false
+  };
+  for (const corrupted of [{sourceSHA:'b'.repeat(40)},
+    {kind:'zephyr-v2-mixed-fly'},
+    {mainnetAuthorized:true},{fly_api_proxy_ready:false}]){
+    const env={FLY_SHARED_INTERNAL:{fetch:async()=>json({...baseCapability,...corrupted})}};
+    const res=await handle(post('backend-capability'),env,{fetcher:mock.fetcher});
+    assert.equal(res.status,503);
+    assert.equal((await res.json()).state,'ZEPHYR_V3_FLY_SHARED_BROKER_INVALID_RESPONSE');
+  }
+  const env={FLY_SHARED_INTERNAL:{fetch:async()=>json(baseCapability)}};
+  const res=await handle(post('backend-capability'),env,{fetcher:mock.fetcher});
+  assert.equal(res.status,200);
+  const p=await res.json();
+  assert.equal(p.shared_fly_broker_v3_verified,true);
+  assert.equal(p.fly_machine_launched,false);
+  assert.equal(mock.calls.length,0);
+});
+test('capability probe is not public; forged OIDC never reaches shared Worker',async()=>{
+  const mock=mockFly();let hits=0;
+  const env={FLY_SHARED_INTERNAL:{fetch:async()=>{hits++;return json({})}}};
+  const res=await handle(post('backend-capability',input(),jwt({...context(),aud:'wrong'})),
+    env,{fetcher:mock.fetcher});
+  assert.equal(res.status,401);
+  assert.equal(hits,0);
+  assert.equal(mock.calls.length,0);
 });
 test('source pin command has no public services, no V2/P256, Go 1.27 and real V3 tests',()=>{
   const vm=machinePayload(sha);
@@ -164,11 +234,11 @@ test('missing dedicated Fly binding rejects valid OIDC and NEVER calls Fly or CO
   const mock=mockFly();
   const response=await handle(post('start'),{}, {fetcher:mock.fetcher});
   assert.equal(response.status,503);
-  assert.equal((await response.json()).state,'ZEPHYR_V3_FLY_DEDICATED_CREDENTIALS_OR_DB_UNAVAILABLE');
+  assert.equal((await response.json()).state,'ZEPHYR_V3_FLY_DB_UNAVAILABLE');
   assert.equal(mock.calls.length,0);
 });
 test('source mismatch and arbitrary input fields fail without a Fly request',async()=>{
-  const mock=mockFly();const env=environment();
+  const mock=mockFly();const env=environment(mock);
   for(const overrides of [{sourceSHA:'b'.repeat(40)},{runAttempt:'2'},
     {nonce:'bad'},{extra:'command'}]){
     const response=await handle(post('start',input(overrides)),env,{fetcher:mock.fetcher});
@@ -177,7 +247,7 @@ test('source mismatch and arbitrary input fields fail without a Fly request',asy
   assert.equal(mock.calls.length,0);
 });
 test('one API-verified VM, no second paid VM, source-only exit 0 and exact-app 404 cleanup',async()=>{
-  const mock=mockFly();const env=environment();
+  const mock=mockFly();const env=environment(mock);
   const create=await (await handle(post('start'),env,{fetcher:mock.fetcher})).json();
   assert.equal(create.state,'ZEPHYR_V3_FLY_MACHINE_CREATED_API');
   assert.equal(create.machine_created_verified,true);
@@ -201,7 +271,7 @@ test('one API-verified VM, no second paid VM, source-only exit 0 and exact-app 4
   assert.equal(mock.calls.at(-1).method,'GET');
 });
 test('ambiguous app POST is NOT retried and cannot delete an unproven app',async()=>{
-  const mock=mockFly({create:503});const env=environment();
+  const mock=mockFly({create:503});const env=environment(mock);
   const response=await (await handle(post('start'),env,{fetcher:mock.fetcher})).json();
   assert.equal(response.state,'ZEPHYR_V3_FLY_APP_CREATE_NOT_PROVEN');
   assert.equal(mock.calls.length,1);
@@ -211,7 +281,7 @@ test('ambiguous app POST is NOT retried and cannot delete an unproven app',async
   assert.equal(mock.calls.length,1);
 });
 test('failed machine POST cleans ONLY app created with prior real HTTP 201',async()=>{
-  const mock=mockFly({machine:503});const env=environment();
+  const mock=mockFly({machine:503});const env=environment(mock);
   const result=await (await handle(post('start'),env,{fetcher:mock.fetcher})).json();
   assert.equal(result.state,'FLY_V3_APP_ABSENT_404_VERIFIED');
   assert.equal(mock.calls.length,4);
@@ -219,7 +289,7 @@ test('failed machine POST cleans ONLY app created with prior real HTTP 201',asyn
   assert.equal(mock.calls[3].method,'GET');
 });
 test('genuine Fly API ID plus exit 0 with changed image MUST NOT prove V3 source',async()=>{
-  const mock=mockFly({tamperedImage:true});const env=environment();
+  const mock=mockFly({tamperedImage:true});const env=environment(mock);
   await handle(post('start'),env,{fetcher:mock.fetcher});
   const result=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
   assert.equal(result.state,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED');
@@ -227,20 +297,20 @@ test('genuine Fly API ID plus exit 0 with changed image MUST NOT prove V3 source
 });
 test('Fly API may omit empty services, but any actual public listener is rejected',async()=>{
   {
-    const mock=mockFly({omitServices:true});const env=environment();
+    const mock=mockFly({omitServices:true});const env=environment(mock);
     await handle(post('start'),env,{fetcher:mock.fetcher});
     const result=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
     assert.equal(result.state,'ZEPHYR_V3_FLY_SOURCE_EXIT_0_API_VERIFIED');
   }
   {
-    const mock=mockFly({addPublicService:true});const env=environment();
+    const mock=mockFly({addPublicService:true});const env=environment(mock);
     await handle(post('start'),env,{fetcher:mock.fetcher});
     const result=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
     assert.equal(result.state,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED');
   }
 });
 test('provider-machine mismatch never claims source test success',async()=>{
-  const mock=mockFly({getMachine:404});const env=environment();
+  const mock=mockFly({getMachine:404});const env=environment(mock);
   await handle(post('start'),env,{fetcher:mock.fetcher});
   const result=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
   assert.equal(result.state,'ZEPHYR_V3_FLY_MACHINE_API_UNVERIFIED');
