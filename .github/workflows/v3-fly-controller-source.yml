@@ -1,0 +1,92 @@
+name: V3 isolated Fly Machine controller source and preflight
+
+on:
+  pull_request:
+    paths:
+      - 'ci/cloudflare/zephyr-v3-fly-*'
+      - '.github/workflows/v3-fly-controller-source.yml'
+      - '.github/workflows/v3-fly-machine-source.yml'
+      - 'scripts/v3-gh-fly-controller.sh'
+      - 'docs/v3-fly-machine-source-boundary.md'
+  push:
+    branches: [main]
+    paths:
+      - 'ci/cloudflare/zephyr-v3-fly-*'
+      - '.github/workflows/v3-fly-controller-source.yml'
+      - '.github/workflows/v3-fly-machine-source.yml'
+      - 'scripts/v3-gh-fly-controller.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Real ephemeral locally signed GitHub OIDC JWT and mock Fly machine adversarial controller tests
+        run: node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs
+      - name: V3 only Fly launcher shell must parse
+        run: bash -n scripts/v3-gh-fly-controller.sh
+      - name: SQL single-active lease and poisoned-app isolation
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          con=sqlite3.connect(':memory:')
+          con.executescript(Path('ci/cloudflare/zephyr-v3-fly-d1.sql').read_text())
+          def create(id,state):
+            con.execute("""INSERT INTO zephyr_v3_fly_jobs
+              (id,source_sha,run_id,attempt,nonce,app_name,state,created_ms,deadline_ms)
+              VALUES (?,?,?,?,?,?,?,?,?)""",
+              (id,'a'*40,id,'1','b'*32,'zephyr-v3-fly-'+id+'-bbbbbbbb',state,1,100))
+          create('1','CREATING_APP')
+          try: create('2','CREATING_APP')
+          except sqlite3.IntegrityError: pass
+          else: raise AssertionError('concurrent Fly active jobs were allowed')
+          con.execute("UPDATE zephyr_v3_fly_jobs SET state='CREATE_APP_UNCERTAIN' WHERE id='1'")
+          try: create('2','RUNNING')
+          except sqlite3.IntegrityError: pass
+          else: raise AssertionError('unproven Fly create allowed a second app')
+          con.execute("UPDATE zephyr_v3_fly_jobs SET state='CLEANED' WHERE id='1'")
+          create('2','CREATING_APP')
+          print('PASS: standalone V3 D1 denies duplicate, uncertain outcome and permits only cleaned next job')
+          PY
+      - name: Pin Fly container runtime commands before any cloud VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --pull always --entrypoint /bin/sh golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 -c '
+            set -eu
+            command -v git
+            command -v /usr/bin/timeout
+            export PATH=/usr/local/go/bin:$PATH
+            go version
+            command -v go
+          '
+      - name: Real deployed V3-only Cloudflare Worker HTTPS fail-closed probe, no Fly VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint='https://zephyr-v3-fly-controller.partnerships-536.workers.dev/_zephyr/v3/fly/v1'
+          curl --proto '=https' -fsS --max-time 18 "$endpoint/health" -o "$RUNNER_TEMP/zephyr-v3-fly-health.json"
+          jq -e '.state=="ZEPHYR_V3_FLY_SOURCE_CONTROLLER_PREPRODUCTION" and
+            .fly_machine_launched==false and .mainnet_authorized==false and
+            .executed_bft_finality_verified==false and
+            .direct_peer_hybrid_tls_verified==false' "$RUNNER_TEMP/zephyr-v3-fly-health.json" >/dev/null
+          status="$(curl --proto '=https' -sS --max-time 18 -w '%{http_code}' \
+            -o "$RUNNER_TEMP/zephyr-v3-fly-denied.json" -X POST \
+            -H 'Content-Type: application/json' --data '{}' "$endpoint/start")"
+          [[ "$status" == 401 ]]
+          jq -e '.state=="ZEPHYR_V3_FLY_GITHUB_OIDC_REQUIRED" and .mainnet_authorized==false' \
+            "$RUNNER_TEMP/zephyr-v3-fly-denied.json" >/dev/null
+          echo 'PASS: live V3 isolated Fly Worker is deployed, no unauthorized VM or CORTEX surface'
+      - name: Explicit evidence boundary
+        run: |
+          echo 'Source, SQL and Docker tests only; no real Fly Machine is launched in this workflow.'
+          echo 'Live Fly can only be launched with a dedicated new FLY_V3_TOKEN bound on a separate Zephyr V3 Worker and opt-in main dispatch.'
