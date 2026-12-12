@@ -1,6 +1,11 @@
 name: V3 ONLY ONE-TIME authorized direct GitHub to Fly Machine research experiment dispatcher
 
 on:
+  # Parse this YAML on PR without executing: the job guard below is
+  # strictly push-only and the matching squash title is unknown on PR.
+  pull_request:
+    paths:
+      - '.github/workflows/v3-fly-direct-dispatch-once-20261212.yml'
   push:
     branches: [main]
     paths:
@@ -12,7 +17,11 @@ permissions:
 jobs:
   dispatch-once:
     name: Exactly one opt-in authorized V3 GH Fly DIRECT research launch; no secrets or Cloudflare data relay
-    if: github.repository == 'the-code-learner/Zephyr-Chain' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'ci(v3): dispatch ONCE direct original GitHub-Fly hybrid PQ research smoke (authorized) (#349)')
+    if: >-
+      github.repository == 'the-code-learner/Zephyr-Chain' &&
+      github.ref == 'refs/heads/main' &&
+      startsWith(github.event.head_commit.message,
+        'ci(v3): dispatch ONCE direct original GitHub-Fly hybrid PQ research smoke (authorized) (#350)')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
