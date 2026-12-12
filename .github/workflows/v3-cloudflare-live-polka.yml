@@ -1,0 +1,159 @@
+name: V3 live GitHub VM conditional ML-DSA PRECOMMIT via isolated Cloudflare hybrid TLS D1 relay
+
+on:
+  pull_request:
+    paths:
+      - 'ci/cloudflare/zephyr-v3-live-polka-relay*'
+      - 'scripts/v3-gh-cloudflare-live-polka.sh'
+      - 'v3/pq-go127/cmd/zephyr-v3-cloudflare-live/**'
+      - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
+      - '.github/workflows/v3-cloudflare-live-polka.yml'
+      - 'docs/v3-cloudflare-live-polka-boundary.md'
+  push:
+    branches: [main]
+    paths:
+      - 'ci/cloudflare/zephyr-v3-live-polka-relay*'
+      - 'scripts/v3-gh-cloudflare-live-polka.sh'
+      - 'v3/pq-go127/cmd/zephyr-v3-cloudflare-live/**'
+      - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
+      - '.github/workflows/v3-cloudflare-live-polka.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: v3-live-cloudflare-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-security:
+    name: Adversarial OIDC/D1 relay and Go1.27 real hybrid TLS fail-closed tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Node built-in harness RSA GitHub OIDC, mock D1 immutable writes and fail-closed
+        run: node --test ci/cloudflare/zephyr-v3-live-polka-relay.test.mjs
+      - name: Go1.27 real TLS transport policy, no classical fallback/proxy and hostile relay response tests
+        working-directory: v3/pq-go127
+        run: go test -race -count=2 ./cmd/zephyr-v3-cloudflare-live -timeout=4m
+      - name: Cloudflare V3 only no classical primitive AST gate
+        working-directory: v3/pq-go127
+        run: go test -race -count=1 ./cmd/zephyr-v3-runner-evidence -timeout=4m
+      - name: Canonical gofmt for new PQ WAN client
+        working-directory: v3/pq-go127
+        run: test -z "$(gofmt -l cmd/zephyr-v3-cloudflare-live/*.go)"
+      - name: Bash syntax and isolated artifact shape checks
+        run: |
+          bash -n scripts/v3-gh-cloudflare-live-polka.sh
+          test -f ci/cloudflare/zephyr-v3-live-polka-relay.mjs
+          test -f docs/v3-cloudflare-live-polka-boundary.md
+
+  original-validators:
+    name: GH original signer VM ${{ matrix.slot }} live OIDC/real hybrid TLS/D1 conditional PRECOMMIT
+    needs: source-security
+    runs-on: ubuntu-latest
+    timeout-minutes: 19
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [0, 1, 2, 3]
+    env:
+      GOTOOLCHAIN: local
+      GH_SLOT: ${{ matrix.slot }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Compile strict Go FIPS 204 conditional signer and real TLS hybrid-only WAN courier
+        working-directory: v3/pq-go127
+        run: |
+          go build -o "$RUNNER_TEMP/zephyr-v3-live-evidence" ./cmd/zephyr-v3-runner-evidence
+          go build -o "$RUNNER_TEMP/zephyr-v3-cloudflare-live-courier" ./cmd/zephyr-v3-cloudflare-live
+      - name: Original disposable GH VM emits PREVOTE over real hybrid TLS and signs PRECOMMIT only after verified WAN 3/4 polka
+        working-directory: v3/pq-go127
+        run: bash "$GITHUB_WORKSPACE/scripts/v3-gh-cloudflare-live-polka.sh" validator
+      - name: Confirm no private seed or signing markers escaped original runner
+        run: |
+          test ! -e "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key"
+          test ! -e "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key.precommit-reserved"
+          test -s "$GITHUB_WORKSPACE/public/precommit-$GH_SLOT.zpq3"
+          test -s "$GITHUB_WORKSPACE/public/polka-witness-$GH_SLOT.zpq3"
+          echo 'Only original GH VM retained its key. Cloudflare got PUBLIC original ML-DSA phase evidence.'
+          echo 'NOT 4 external operators, direct peer hybrid TLS, executed BFT or mainnet.'
+
+  independent-polka-coordinator:
+    name: Fifth concurrent GH VM verifies FOUR genuine WAN PREVOTEs and publishes signed 3/4 QC over Cloudflare D1
+    needs: source-security
+    runs-on: ubuntu-latest
+    timeout-minutes: 19
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Compile source-only immutable evidence verifier and strict real WAN courier
+        working-directory: v3/pq-go127
+        run: |
+          go build -o "$RUNNER_TEMP/zephyr-v3-live-evidence" ./cmd/zephyr-v3-runner-evidence
+          go build -o "$RUNNER_TEMP/zephyr-v3-cloudflare-live-courier" ./cmd/zephyr-v3-cloudflare-live
+      - name: Download 4 real PUBLIC GH VM votes over verified hybrid TLS, verify 3/4 and publish canonical ZPC3
+        working-directory: v3/pq-go127
+        run: bash "$GITHUB_WORKSPACE/scripts/v3-gh-cloudflare-live-polka.sh" coordinator
+
+  independent-source-auditor:
+    name: Sixth GH VM independently WAN-reads all 4 original signer PRECOMMITs and validates two actual 3/4 QCs
+    needs: [original-validators, independent-polka-coordinator]
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Compile mandatory source verifier and strict real hybrid TLS courier
+        working-directory: v3/pq-go127
+        run: |
+          go build -o "$RUNNER_TEMP/zephyr-v3-live-evidence" ./cmd/zephyr-v3-runner-evidence
+          go build -o "$RUNNER_TEMP/zephyr-v3-cloudflare-live-courier" ./cmd/zephyr-v3-cloudflare-live
+      - name: WAN-retrieve original public witnesses and verify genuine 3/4 PREVOTE + PRECOMMIT FIPS 204
+        working-directory: v3/pq-go127
+        run: bash "$GITHUB_WORKSPACE/scripts/v3-gh-cloudflare-live-polka.sh" auditor
+      - name: Upload PUBLIC ONLY six-VM real WAN conditional polka verification report
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-cloudflare-live-hybrid-conditional-verified-report
+          path: report/v3-live-cloudflare-conditional-phase.json
+          if-no-files-found: error
+          retention-days: 7
+      - run: |
+          echo 'PASS means LIVE 4 GH VM signer keys were conditionally used after fifth VM authentic ML-DSA QC via Cloudflare D1.'
+          echo 'Every GH->Cloudflare message used verified TLS1.3/X25519MLKEM768 with classical WebPKI x509 + classical OIDC identity.'
+          echo 'Cloudflare stores immutable public D1 evidence only and does NOT verify ML-DSA or grant BFT finality.'
+          echo 'GH VMs remain one provider, no direct GH-to-GH hybrid TLS, no independently trust-pinned genesis.'
+          echo 'No remotely nonrollbackable global signing custody, execution-verified block or live BFT pacemaker.'
+          echo 'V2 mainnet is NOT active; Zephyr V3 mainnet remains NO-GO.'
