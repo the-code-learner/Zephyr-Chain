@@ -41,4 +41,5 @@ jobs:
           test -f docs/v3-gh-fly-wireguard-research.md
           ! grep -Eq 'fetch\(|FLY_READONLY_TOKEN|ACTIONS_ID_TOKEN_REQUEST_TOKEN|FLY_API_TOKEN' ci/cloudflare/zephyr-v3-fly-6pn-private-contract.mjs
           ! grep -q '^  workflow_dispatch:' .github/workflows/v3-fly-6pn-private-contract.yml
-          ! grep -q 'id-token: write' .github/workflows/v3-fly-6pn-private-contract.yml
+          ! grep -Eq '^[[:space:]]+id-token:[[:space:]]+write
+ .github/workflows/v3-fly-6pn-private-contract.yml
