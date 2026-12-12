@@ -198,13 +198,17 @@ adversarial test file and protected CI workflow check:
 - One exact source SHA, original GitHub run/attempt and 128-bit nonce
   deterministically bind the Fly app name, `zephyr-v3-6pn-...` custom
   network name and one WireGuard peer name. An implicit/missing/default
-  network is impossible in the constructed app creation request.
+  network is impossible in the constructed app creation request. The
+  constructed REST `POST /v1/apps` JSON uses the documented **`app_name`**
+  field, not the inventory/GET **`name`** field.
 - Before a future app create, an independently authenticated and
   **complete** Fly organization app-inventory read must show zero apps
   in this exact custom network, and no existing app with this run name.
   After create, require exactly **one** original app on this network
   and **zero foreign/CORTEX members**. Missing, truncated, paginated
-  or contradictory provider inventories must fail closed. These pure
+  or contradictory provider inventories must fail closed. Even **foreign**
+  apps with missing, null, empty or malformed `network` fields make network
+  non-membership unprovable and therefore fail closed. These pure
   validators cannot attest to an actual provider response on their own.
 - The possible fixed `AddWireGuardPeerInput` mutation is **constructed
   but never sent**, always with the explicit exact custom network,
@@ -213,7 +217,9 @@ adversarial test file and protected CI workflow check:
   `ephemeral:true`. A 32-byte canonical nonzero WireGuard public
   key is required; **no GitHub WireGuard private key is exported**.
 - A future peer creation reply must prove the original public key and
-  custom network, not an org-default gateway. The source-only parser
+  custom network, not an org-default gateway; it now verifies the returned
+  `fdaa:` address with an actual IPv6 parser, refusing malformed variants
+  which would pass a loose prefix/character regex. The source-only parser
   discards private peer IPv6, gateway hostname and all raw provider
   data; it does not claim that a real UDP tunnel or PQ handshake worked.
   The accepted gateway shape must be reverified against the live
@@ -232,7 +238,7 @@ adversarial test file and protected CI workflow check:
   confirmation of what the real Fly account currently contains.
 
 Provider API references:
-[Machines REST custom-network app creation](https://community.fly.io/t/create-vpc-around-applications-in-same-fly-organization/10729),
+[Fly official Machines REST custom-network app creation](https://fly.io/docs/networking/custom-private-networks/),
 [Fly official GraphQL AddWireGuardPeerInput schema](https://github.com/superfly/fly-go/blob/main/schema.graphql),
 [private networking](https://fly.io/docs/networking/private-networking/),
 [peer removal CLI](https://fly.io/docs/flyctl/wireguard-remove/).
