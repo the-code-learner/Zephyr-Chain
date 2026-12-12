@@ -147,7 +147,10 @@ async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
   try {
     response=await fetcher('https://api.fly.io/graphql',{
       method:'POST',redirect:'manual',signal:AbortSignal.timeout(18000),
-      headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json'},
+      // The existing fm2_ secret INCLUDES the "FlyV1 " scheme prefix.
+      // Never prepend Bearer to an already complete FlyV1 macaroon:
+      // "Bearer FlyV1 fm2_..." is NOT a valid GraphQL Authorization.
+      headers:{Authorization:token,Accept:'application/json','Content-Type':'application/json'},
       body:JSON.stringify({query:DIRECT_V4_GRAPHQL,variables:{input}})
     });
   }catch{return {status:null,json:null};}
