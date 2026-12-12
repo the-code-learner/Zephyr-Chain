@@ -18,9 +18,14 @@ iface="z3wg${RANDOM}${RANDOM}"
 # Kernel interface name may not exceed 15 characters.
 [[ ${#iface} -le 15 ]] || { echo 'NO-GO: invalid WireGuard probe interface' >&2; exit 1; }
 created=0
+root_key="/etc/wireguard/${iface}.key"
+owned_root_key=0
 cleanup() {
   if [[ "$created" == 1 ]]; then
     sudo -n ip link delete dev "$iface" >/dev/null 2>&1 || true
+  fi
+  if [[ "$owned_root_key" == 1 ]]; then
+    sudo -n rm -f -- "$root_key" || echo 'P0 INCIDENT: exact ephemeral WireGuard root key removal failed' >&2
   fi
   rm -f -- "$dir/key" "$dir/public"
   rmdir -- "$dir" 2>/dev/null || true
@@ -34,7 +39,20 @@ wg pubkey < "$dir/key" > "$dir/public"
 [[ "$(stat -c '%a' "$dir/key")" == 600 ]] || { echo 'NO-GO: key file mode' >&2; exit 1; }
 sudo -n ip link add dev "$iface" type wireguard
 created=1
-sudo -n wg set "$iface" private-key "$dir/key" listen-port 0
+# Ubuntu 26.04 confines wg with AppArmor: key files under RUNNER_TEMP
+# are denied even to root. Keep the policy enabled; use the supported
+# root-owned /etc/wireguard/ path and destroy exactly our own key in trap.
+if ! sudo -n test -d /etc/wireguard; then
+  sudo -n install -d -m 0700 /etc/wireguard
+fi
+sudo -n test ! -e "$root_key" || { echo 'NO-GO: peer key path collision' >&2; exit 1; }
+owned_root_key=1
+sudo -n install -m 0600 "$dir/key" "$root_key"
+sudo -n test "$(sudo -n stat -c '%a' "$root_key")" = 600 || {
+  echo 'NO-GO: root WireGuard key file mode' >&2
+  exit 1
+}
+sudo -n wg set "$iface" private-key "$root_key" listen-port 0
 sudo -n ip link set dev "$iface" up
 sudo -n wg show "$iface" public-key | cmp -s - "$dir/public" || {
   echo 'NO-GO: WireGuard kernel key mismatch' >&2
