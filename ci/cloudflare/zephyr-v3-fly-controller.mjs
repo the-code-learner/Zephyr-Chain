@@ -6,6 +6,9 @@ const AUD='zephyr-v3-fly-source-smoke-v1';
 const REPO='the-code-learner/Zephyr-Chain';
 const WORKFLOW=REPO+'/.github/workflows/v3-fly-machine-source.yml@refs/heads/main';
 const DIRECT_WORKFLOW=REPO+'/.github/workflows/v3-gh-fly-direct.yml@refs/heads/main';
+// A separately pinned main-push workflow can ONLY read one fixed Fly org plan flag.
+// It may not create Apps, Machines, IPs, WireGuard peers or D1 jobs.
+const NETWORK_READONLY_WORKFLOW=REPO+'/.github/workflows/v3-fly-6pn-readonly.yml@refs/heads/main';
 const API='https://api.machines.dev/v1/apps';
 const PREFIX='/_zephyr/v3/fly/v1/';
 const SHARED_CAPABILITY_PATH='/_zephyr/v3/fly/v1/capabilities';
@@ -51,8 +54,10 @@ function claimsAllowed(c,now){
     c.repository===REPO && String(c.repository_id)==='1014484821' &&
     String(c.repository_owner_id)==='142033899' && c.repository_visibility==='public' &&
     c.runner_environment==='github-hosted' &&
-    (c.workflow_ref===WORKFLOW||c.workflow_ref===DIRECT_WORKFLOW) && c.ref==='refs/heads/main' &&
-    c.event_name==='workflow_dispatch' && SHA.test(c.sha||'') &&
+    (c.workflow_ref===WORKFLOW||c.workflow_ref===DIRECT_WORKFLOW||
+      c.workflow_ref===NETWORK_READONLY_WORKFLOW) && c.ref==='refs/heads/main' &&
+    c.event_name===(c.workflow_ref===NETWORK_READONLY_WORKFLOW?'push':'workflow_dispatch') &&
+    SHA.test(c.sha||'') &&
     NUM.test(String(c.run_id)) && NUM.test(String(c.run_attempt)) &&
     (c.sub==='repo:'+REPO+':ref:refs/heads/main' ||
       (typeof c.sub==='string'&&c.sub.startsWith('repo:the-code-learner@142033899/Zephyr-Chain@1014484821:ref:refs/heads/main'))) &&
@@ -83,7 +88,9 @@ async function authenticate(header,fetcher,now){
       {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
     if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,b64(parts[2]),
       new TextEncoder().encode(parts[0]+'.'+parts[1])))return null;
-    return {sha:claims.sha,run:String(claims.run_id),attempt:String(claims.run_attempt),direct:claims.workflow_ref===DIRECT_WORKFLOW};
+    return {sha:claims.sha,run:String(claims.run_id),attempt:String(claims.run_attempt),
+      direct:claims.workflow_ref===DIRECT_WORKFLOW,
+      networkReadOnly:claims.workflow_ref===NETWORK_READONLY_WORKFLOW};
   }catch{return null;}
 }
 function appName(c,nonce){
@@ -94,6 +101,8 @@ function inputAllowed(o,c){
      o.sourceSHA!==c.sha||o.runID!==c.run||o.runAttempt!==c.attempt||
      !NONCE.test(o.nonce||''))return false;
   const keys=Object.keys(o).sort().join(',');
+  if(c.networkReadOnly===true)
+    return keys==='mode,nonce,runAttempt,runID,sourceSHA'&&o.mode==='6pn-readonly';
   if(c.direct===true)return keys==='cert_b64,key_b64,mode,nonce,runAttempt,runID,sourceSHA'&&
     o.mode==='direct'&&typeof o.cert_b64==='string'&&
     typeof o.key_b64==='string'&&
@@ -284,6 +293,38 @@ async function checkSharedBrokerCapability(env,authorization,c,o){
     return reply(200,'ZEPHYR_V3_FLY_SHARED_BROKER_CAPABILITY_VERIFIED',
       {shared_fly_broker_v3_verified:true,fly_machine_launched:false});
 }
+// No D1 state or mutating Fly action: the protected push workflow asks for
+// only one scoped, read-only GraphQL organisation plan flag. No org ID,
+ // token, inventory or arbitrary provider body ever leaves the broker.
+async function checkNetworkReadOnlyCapability(env,authorization,c,o){
+  if(typeof env?.FLY_SHARED_INTERNAL?.fetch!=='function')
+    return reply(503,'ZEPHYR_V3_FLY_SHARED_WORKER_NOT_BOUND');
+  let r;
+  try{
+    r=await env.FLY_SHARED_INTERNAL.fetch(new Request(
+      'https://zephyr-v3-private.invalid/_zephyr/v3/fly/v1/network-readonly',{
+      method:'POST',headers:{authorization,'content-type':'application/json'},
+      body:JSON.stringify(o),signal:AbortSignal.timeout(7000)
+    }));
+  }catch{return reply(503,'ZEPHYR_V3_FLY_6PN_PROVIDER_READ_UNVERIFIED');}
+  if(r.status!==200)return reply(503,'ZEPHYR_V3_FLY_6PN_PROVIDER_READ_UNVERIFIED');
+  let p;
+  try{p=JSON.parse(await limitedBodyText(r.body,4096));}
+  catch{return reply(503,'ZEPHYR_V3_FLY_6PN_PROVIDER_READ_UNVERIFIED');}
+  if(p?.kind!=='zephyr-v3-fly-6pn-org-readonly-v1'||
+     p.sourceSHA!==c.sha||p.runID!==c.run||
+     p.runAttempt!==c.attempt||typeof p.fly_paid_plan_flag!=='boolean'||
+     p.mainnetAuthorized!==false||p.executedBFTFinalityVerified!==false||
+     p.fly_resources_created!==false)
+    return reply(503,'ZEPHYR_V3_FLY_6PN_PROVIDER_READ_UNVERIFIED');
+  return reply(200,'ZEPHYR_V3_FLY_6PN_ORG_READ_ONLY_VERIFIED',{
+    fly_paid_plan_flag:p.fly_paid_plan_flag,
+    fly_account_is_in_trial_verified:false,
+    fly_dedicated_ipv4_permission_verified:false,
+    custom_6pn_permission_verified:false,
+    fly_resources_created:false
+  });
+}
 async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
   let suffix;
   try{
@@ -297,7 +338,7 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
         shared_worker_service_binding_configured:typeof env?.FLY_SHARED_INTERNAL?.fetch==='function',
         shared_fly_broker_v3_verified:false});
   }
-  if(!['start','status','cleanup','backend-capability'].includes(suffix)||request.method!=='POST')
+  if(!['start','status','cleanup','backend-capability','network-readonly'].includes(suffix)||request.method!=='POST')
     return reply(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');
   if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')
     return reply(415,'ZEPHYR_V3_FLY_JSON_ONLY');
@@ -317,6 +358,11 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       reply(400,'ZEPHYR_V3_FLY_BAD_SOURCE_CONTEXT');
   }
   if(!inputAllowed(o,c))return reply(400,'ZEPHYR_V3_FLY_BAD_SOURCE_CONTEXT');
+  if(c.networkReadOnly===true){
+    if(suffix!=='network-readonly')return reply(403,'ZEPHYR_V3_FLY_READ_ONLY_ACTION_REFUSED');
+    return checkNetworkReadOnlyCapability(env,request.headers.get('authorization'),c,o);
+  }
+  if(suffix==='network-readonly')return reply(403,'ZEPHYR_V3_FLY_READ_ONLY_ACTION_REFUSED');
   if(suffix==='backend-capability')
     return checkSharedBrokerCapability(env,request.headers.get('authorization'),c,o);
   if(typeof env?.FLY_V3_DB?.prepare!=='function')
