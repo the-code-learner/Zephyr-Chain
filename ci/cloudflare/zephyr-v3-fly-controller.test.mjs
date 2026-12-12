@@ -60,7 +60,7 @@ function db(){
       }};
     }};
 }
-function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=200,exit=0,appMissing=true,tamperedImage=false,omitServices=false,addPublicService=false}={}){
+function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=200,exit=0,appMissing=true,tamperedImage=false,omitServices=false,addPublicService=false,omitAutoDestroy=false,enableAutoDestroy=false}={}){
   const calls=[];
   const fetcher=async (url,options)=>{
     if(url==='https://token.actions.githubusercontent.com/.well-known/jwks'){
@@ -76,6 +76,8 @@ function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=2
       {
       const config={...machinePayload(sha).config,
         image:tamperedImage?'registry-1.docker.io/library/golang:1.26.6-bookworm':machinePayload(sha).config.image};
+      if(omitAutoDestroy)delete config.auto_destroy;
+      if(enableAutoDestroy)config.auto_destroy=true;
       if(omitServices)delete config.services;
       if(addPublicService)config.services=[{protocol:'tcp',internal_port:8080}];
       return json({id:machineId,name:machinePayload(sha).name,region:'iad',config,
@@ -318,4 +320,25 @@ test('provider-machine mismatch never claims source test success',async()=>{
   const result=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
   assert.equal(result.state,'ZEPHYR_V3_FLY_MACHINE_API_UNVERIFIED');
   assert.equal(result.executed_bft_finality_verified,false);
+});
+
+test('provider omits or enables auto_destroy: both remain fail-closed, reasons are exact and secret-free',async()=>{
+  for(const [options,reason] of [
+    [{omitAutoDestroy:true},'AUTO_DESTROY_MISSING'],
+    [{enableAutoDestroy:true},'AUTO_DESTROY_ENABLED']
+  ]){
+    const mock=mockFly(options),env=environment(mock);
+    const created=await (await handle(post('start'),env,{fetcher:mock.fetcher})).json();
+    assert.equal(created.machine_created_verified,true);
+    const status=await handle(post('status'),env,{fetcher:mock.fetcher});
+    assert.equal(status.status,503);
+    const result=await status.json();
+    assert.equal(result.state,'ZEPHYR_V3_FLY_SOURCE_CONFIG_UNVERIFIED_'+reason);
+    assert.deepEqual(result.config_mismatch_fields,[reason]);
+    assert.equal(result.source_tests_exit_zero,undefined);
+    assert.equal(result.mainnet_authorized,false);
+    assert.equal(JSON.stringify(result).includes(token),false);
+    const cleaned=await (await handle(post('cleanup'),env,{fetcher:mock.fetcher})).json();
+    assert.equal(cleaned.app_deleted_verified,true);
+  }
 });
