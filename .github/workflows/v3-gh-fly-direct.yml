@@ -50,7 +50,7 @@ jobs:
           go-version: '1.27.4'
           cache: false
       - name: Existing private broker and V3 controller signed RSA OIDC and exact source app allowlist
-        run: node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs
+        run: node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs ci/cloudflare/zephyr-v3-gh-fly-direct.test.mjs
       - name: V3 canonical AST sourceguard forbids all classical imports in non-test Go source
         working-directory: v3/pq-go127
         run: go run ./cmd/zephyr-v3-sourceguard -root .
