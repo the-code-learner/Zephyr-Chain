@@ -39,14 +39,14 @@ jobs:
           marker='ci/fly/v3-fly-authorized-one-shot-dispatch-20261212.trigger'
           [[ -f "$marker" && ! -L "$marker" ]]
           expected="$(cat <<'EXPECTED'
-ZEPHYR_V3_FLY_SOURCE_ONLY_DISPATCH_V1
-repository=the-code-learner/Zephyr-Chain
-workflow=v3-fly-machine-source.yml
-ref=main
-launch_fly=true
-one_shot=true
-operator_approved=2026-12-12
-EXPECTED
+          ZEPHYR_V3_FLY_SOURCE_ONLY_DISPATCH_V1
+          repository=the-code-learner/Zephyr-Chain
+          workflow=v3-fly-machine-source.yml
+          ref=main
+          launch_fly=true
+          one_shot=true
+          operator_approved=2026-12-12
+          EXPECTED
           )"
           [[ "$(cat -- "$marker")" == "$expected" ]]
           echo 'PASS: exact V3-only opt-in record and protected main verified.'
