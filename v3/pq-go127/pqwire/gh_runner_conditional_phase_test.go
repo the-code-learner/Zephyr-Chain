@@ -1,7 +1,6 @@
 package pqwire
 
 import (
-	"bytes"
 	"crypto/mldsa"
 	"crypto/sha256"
 	"fmt"
@@ -187,7 +186,7 @@ func TestOriginalGHConditionalPhasesRequiresExactTrustedRun(t *testing.T) {
 	_, _, _, err := VerifyOriginalGHRunnerConditionalPhases(
 		b, strings.Repeat("a", 40), "12345", "2",
 	)
-	if err == nil || !bytes.Equal(b.Polka.Hosts[0].PublicKey, b.Polka.Hosts[0].PublicKey) {
+	if err == nil {
 		t.Fatal("replayed run attempt passed")
 	}
 }
