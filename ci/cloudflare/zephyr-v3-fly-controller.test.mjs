@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
-import {handle,claimsAllowed,machinePayload,appName,exitCode} from './zephyr-v3-fly-controller.mjs';
+import {handle,claimsAllowed,machinePayload,appName,exactRunPrivateNetwork,exitCode} from './zephyr-v3-fly-controller.mjs';
 import {handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
@@ -102,6 +102,24 @@ function environment(mock=mockFly()){
   }};
 }
 
+test('isolated 6PN per-run network derivation refuses malformed, forged and aliasing source',()=>{
+ const p={sha,run:'123456789',attempt:'1'};
+ const n=exactRunPrivateNetwork(p,nonce);
+ assert.equal(n,'zephyr-v3-6pn-aaaaaaaaaaaa-123456789-1-9999999999999999');
+ for(const c of [
+   {...p,sha:'b'+sha.slice(1)},
+   {...p,run:'123456788'},
+   {...p,attempt:'2'}
+ ])assert.notEqual(exactRunPrivateNetwork(c,nonce),n);
+ assert.notEqual(exactRunPrivateNetwork(p,'8'+nonce.slice(1)),n);
+ for(const [c,x] of [[{...p,sha:'short'},nonce],[{...p,attempt:'0'},nonce],
+   [{...p,run:'123456789'},'bad'],[null,nonce]]){
+   assert.throws(()=>exactRunPrivateNetwork(c,x),/V3_6PN_NO_GO_/);
+ }
+ assert.ok(n.length<=63);
+ assert.notEqual(n,'default');
+ assert.equal(n.includes('cortex'),false);
+});
 test('health and arbitrary routes reveal no CORTEX or Fly control',async()=>{
   let h=await (await handle(new Request(base+'health'))).json();
   assert.equal(h.fly_machine_launched,false);
@@ -258,6 +276,9 @@ test('one API-verified VM, no second paid VM, source-only exit 0 and exact-app 4
   assert.equal(create.mainnet_authorized,false);
   assert.equal(mock.calls.length,2);
   assert.equal(mock.calls[0].method,'POST');
+  const network=exactRunPrivateNetwork({sha,run:'123456789',attempt:'1'},nonce);
+  assert.deepEqual(mock.calls[0].body,{name:appName({run:'123456789'},nonce),org_slug:'personal',network});
+  assert.equal(network,'zephyr-v3-6pn-aaaaaaaaaaaa-123456789-1-9999999999999999');
   assert.equal(mock.calls[1].body.config.services.length,0);
   assert.equal((await handle(post('start'),env,{fetcher:mock.fetcher})).status,409);
   assert.equal((await handle(post('start',input({nonce:'8'.repeat(32)})),env,{fetcher:mock.fetcher})).status,409);
