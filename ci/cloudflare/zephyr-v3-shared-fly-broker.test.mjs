@@ -28,7 +28,7 @@ function request(path,obj=context,auth=jwt()){
  return new Request(base+path,{method:'POST',
   headers:{authorization:'Bearer '+auth,'content-type':'application/json'},body:JSON.stringify(obj)});
 }
-function backend(){
+function backend({readApp=false,wrongNetwork=false,wrongOrg=false}={}){
  const calls=[];
  const fetcher=async(url,init)=>{
   if(url==='https://token.actions.githubusercontent.com/.well-known/jwks')return reply({keys:[key]});
@@ -44,6 +44,14 @@ function backend(){
     exposedFlyInternalSecret:'must-not-cross-worker'},200);
   }
   if(url.endsWith('?force=true')&&init.method==='DELETE')return reply({},202);
+  if(readApp&&init.method==='GET'&&url.endsWith('/'+appName({run:c.run_id},nonce))){
+    return reply({name:appName({run:c.run_id},nonce),
+      network:wrongNetwork?'default':
+        exactRunPrivateNetwork({sha,run:c.run_id,attempt:c.run_attempt},nonce),
+      organization:{slug:wrongOrg?'unrelated-cortex':'personal'},
+      rawCortexInventory:'sensitive-foreign-organization-data',
+      private_ip:'fdaa:xxxx:do-not-leak',tokens:{fly:'secret'}},200);
+  }
   return reply({},404);
  };
  return {fetcher,calls};
@@ -123,6 +131,26 @@ test('exact source-only V3 Fly actions forward to existing credential without le
  assert.equal(b.calls[0].headers.Authorization,token);
  assert.deepEqual(b.calls[0].data,{name,org_slug:'personal',network});
  assert.notEqual(b.calls[0].data.network,'default');
+});
+test('private Fly broker reads EXACT original app network and returns only bounded evidence, never CORTEX fields',async()=>{
+ const name=appName({run:c.run_id},nonce),expected=
+   exactRunPrivateNetwork({sha,run:c.run_id,attempt:c.run_attempt},nonce);
+ for(const opts of [{},{wrongNetwork:true},{wrongOrg:true}]){
+   const b=backend({...opts,readApp:true}),env={FLY_READONLY_TOKEN:token};
+   const result=await handleZephyrV3FlyBroker(request('execute',{
+     ...context,method:'GET',path:'/'+name,body:null
+   }),env,{fetcher:b.fetcher});
+   assert.equal(result.status,200);
+   const p=await result.json();
+   assert.equal(p.fly_http_status,200);
+   assert.deepEqual(p.fly_result,{name,network:opts.wrongNetwork?'default':expected,
+     organization_slug:opts.wrongOrg?null:'personal'});
+   for(const forbidden of ['sensitive-foreign','private_ip','fdaa:','tokens','secret']){
+     assert.equal(JSON.stringify(p).includes(forbidden),false);
+   }
+   assert.deepEqual(b.calls.map(q=>q.method),['GET']);
+   assert.equal(b.calls[0].headers.Authorization,token);
+ }
 });
 test('forged app, V2 app, arbitrary API, changed VM image/command/public service all fail closed',async()=>{
  const b=backend(),env={FLY_READONLY_TOKEN:token},name=appName({run:c.run_id},nonce);
