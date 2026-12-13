@@ -4,7 +4,7 @@
 // GH OIDC RS256 is checked independently of the public Zephyr V3 Worker.
 // ONLY the immutable Zephyr V3 source-only crypto smoke API calls are allowed.
 // No production V3, BFT/QC signer, P-256, mainnet, CORTEX route or database writes.
-import {machinePayload,directMachinePayload,appName,claimsAllowed} from './zephyr-v3-fly-controller.mjs';
+import {machinePayload,directMachinePayload,appName,claimsAllowed,exactRunPrivateNetwork} from './zephyr-v3-fly-controller.mjs';
 
 const PREFIX='/_zephyr/v3/fly/v1/';
 const AUDIENCE='zephyr-v3-fly-source-smoke-v1';
@@ -82,8 +82,9 @@ function allowedCommand(x,c){
   if(x.method==='POST'&&x.path===''){
     const b=x.body;
     return !!b&&typeof b==='object'&&!Array.isArray(b)&&
-      Object.keys(b).sort().join(',')==='name,org_slug'&&
-      b.name===base.slice(1)&&b.org_slug==='personal';
+      Object.keys(b).sort().join(',')==='name,network,org_slug'&&
+      b.name===base.slice(1)&&b.org_slug==='personal'&&
+      b.network===exactRunPrivateNetwork(c,x.nonce);
   }
   if(x.method==='POST'&&x.path===base+'/ip_assignments'){
     return c.direct===true&&x.body&&Object.keys(x.body).join(',')==='type'&&x.body.type==='v4';
