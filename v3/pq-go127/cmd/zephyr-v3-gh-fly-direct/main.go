@@ -40,7 +40,12 @@ var validSHA = regexp.MustCompile("^[0-9a-f]{40}$")
 var validRun = regexp.MustCompile("^[1-9][0-9]{0,17}$")
 var validFlyAddr = regexp.MustCompile("^zephyr-v3-fly-[0-9]{1,10}-[0-9a-f]{8}\\.fly\\.dev:443$")
 
-type scope struct{ SHA, Run, Attempt string }
+type scope struct {
+	SHA, Run, Attempt string
+	// Enrolled out of band in the original GH runner's short-lived research
+	// x509 test certificate by the OIDC-authenticated Fly control plane.
+	PinnedGHKeyHash [32]byte
+}
 
 func (s scope) ok() bool {
 	return validSHA.MatchString(s.SHA) && validRun.MatchString(s.Run) && validRun.MatchString(s.Attempt)
@@ -83,6 +88,7 @@ type report struct {
 	CloudflareDataRelayUsed, IndependentOperatorsVerified, ExecutedBFTFinalityVerified bool
 	GloballyNonrollbackableSignerCustody, MainnetAuthorized                            bool
 	FlyProxyOuterTLSUsed, FlySharedIPv4Used, OuterTLS13HybridWebPKIVerified            bool
+	OriginalGHMLDSAKeyPinnedBeforeFlyStart                                             bool
 	InnerEndToEndHybridTLSVerified, RealCrossProviderApplicationExchange               bool
 }
 
@@ -209,7 +215,9 @@ func serveOne(conn *tls.Conn, s scope) error {
 		return rejected
 	}
 	prevote, err := pqwire.ParseBinary(msg.Prevote)
-	if err != nil || verify(prevote, s, pqwire.PurposePrevote, target("prevote", s, msg.Nonce, exporter, nil)) != nil {
+	if err != nil || (s.PinnedGHKeyHash != ([32]byte{}) &&
+		sha256.Sum256(prevote.PublicKey) != s.PinnedGHKeyHash) ||
+		verify(prevote, s, pqwire.PurposePrevote, target("prevote", s, msg.Nonce, exporter, nil)) != nil {
 		return rejected
 	}
 	flyKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
@@ -240,6 +248,14 @@ func runServer(s scope, certB64, keyB64, bind string) error {
 	if err != nil {
 		return rejected
 	}
+	// The production-shaped public lab entry point MUST never answer any
+	// arbitrary self-asserted ML-DSA key. Only the original GH-created key
+	// committed through the existing signed OIDC control plane may PREVOTE.
+	pin, err := pinnedRequesterFromDER(cfg.Certificates[0].Certificate[0])
+	if err != nil {
+		return rejected
+	}
+	s.PinnedGHKeyHash = pin
 	base, err := net.Listen("tcp", bind)
 	if err != nil {
 		return rejected
@@ -270,10 +286,14 @@ func runServer(s scope, certB64, keyB64, bind string) error {
 	}
 	return rejected
 }
-func probe(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool) (report, error) {
-	if !s.ok() || !validFlyAddr.MatchString(address) || os.Getenv("GITHUB_ACTIONS") != "true" ||
-		os.Getenv("RUNNER_OS") != "Linux" || os.Getenv("GITHUB_REPOSITORY") != "the-code-learner/Zephyr-Chain" ||
-		os.Getenv("GITHUB_SHA") != s.SHA || os.Getenv("GITHUB_RUN_ID") != s.Run || os.Getenv("GITHUB_RUN_ATTEMPT") != s.Attempt {
+func probe(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey) (report, error) {
+	if !originalGHRunner(s) || !validFlyAddr.MatchString(address) || ghKey == nil {
+		return report{}, rejected
+	}
+	// Verify both the independently pinned test TLS certificate and the
+	// exact original GH ML-DSA signer commitment BEFORE dialing Fly.
+	pin, err := pinnedRequesterFromPEM(certPEM)
+	if err != nil || pin != sha256.Sum256(ghKey.PublicKey().Bytes()) {
 		return report{}, rejected
 	}
 	cfg, err := clientConfig(certPEM)
@@ -330,10 +350,6 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 	if err != nil {
 		return report{}, rejected
 	}
-	ghKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
-	if err != nil {
-		return report{}, rejected
-	}
 	var nonce [32]byte
 	if _, err := rand.Read(nonce[:]); err != nil || nonce == ([32]byte{}) {
 		return report{}, rejected
@@ -366,7 +382,8 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 		TLSSessionExporterBound: true, FlyGeneratedIndependentEphemeralKey: true,
 		FlyProxyOuterTLSUsed: throughFlyProxy, FlySharedIPv4Used: throughFlyProxy,
 		OuterTLS13HybridWebPKIVerified: throughFlyProxy,
-		InnerEndToEndHybridTLSVerified: true, RealCrossProviderApplicationExchange: throughFlyProxy}, nil
+		InnerEndToEndHybridTLSVerified: true, RealCrossProviderApplicationExchange: throughFlyProxy,
+		OriginalGHMLDSAKeyPinnedBeforeFlyStart: true}, nil
 }
 func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zephyr-v3-gh-fly-direct", flag.ContinueOnError)
@@ -384,6 +401,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	s := scope{SHA: *sha, Run: *rid, Attempt: *attempt}
 	if !s.ok() {
 		return 2
+	}
+	if *mode == "issue-key" {
+		if !originalGHRunner(s) || *addr != "" || *certFile != "" ||
+			*out != pinnedGHKeyFile() {
+			return 2
+		}
+		publicDigest, err := issuePinnedGHKey(*out)
+		if err != nil {
+			return 2
+		}
+		fmt.Fprintln(stdout, publicDigest) // public commitment only, never seed
+		return 0
 	}
 	if *mode == "serve" {
 		certB64 := os.Getenv("ZEPHYR_V3_DIRECT_CERT_B64")
@@ -412,9 +441,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return 2
 	}
+	ghKey, err := loadPinnedGHKey()
+	if err != nil {
+		return 2
+	}
 	var verified report
 	for i := 0; i < 18; i++ {
-		verified, err = probe(context.Background(), s, certPEM, *addr, *mode == "probe-proxy")
+		verified, err = probe(context.Background(), s, certPEM, *addr, *mode == "probe-proxy", ghKey)
 		if err == nil {
 			break
 		}
