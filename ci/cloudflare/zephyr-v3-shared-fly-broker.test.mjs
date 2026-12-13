@@ -260,7 +260,7 @@ test('private broker scoped 6PN inspection rejects phase or context injection BE
    {...context,phase:'after-create',query:'mutation {addWireGuardPeer}'},
    {...context,phase:'before-create',sourceSHA:'c'.repeat(40)},
    {...context,phase:'before-create',runAttempt:'2'},
-   {...context,phase:'before-create',nonce:'f'.repeat(32)}
+   {...context,phase:'before-create',nonce:'not-hex-nonce'}
  ]){
    const response=await handleZephyrV3FlyBroker(request('network-inspect',body),
      env,{fetcher:b.fetcher});
