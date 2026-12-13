@@ -200,7 +200,13 @@ adversarial test file and protected CI workflow check:
   network name and one WireGuard peer name. An implicit/missing/default
   network is impossible in the constructed app creation request. The
   constructed REST `POST /v1/apps` JSON uses the documented **`app_name`**
-  field, not the inventory/GET **`name`** field.
+  field, not the inventory/GET **`name`** field. Resource names include
+  a 12-hex source-SHA prefix, the bounded run ID, attempt and a 16-hex
+  nonce prefix (64 bits), rather than reusing names across GH attempts;
+  full SHA/nonce equality is still checked in the immutable scope and
+  source-only validators. Prefix truncation is not a cryptographic proof
+  of globally collision-free names; an independent provider inventory
+  remains mandatory.
 - Before a future app create, an independently authenticated and
   **complete** Fly organization app-inventory read must show zero apps
   in this exact custom network, and no existing app with this run name.
