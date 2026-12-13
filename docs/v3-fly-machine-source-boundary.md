@@ -97,3 +97,38 @@ which must clean up without any new VM or IPv4.
 This is control-plane correction ONLY. Live Fly Machine execution and
 cross-provider crypto are separately unproven until an actual GH run
 passes and independently verifies provider receipt and cleanup.
+
+## 13 December 2026: real GitHub-Fly exact-app GET organization omission
+
+Real protected-main original GitHub-Fly run
+[49127973944](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49127973944)
+recorded `GET_ORGANIZATION_SLUG_UNVERIFIED` with no Machine created;
+the original exact Fly app was deleted and HTTP 404 verified.
+The preceding [run 49127051642](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49127051642)
+also failed the app-GET 6PN gate and cleaned up. Neither run proved
+cross-host traffic or full BFT.
+
+The Fly GET single-app response is **not the source of independent
+org authority**. If the safe private broker's GET reports null/omitted
+organization, the controller may *provisionally* leave it UNKNOWN,
+but **MUST STILL** require the private broker's independently
+authenticated and COMPLETE
+`GET /v1/apps?org_slug=personal` app inventory, a matching
+independently verified GraphQL organization global ID, and the complete
+WireGuard peer roster to prove:
+the original app exists EXACTLY ONCE in the expected original-run
+custom 6PN, no foreign app shares that network, and no existing WG
+peer survives there. Unknown GET organization by itself is NEVER
+proof. A non-null explicit wrong organization continues to fail
+immediately. A wrong/absent original app or custom network in the
+authoritative roster MUST abort and verify exact-app deletion before
+any paid VM or IP mutation.
+
+The current Fly private broker intentionally hides exact provider
+org names, credential, app inventories and foreign/CORTEX details; it
+normalizes non-personal/missing GET organization to UNKNOWN. The
+complete *personal-org-filtered provider roster* is the independent
+positive test; if it contradicts the GET, the only acceptable launch
+is still on a fully proven original custom 6PN. This is a research-only
+administrative boundary, not a production genesis or independent
+operator proof. Mainnet **NO-GO**.
