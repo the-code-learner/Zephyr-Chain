@@ -627,3 +627,46 @@ as a secret or as authorization alone. The real peer-create/revoke
 transaction, independently stored runner-generated public-key
 readback, UDP handshake and PQ TLS/ML-DSA remain unexecuted.
 **MAINNET NO-GO.**
+
+
+## Same-key WireGuard underlay partition and recovery on ONE GitHub VM (13 December 2026)
+
+The existing protected-source GitHub Actions host preflight now extends its
+**actual Linux kernel** two-network-namespace WireGuard/TCP lab with a
+repeatable local link-fault negative control, not a simulator:
+
+1. Generate only two different short-lived WireGuard keys, keep each in its
+   original namespace (root-only 0600 copies for AppArmor), prove a real
+   initial IPv6 application TCP exchange inside the encrypted tunnel, and
+   capture the kernel's **four receive/transmit byte counters** before fault.
+2. Start a **second real TCP listener in namespace B** and positively verify
+   its ready marker *before* fault injection, so a failed TCP connection
+   cannot be mistaken for an absent server. Take down B's sole veth
+   **underlay** interface, not either WireGuard interface, and require a
+   bounded inner IPv6 TCP dial from A to fail.
+3. Restore only that original veth. Require another genuine SHA-256-checked
+   TCP request/response over the same original WireGuard peer keys, with
+   *strictly increasing* kernel RX and TX byte counts on **both** peers.
+   Re-read each original WireGuard public key and confirm no namespace got a
+   default route, no private key permissions changed and no replacement key
+   was generated.
+4. Even after an injected failure, the exact-owned cleanup handler removes
+   both namespaces, ephemeral root-only key copies, temporary files and
+   underlay links; it independently checks resource absence. A cleanup
+   failure fails the job.
+
+The workflow executes `bash -n` and the real host lab on a GitHub-hosted
+Ubuntu runner. It does not import the Fly token, make any Cloudflare/Fly
+provider call, allocate IPs, create peers/Machines, change a shared service
+or touch CORTEX. It uses no default route and never uploads keys. CI results
+must be read from the exact PR/workflow run: changing source and writing
+these assertions is **not** by itself a verified live run.
+
+**Evidence boundary:** both network namespaces still inhabit **one**
+GitHub-hosted VM. This tests locally encrypted transport interruption and
+recoverability while the kernel retains the *same* ephemeral WireGuard keys.
+It does **not** establish WAN or GitHub↔Fly 6PN reachability, remote
+nonrollbackable ML-DSA signing custody, partition recovery for a real BFT
+state machine, independent operators/providers, verified genesis, finality,
+public PQ TLS server authentication or production readiness. See #327,
+#290, #284, #292, #298 and #42. **MAINNET NO-GO; future production V3 only.**
