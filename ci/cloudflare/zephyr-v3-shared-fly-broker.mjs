@@ -380,6 +380,66 @@ async function queryFly6PNAppInventoryReadOnly(token,fetcher){
   return {status:200,kind:'zephyr-v3-fly-6pn-app-inventory-shape-readonly-v1',
     fly_6pn_app_inventory_shape_verified:true};
 }
+// Third FIXED, read-only Fly GraphQL probe: complete WireGuard peer inventory
+// *shape*. This never creates, removes or changes a peer, app, Machine,
+// network or key. Original peer details (including unrelated CORTEX names,
+// network IDs and pubkeys) stay exclusively inside the private Postmaster
+// broker; only a boolean escapes to the isolated Zephyr-only controller.
+// A totalCount equal to node length is necessary to reject implicit Fly
+// connection truncation; source CI does not independently attest freshness.
+const V3_6PN_PEER_INVENTORY_QUERY=
+  'query { organization(slug: "personal") { slug wireGuardPeers { totalCount nodes { name network pubkey } } } }';
+async function queryFly6PNPeerInventoryReadOnly(token,fetcher){
+  const refused={status:503,kind:'ZEPHYR_V3_FLY_6PN_PEER_INVENTORY_UNVERIFIED'};
+  let response;
+  try{
+    response=await fetcher('https://api.fly.io/graphql',{
+      method:'POST',redirect:'manual',signal:AbortSignal.timeout(6000),
+      headers:{Authorization:token,Accept:'application/json','Content-Type':'application/json'},
+      body:JSON.stringify({query:V3_6PN_PEER_INVENTORY_QUERY})
+    });
+  }catch{return refused;}
+  if(response.redirected||response.status!==200)return refused;
+  let packet;
+  try{packet=JSON.parse(await limited(response.body,65536));}
+  catch{return refused;}
+  if(!packet||typeof packet!=='object'||Array.isArray(packet)||
+     Object.keys(packet).sort().join(',')!=='data'||
+     !packet.data||typeof packet.data!=='object'||Array.isArray(packet.data)||
+     Object.keys(packet.data).join(',')!=='organization')
+    return refused;
+  const org=packet.data.organization;
+  if(!org||typeof org!=='object'||Array.isArray(org)||
+     Object.keys(org).sort().join(',')!=='slug,wireGuardPeers'||
+     org.slug!=='personal')return refused;
+  const connection=org.wireGuardPeers;
+  if(!connection||typeof connection!=='object'||Array.isArray(connection)||
+     Object.keys(connection).sort().join(',')!=='nodes,totalCount'||
+     !Number.isSafeInteger(connection.totalCount)||
+     connection.totalCount<0||connection.totalCount>200||
+     !Array.isArray(connection.nodes)||
+     connection.nodes.length!==connection.totalCount)return refused;
+  const names=new Set(),keys=new Set();
+  for(const peer of connection.nodes){
+    if(!peer||typeof peer!=='object'||Array.isArray(peer)||
+       Object.keys(peer).sort().join(',')!=='name,network,pubkey'||
+       typeof peer.name!=='string'||peer.name.length<1||peer.name.length>150||
+       !/^[A-Za-z0-9_.-]+$/.test(peer.name)||
+       typeof peer.network!=='string'||peer.network.length<1||
+       peer.network.length>63||!/^[a-z][a-z0-9-]*$/.test(peer.network)||
+       typeof peer.pubkey!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(peer.pubkey)||
+       names.has(peer.name)||keys.has(peer.pubkey))return refused;
+    let decoded;
+    try{decoded=atob(peer.pubkey);}
+    catch{return refused;}
+    if(decoded.length!==32||[...decoded].every(c=>c.charCodeAt(0)===0)||
+       btoa(decoded)!==peer.pubkey)return refused;
+    names.add(peer.name);
+    keys.add(peer.pubkey);
+  }
+  return {status:200,kind:'zephyr-v3-fly-6pn-peer-inventory-shape-readonly-v1',
+    fly_6pn_peer_inventory_shape_verified:true};
+}
 async function fly(token,fetcher,method,path,body){
   if(method==='POST'&&path.endsWith('/ip_assignments'))
     return allocateExactDirectFlyIPv4(token,fetcher,method,path,body);
@@ -425,10 +485,13 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
     if(result.status!==200)return reply(503,result.kind);
     const inventory=await queryFly6PNAppInventoryReadOnly(env.FLY_READONLY_TOKEN,fetcher);
     if(inventory.status!==200)return reply(503,inventory.kind);
+    const peers=await queryFly6PNPeerInventoryReadOnly(env.FLY_READONLY_TOKEN,fetcher);
+    if(peers.status!==200)return reply(503,peers.kind);
     return reply(200,result.kind,{
       sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt,
       fly_paid_plan_flag:result.fly_paid_plan_flag,
       fly_6pn_app_inventory_shape_verified:inventory.fly_6pn_app_inventory_shape_verified,
+      fly_6pn_peer_inventory_shape_verified:peers.fly_6pn_peer_inventory_shape_verified,
       fly_resources_created:false
     });
   }
