@@ -219,8 +219,10 @@ jobs:
           done
           echo 'P0 INCIDENT: exact-owned Fly app not independently verified removed; controller lease blocks another billable VM' >&2
           exit 1
-      - name: Always scrub ephemeral TLS deployment private key and cert from GH runner disk
-        if: always() && steps.ephemeral.outcome == 'success'
+      - name: Always scrub ephemeral GH ML-DSA seed and TLS test cert, even after partial provisioning failure
+        # The key may already exist if the initial certificate step failed,
+        # therefore cleanup must never be gated on that step's success.
+        if: always()
         run: |
           rm -f -- "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem" \
             "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" \
