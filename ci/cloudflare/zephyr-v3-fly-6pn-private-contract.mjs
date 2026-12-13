@@ -142,6 +142,43 @@ export function exactPrivatePeerMutationSpec(plan,globalOrgID,publicKey) {
     sourceOnly:true,mainnetAuthorized:false
   });
 }
+// OFFLINE SOURCE-ONLY removal contract. The provider schema's
+// RemoveWireGuardPeerInput accepts only organizationId and name (other
+// optional fields are intentionally never set); it does NOT take pubkey or
+// network. The original-run name is therefore derived from the exact plan,
+// and an *independent complete* provider inventory must prove final absence.
+export const FIXED_6PN_PEER_REMOVE_MUTATION=
+  'mutation($input: RemoveWireGuardPeerInput!) { removeWireGuardPeer(input: $input) { organization { id slug } } }';
+export function exactPrivatePeerRemovalSpec(plan,globalOrgID){
+  if(!isPlan(plan))reject('BAD_PLAN');
+  if(!validGlobalOrgID(globalOrgID))reject('ORG_GLOBAL_ID_UNVERIFIED');
+  return Object.freeze({
+    query:FIXED_6PN_PEER_REMOVE_MUTATION,
+    variables:Object.freeze({input:Object.freeze({
+      organizationId:globalOrgID,name:plan.peerName
+    })}),
+    sourceOnly:true,mainnetAuthorized:false
+  });
+}
+export function verifyPrivatePeerRemovalReceipt(plan,globalOrgID,packet){
+  if(!isPlan(plan))reject('BAD_PLAN');
+  if(!validGlobalOrgID(globalOrgID))reject('ORG_GLOBAL_ID_UNVERIFIED');
+  // A mutation response proves no WireGuard peer revocation by itself.
+  // Empty GraphQL errors array, extra provider keys or a mismatch are NO-GO.
+  if(!keysAre(packet,['data'])||
+     !keysAre(packet.data,['removeWireGuardPeer'])||
+     !keysAre(packet.data.removeWireGuardPeer,['organization'])||
+     !keysAre(packet.data.removeWireGuardPeer.organization,['id','slug'])||
+     packet.data.removeWireGuardPeer.organization.id!==globalOrgID||
+     packet.data.removeWireGuardPeer.organization.slug!==EXACT_ORG)
+    reject('PEER_REMOVE_RECEIPT_UNVERIFIED');
+  return Object.freeze({
+    originalRunRemovalReceiptShapeVerified:true,
+    peerAbsentInIndependentInventoryVerified:false,
+    originalGHPrivateKeyStillRunnerLocalUnproven:true,
+    actualTunnelVerified:false,mainnetAuthorized:false
+  });
+}
 // Reject syntactically invalid IPv6: a loose fdaa: regex is not proof of
 // a routable Fly 6PN peer address. This is purely local URL parsing.
 function validFly6PNIPv6(candidate) {
@@ -224,31 +261,53 @@ export function verifyIndependentPrivate6PNPeerInventory(plan,originalPublicKey,
   });
 }
 
-export function verifyIndependentPrivate6PNTeardown(plan,originalPublicKey,proof) {
+// Verify *complete* independently retrieved provider peer records, not a
+// mutation reply or caller-filtered roster. No peer named like our original
+// run, using the original GH public key, OR still attached to its custom
+// network may survive. Foreign CORTEX peers in their own networks are fine.
+function verifyRevokedPeerAbsent(plan,originalPublicKey,proof,includeApp){
   if(!isPlan(plan))reject('BAD_PLAN');
   decodePublicKey(originalPublicKey);
-  if(!object(proof)||Object.keys(proof).sort().join(',')!==
-     ['app_http_status','peers_http_status','total_peers','next_cursor','peers'].sort().join(',')||
-     proof.next_cursor!==null||
-     proof.app_http_status!==404||proof.peers_http_status!==200||
-     !Number.isSafeInteger(proof.total_peers)||proof.total_peers<0||
-     proof.total_peers>200||!Array.isArray(proof.peers)||
-     proof.peers.length!==proof.total_peers)
+  const fields=includeApp?
+    ['app_http_status','peers_http_status','total_peers','next_cursor','peers']:
+    ['peers_http_status','total_peers','next_cursor','peers'];
+  if(!keysAre(proof,fields)||
+     includeApp&&proof.app_http_status!==404||
+     proof.peers_http_status!==200||proof.next_cursor!==null||
+     !Number.isSafeInteger(proof.total_peers)||
+     proof.total_peers<0||proof.total_peers>200||
+     !Array.isArray(proof.peers)||proof.peers.length!==proof.total_peers)
     reject('TEARDOWN_UNVERIFIED');
-  // Real Fly peer listing must be complete, independently re-read AFTER
-  // exact peer deletion. An app HTTP404 alone can never prove peer absence.
-  const seen=new Set(),keys=new Set();
+  const names=new Set(),keys=new Set();
   for(const peer of proof.peers){
-    if(!keysAre(peer,['name','pubkey'])||
+    if(!keysAre(peer,['name','network','pubkey'])||
        typeof peer.name!=='string'||peer.name.length<1||peer.name.length>150||
        !/^[a-zA-Z0-9_.-]+$/.test(peer.name)||
-       seen.has(peer.name)||keys.has(peer.pubkey)||
-       peer.name===plan.peerName||peer.pubkey===originalPublicKey)
+       typeof peer.network!=='string'||peer.network.length<1||
+       peer.network.length>63||!/^[a-z][a-z0-9-]*$/.test(peer.network)||
+       names.has(peer.name)||keys.has(peer.pubkey)||
+       peer.name===plan.peerName||
+       peer.network===plan.network||
+       peer.pubkey===originalPublicKey)
       reject('PEER_STILL_PRESENT_OR_UNVERIFIED');
     decodePublicKey(peer.pubkey);
-    seen.add(peer.name);
+    names.add(peer.name);
     keys.add(peer.pubkey);
   }
+  return true;
+}
+export function verifyIndependentPrivate6PNPeerRevocation(plan,originalPublicKey,proof){
+  verifyRevokedPeerAbsent(plan,originalPublicKey,proof,false);
+  return Object.freeze({
+    originalRunPeerAbsentInCompleteProviderInventory:true,
+    originalGHWireGuardPublicKeyAbsent:true,
+    noOtherPeerInOriginalCustom6PN:true,
+    providerReadbackAuthenticated:false,
+    actualTunnelVerified:false,mainnetAuthorized:false
+  });
+}
+export function verifyIndependentPrivate6PNTeardown(plan,originalPublicKey,proof) {
+  verifyRevokedPeerAbsent(plan,originalPublicKey,proof,true);
   return Object.freeze({
     exactAppAbsentHTTP404:true,originalPeerAbsentInCompleteList:true,
     networkNameMayPersist:true,mainnetAuthorized:false
