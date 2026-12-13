@@ -1,0 +1,20 @@
+# Zephyr V3 — fail-closed scoped Fly 6PN post-create readback
+
+**13 December 2026 | physical original 4-GH-runner conditional PRECOMMIT trial | P0 #327 / #290**
+
+## Verified failed physical trial, no paid Machine
+
+[Real workflow #49151377073](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49151377073) on protected main source `4ba968d5410f0bb1ccd5ba8fd85228a987465628`:
+four actual original GitHub VM ML-DSA PREVOTEs and post-polka conditional PRECOMMIT signatures **SUCCESS**; fifth real polka coordinator **SUCCESS**; sixth independent original-key public two-phase verifier/exporter **SUCCESS**. The pre-Fly GH sender independently verified the public bundle, and both separate GitHub OIDC controller/broker capability plus the pre-create 6PN check passed. The controller created a source-scoped Fly app but **refused to allocate any public IP or launch a Machine** when the *immediate* post-create read-only Fly app/peer inventory could not verify the exact custom private network. The original controller reported `ZEPHYR_V3_FLY_6PN_SCOPED_POSTCREATE_UNVERIFIED`, HTTP 503; independently verified exact-app cleanup HTTP 404 was **true**. Therefore the conditional signed PRECOMMIT did NOT reach an original Fly Go process, and no physical two-phase WAN BFT claim is authorized.
+
+## Narrow mitigation: no weakening of isolation or trust
+
+Fly's documented Machines API listing is the authoritative source of an app's custom private 6PN membership. The earlier implementation checked the complete independent personal-organization app listing, exact SHA/run/attempt/nonce custom network and signed organization/WireGuard peer roster **only once**, immediately after app POST. Provider list visibility may lag. Source now performs at most **four** read-only after-create verification attempts, with strictly bounded inter-attempt delays 250 ms, 750 ms and 1,750 ms. It may retry ONLY the idempotent and independently authenticated broker inventory query, NEVER the app POST, paid IPv4 allocation, Machine creation, signer, namespace or shared broker token. Every attempt rechecks the full original scope and foreign CORTEX app/peer absence against the complete Fly readback, not a local cache.
+
+If all four attempts fail, the D1-owned exact app is destroyed and checked absent with provider HTTP 404 **before any IP or Machine**. Only a POSITIVE independently authenticated exact custom 6PN + empty foreign-app/peer snapshot permits proceeding. Any explicit wrong app network, wrong organization, forged/no provider response or unrelated 6PN remains NO-GO; no stale data is silently trusted.
+
+On failure a **finite allowlisted safe error class** and the number of read-only checks are emitted, so another run can distinguish a truly wrong network/foreign peer from late or malformed provider inventory. Never expose private Fly token, original scoped app name, personal organization global ID, WireGuard key/peer/IPv6, other CORTEX app names or raw provider payload. No source changes to Postmaster/CORTEX, Fly private broker, GH signer, wallets, consensus or live routes.
+
+This source PR's tests simulate two missing after-create inventory snapshots followed by a real same-app correct readback (one app, one machine) as well as four persistently missing snapshots with no Machine/IP, exact-app HTTP 404 and no retry of the ambiguous original app. Independent CI must be green before shipping **only the isolated Zephyr-only Cloudflare controller Worker**, preserving its two bindings `FLY_SHARED_INTERNAL` and `FLY_V3_DB`; deploying any other Worker or changing shared routes/secrets is forbidden.
+
+**Limitations:** provider eventual-consistency timing is an engineering hypothesis, not a confirmed diagnosis of this first live failure. A fresh exact-protected-main physical trial, with strict one-use authorization and published safe failure-class telemetry, is required to validate this correction. No independent validators or executed H1/H2 Byzantine BFT finality, nonrollbackable global signing custody, trusted genesis, production PQ X.509 or MAINNET GO is established. Future production is only **Zephyr V3**.
