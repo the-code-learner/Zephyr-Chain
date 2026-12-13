@@ -557,33 +557,20 @@ test('paid Fly source and direct workflows reject OLD production broker/controll
   }
 });
 
-test('unique PR 400 one-use protected-main conditional 6PN physical retry is immutable and fail-closed',()=>{
- const workflow=readFileSync('.github/workflows/v3-gh-fly-direct.yml','utf8');
- const beginning=workflow.indexOf('  one-shot-original-four-runner-conditional-fly-dispatch:');
- const end=workflow.indexOf('  original-gh-prevote-signers:',beginning);
- assert.ok(beginning>=0 && end>beginning,'dedicated guarded one-shot job must exist');
- const once=workflow.slice(beginning,end);
- const exact='test(v3): original four GH conditional PRECOMMIT Fly 6PN retry (#400)';
- assert.ok(once.includes(exact),'one-time push must be exact source title');
- assert.match(once,/pull_number: 400/);
-  assert.ok(!once.includes('pull_number: 398'),'retired consumed PR #398 cannot authorize this retry');
- assert.match(once,/context\.eventName !== 'push'/);
- assert.match(once,/context\.ref !== 'refs\/heads\/main'/);
- assert.match(once,/context\.payload\.after !== context\.sha/);
- assert.match(once,/context\.payload\.head_commit\?\.message\?\.split/);
- assert.match(once,/pr\.data\.merge_commit_sha !== context\.sha/);
- assert.match(once,/main\.data\.commit\.sha !== context\.sha/);
- const reservation='refs/tags/zephyr-v3-four-gh-conditional-precommit-real-fly-once-pr400';
-  assert.ok(!once.includes('refs/tags/zephyr-v3-four-gh-conditional-precommit-real-fly-once-pr398'),'prior consumed tag is not reusable');
- assert.ok(once.includes(reservation));
- assert.ok(once.indexOf('github.rest.git.createRef')>0);
- assert.ok(once.indexOf('github.rest.git.createRef')<once.indexOf('github.rest.actions.createWorkflowDispatch'),
-  'atomic immutable one-use reservation must come BEFORE any Fly workflow dispatch');
- assert.match(once,/inputs: \{launch_fly: 'true', conditional_two_phase: 'true'\}/);
- assert.ok(!once.includes('pull_number: 395'));
-  assert.ok(!once.includes('real Fly physical proof (#398)'));
-  assert.ok(!once.includes('pr398'));
- assert.match(workflow,/conditional_two_phase:\s*\n\s*description:[^\n]*\n\s*required: true\s*\n\s*default: false/);
- assert.match(workflow,/needs\['conditional-sixth-verifier'\]\.result == 'success'/);
- assert.match(workflow,/if: inputs\.conditional_two_phase == true[\s\S]*?name: v3-gh-live-original-key-conditional-two-phase-for-fly/);
+test('consumed PR400 physical Fly source authorization is retired; future paid runs remain strictly manual',()=>{
+  const workflow=readFileSync('.github/workflows/v3-gh-fly-direct.yml','utf8');
+  assert.doesNotMatch(workflow,/one-shot-original-four-runner-conditional-fly-dispatch:/,
+    'consumed one-shot push job must not survive on main');
+  assert.doesNotMatch(workflow,/github\.rest\.actions\.createWorkflowDispatch|github\.rest\.git\.createRef/,
+    'no new automatic paid workflow_dispatch or one-use tag may be emitted from main push');
+  assert.doesNotMatch(workflow,/pull_number: (395|398|400)/);
+  assert.doesNotMatch(workflow,/zephyr-v3-four-gh-conditional-precommit-real-fly-once-pr(?:395|398|400)/);
+  assert.match(workflow,/workflow_dispatch:/,'only explicit manual Fly test path remains');
+  assert.match(workflow,/launch_fly:\s*\n\s*description:[^\n]*\n\s*required: true\s*\n\s*default: false/);
+  assert.match(workflow,/conditional_two_phase:\s*\n\s*description:[^\n]*\n\s*required: true\s*\n\s*default: false/);
+  assert.match(workflow,/if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/,
+    'live signer admission must remain manual/protected-main only');
+  assert.match(workflow,/needs\['conditional-sixth-verifier'\]\.result == 'success'/,
+    'real two-phase Fly must depend on independent GH quorum verification');
+  assert.match(workflow,/if: inputs\.conditional_two_phase == true[\s\S]*?name: v3-gh-live-original-key-conditional-two-phase-for-fly/);
 });
