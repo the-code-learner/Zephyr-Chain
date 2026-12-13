@@ -248,6 +248,6 @@ test('zero provider calls on forged scope, changed workflow, malformed GH key, n
   assert.equal(expired.status,409);
   const pre=x.calls.length;
   entry.state='CLEANED';entry.deadline_ms=Date.now()+10000;
-  assert.equal((await x.run(post('peer-readonly',clientRequest('before-add'))).status,409);
+  assert.equal((await x.run(post('peer-readonly',clientRequest('before-add')))).status,409);
   assert.equal(x.calls.length,pre);
 });
