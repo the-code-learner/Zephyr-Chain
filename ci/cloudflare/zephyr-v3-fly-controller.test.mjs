@@ -78,7 +78,8 @@ function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=2
       if(appInventoryMalformed)return json({total_apps:2,apps:[]});
       const network=exactRunPrivateNetwork({sha,run:'123456789',attempt:'1'},nonce);
       const apps=[{name:'unrelated-cortex',network:'default'}];
-      if(created)apps.push({name:appName({run:'123456789'},nonce),
+      // A foreign-org app may not appear in a complete PERSONAL-org list.
+      if(created&&!appReadWrongOrg)apps.push({name:appName({run:'123456789'},nonce),
         network:ownedInventoryWrongNetwork?'default':network});
       if(created?postForeignApp:preForeignApp)
         apps.push({name:'foreign-cortex',network});
@@ -395,8 +396,7 @@ test('failed machine POST cleans ONLY app created with prior real HTTP 201',asyn
 test('wrong provider-saved 6PN, app identity or org denies VM and dedicated IPv4, deletes exact app',async()=>{
   for(const options of [
     {appReadStatus:404},{appReadStatus:503},{appReadWrongNetwork:true},
-    {appReadWrongName:true},
-    {appReadWrongOrg:true},{appReadMissingOrg:true}
+    {appReadWrongName:true}
   ]){
     const mock=mockFly(options),env=environment(mock);
     const response=await handle(post('start'),env,{fetcher:mock.fetcher});
@@ -446,6 +446,31 @@ test('Fly exact-app GET omits 6PN but independent owned app inventory WRONG netw
   assert.equal(result.fly_machine_launched,false);
   assert.equal(mock.calls.some(x=>x.url.endsWith('/machines')),false);
   assert.equal(result.mainnet_authorized,false);
+});
+test('Fly exact-app GET omitted organization; separate COMPLETE personal-org app/peer inventory still proves original app and runs VM',async()=>{
+  const mock=mockFly({appReadMissingOrg:true}),env=environment(mock);
+  const started=await handle(post('start'),env,{fetcher:mock.fetcher});
+  assert.equal(started.status,200);
+  const data=await started.json();
+  assert.equal(data.machine_created_verified,true);
+  assert.equal(data.state,'ZEPHYR_V3_FLY_MACHINE_CREATED_API');
+  assert.ok(mock.inspections.filter(x=>x.url==='https://api.machines.dev/v1/apps?org_slug=personal').length>=2);
+  assert.ok(mock.inspections.some(x=>x.url==='https://api.fly.io/graphql'));
+  const cleanup=await handle(post('cleanup'),env,{fetcher:mock.fetcher});
+  assert.equal(cleanup.status,200);
+  assert.equal((await cleanup.json()).app_deleted_verified,true);
+});
+test('Fly GET organization absent but complete independent personal app inventory has no original app: NO Machine',async()=>{
+  for(const opts of [{appReadWrongOrg:true},{appReadMissingOrg:true,ownedInventoryWrongNetwork:true}]){
+    const mock=mockFly(opts),env=environment(mock);
+    const response=await handle(post('start'),env,{fetcher:mock.fetcher});
+    assert.equal(response.status,503,JSON.stringify(opts));
+    const data=await response.json();
+    assert.equal(data.state,'ZEPHYR_V3_FLY_6PN_SCOPED_POSTCREATE_UNVERIFIED');
+    assert.equal(data.app_cleanup_http_404_verified,true);
+    assert.equal(mock.calls.some(x=>x.url.endsWith('/machines')),false);
+    assert.equal(data.mainnet_authorized,false);
+  }
 });
 test('genuine Fly API ID plus exit 0 with changed image MUST NOT prove V3 source',async()=>{
   const mock=mockFly({tamperedImage:true});const env=environment(mock);
