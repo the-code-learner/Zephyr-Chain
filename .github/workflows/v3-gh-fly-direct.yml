@@ -99,11 +99,22 @@ jobs:
              "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           umask 077
           openssl rand -hex 16 > "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-nonce.txt"
+          # Original GH runner generates the ML-DSA private seed BEFORE
+          # creating Fly; only its public-key hash enters the signed OIDC
+          # control plane in the single-run TLS test certificate URI SAN.
+          go -C v3/pq-go127 run ./cmd/zephyr-v3-gh-fly-direct \
+            -mode=issue-key -sha="$GITHUB_SHA" -run="$GITHUB_RUN_ID" \
+            -attempt="$GITHUB_RUN_ATTEMPT" \
+            -out="$RUNNER_TEMP/zephyr-v3-gh-fly-direct-mldsa.key" \
+            > "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-mldsa.sha256"
+          gh_key_fingerprint="$(cat "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-mldsa.sha256")"
+          [[ "$gh_key_fingerprint" =~ ^[0-9a-f]{64}$ ]]
+          test "$(stat -c '%a' "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-mldsa.key")" = 600
           openssl genpkey -algorithm ED25519 -out "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem"
           openssl req -new -x509 -key "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem" \
             -out "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" -days 1 \
             -subj '/CN=zephyr-v3-fly-direct-research.invalid' \
-            -addext 'subjectAltName=DNS:zephyr-v3-fly-direct-research.invalid' \
+            -addext "subjectAltName=DNS:zephyr-v3-fly-direct-research.invalid,URI:urn:zephyr:v3:gh-mldsa65:$gh_key_fingerprint" \
             -addext 'basicConstraints=critical,CA:TRUE' \
             -addext 'keyUsage=critical,digitalSignature,keyCertSign' \
             -addext 'extendedKeyUsage=serverAuth'
@@ -153,6 +164,7 @@ jobs:
             .NegotiatedHybridTLS==true and
             .PinnedGHProvisionedTestCertificate==true and
             .OriginalGHMLDSAPrevoteVerifiedByFly==true and
+            .OriginalGHMLDSAKeyPinnedBeforeFlyStart==true and
             .OriginalFlyMLDSAWitnessVerifiedByGH==true and
             .TLSSessionExporterBound==true and
             .FlyGeneratedIndependentEphemeralKey==true and
@@ -211,5 +223,7 @@ jobs:
         if: always() && steps.ephemeral.outcome == 'success'
         run: |
           rm -f -- "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem" \
-            "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem"
+            "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" \
+            "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-mldsa.key" \
+            "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-mldsa.sha256"
           echo 'MAINNET NO-GO: GH-Fly original PIDs nested end-to-end hybrid TLS over Fly Proxy shared IPv4, test-only classical x509 trust pin, one height no BFT or independent custodians.'
