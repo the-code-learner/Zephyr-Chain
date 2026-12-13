@@ -400,7 +400,6 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		return report{}, rejected
 	}
 	var proof originalBridgeProof
-	var err error
 	if executed != nil {
 		if runnerPolka != nil || conditional != nil {
 			return report{}, rejected
