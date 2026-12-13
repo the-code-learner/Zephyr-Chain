@@ -3,15 +3,19 @@
 package pqwire
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func testLocalWALPins(p10, p11 ExperimentalFencedHeightEvidence) map[uint64]ExperimentalLocalHeightPins {
@@ -374,6 +378,13 @@ func TestV3LocalWALSubprocessCAS(t *testing.T) {
 		return
 	}
 	t.Log("CAS_SUCCESS")
+	// Only the explicit SIGKILL harness enters this mode. Print after the
+	// proof-aware WAL CAS has fsync'd and read back its new revision, then
+	// hold the child process alive so the parent can kill its real PID.
+	if os.Getenv("ZEPHYR_V3_LOCAL_WAL_CRASH_AFTER_CAS") == "1" {
+		fmt.Fprintln(os.Stdout, "V3_WAL_DURABLE_CAS_BEFORE_SIGKILL")
+		time.Sleep(time.Hour)
+	}
 }
 
 func TestV3LocalWALTwoIndependentOSProcessesRaceSingleOriginalKey(t *testing.T) {
@@ -457,6 +468,108 @@ func TestV3LocalWALTwoIndependentOSProcessesRaceSingleOriginalKey(t *testing.T) 
 	}
 	if _, err := after.SignVerifiedPrevote(context.Background(), c10); !errors.Is(err, ErrExperimentalProposalAdmission) {
 		t.Fatalf("second process duplicated first PREVOTE: %v", err)
+	}
+}
+
+// A real Linux SIGKILL immediately after a source-pinned proof-aware
+// reservation must leave the original key's PREVOTE intent burned.
+// Merely Close/Open on one PID is not evidence that the kernel releases
+// locks and that the on-disk fsync'd reservation survives process death.
+func TestV3LocalWALRealSIGKILLAfterFsyncedReservation(t *testing.T) {
+	f, _, original, c10, _, p10, p11 := testVerifiedCandidateFixture(t)
+	genesis, err := NewExperimentalSigningJournalGenesis(
+		original.publicKey, f.network, 7, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := testLocalWALPins(p10, p11)
+	root := t.TempDir()
+	dir := filepath.Join(root, "protected")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	wal, err := ProvisionExperimentalLocalWAL(dir, genesis, pins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fixture := localWALProcessFixture{Genesis: genesis, Pins: pins, Candidate: c10}
+	raw, err := json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "public-fixture.json")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0],
+		"-test.run=^TestV3LocalWALSubprocessCAS$", "-test.v")
+	cmd.Env = append(os.Environ(),
+		"ZEPHYR_V3_LOCAL_WAL_CHILD="+path,
+		"ZEPHYR_V3_LOCAL_WAL_DIRECTORY="+dir,
+		"ZEPHYR_V3_LOCAL_WAL_CRASH_AFTER_CAS=1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// The child prints this only AFTER CAS+fsync+verified readback, not
+	// when its proposal merely validates or it acquires a lock.
+	seenDurable := false
+	scanner := bufio.NewScanner(stdout)
+	for scanner.Scan() {
+		if strings.Contains(scanner.Text(), "V3_WAL_DURABLE_CAS_BEFORE_SIGKILL") {
+			seenDurable = true
+			break
+		}
+	}
+	if !seenDurable {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("child did not durably reserve before SIGKILL: %v %s", scanner.Err(), stderr.String())
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		_ = cmd.Wait()
+		t.Fatalf("failed to SIGKILL actual CAS child PID: %v", err)
+	}
+	err = cmd.Wait()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || ctx.Err() != nil {
+		t.Fatalf("expected operator SIGKILL, not clean/timeout exit: %v %v", err, ctx.Err())
+	}
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
+		t.Fatalf("child was not killed by SIGKILL: %v", status)
+	}
+
+	// A second independent OS process has died. Re-open the protected
+	// signer from scratch; the durable reservation must still be there.
+	restarted, err := OpenExperimentalLocalWAL(dir, genesis, pins)
+	if err != nil {
+		t.Fatalf("SIGKILL lost original on-disk WAL: %v", err)
+	}
+	defer restarted.Close()
+	entry, err := restarted.Load(context.Background(), original.publicKey)
+	if err != nil || entry.Revision != 2 || !entry.State.HasPrevote ||
+		entry.State.LastPrevoteTarget != c10.Proposal.Target {
+		t.Fatalf("SIGKILL rolled back fsync'd original PREVOTE reservation: %v", err)
+	}
+	signer, err := NewExperimentalVerifiedCandidateSigner(
+		f.validatorA[0], restarted, f.network, 7, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signer.SignVerifiedPrevote(context.Background(), c10); !errors.Is(err, ErrExperimentalProposalAdmission) {
+		t.Fatalf("crash-restarted original ML-DSA key duplicated spent PREVOTE: %v", err)
 	}
 }
 
