@@ -26,34 +26,34 @@ type executedH2Manifest struct {
 }
 
 type executedH2PublicProof struct {
-	Protocol string `json:"protocol"`
-	Commit string `json:"commit_sha"`
-	RunID string `json:"github_run_id"`
-	Attempt string `json:"github_attempt"`
-	Height1 uint64 `json:"verified_h1"`
-	Height2 uint64 `json:"verified_h2"`
-	H1Hash string `json:"verified_h1_hash_hex"`
-	H2Hash string `json:"verified_h2_hash_hex"`
-	H2StateRoot string `json:"verified_h2_state_root_hex"`
-	SameFourOriginalValidatorKeys bool `json:"same_four_original_validator_keys"`
-	SameOriginalLinuxVMProcesses bool `json:"same_original_github_vm_jobs"`
-	H1SignedTransferReexecuted bool `json:"h1_signed_transfer_reexecuted"`
-	H2EmptyBlockStateContinuity bool `json:"h2_empty_body_and_state_continuity_verified"`
-	H2ScheduledOriginalProposer bool `json:"h2_original_scheduled_proposer_verified"`
-	H1H2ThreeOfFourPhaseQCs bool `json:"both_heights_3of4_phase_qcs_verified"`
-	H2FourOriginalPolkaWitnesses bool `json:"h2_four_original_polka_witnesses_verified"`
-	ExternalGenesisTrustVerified bool `json:"independent_genesis_and_roster_provenance_verified"`
-	IndependentOperatorsVerified bool `json:"independent_operator_custody_verified"`
-	RealWANTransportVerified bool `json:"physical_cross_provider_transport_verified"`
-	ExecutedBFTFinalityVerified bool `json:"executed_bft_finality_verified"`
-	MainnetAuthorized bool `json:"mainnet_authorized"`
-	H1 pqwire.GHRunnerExecutedPhaseBundle `json:"h1"`
-	H2 pqwire.ExperimentalProposedCandidate `json:"h2"`
-	H2Prevotes [][]byte `json:"h2_prevotes"`
-	H2PrevoteQC []byte `json:"h2_prevote_qc"`
-	H2Precommits [][]byte `json:"h2_precommits"`
-	H2PrecommitQC []byte `json:"h2_precommit_qc"`
-	H2PolkaWitnesses [][]byte `json:"h2_polka_witnesses"`
+	Protocol                      string                               `json:"protocol"`
+	Commit                        string                               `json:"commit_sha"`
+	RunID                         string                               `json:"github_run_id"`
+	Attempt                       string                               `json:"github_attempt"`
+	Height1                       uint64                               `json:"verified_h1"`
+	Height2                       uint64                               `json:"verified_h2"`
+	H1Hash                        string                               `json:"verified_h1_hash_hex"`
+	H2Hash                        string                               `json:"verified_h2_hash_hex"`
+	H2StateRoot                   string                               `json:"verified_h2_state_root_hex"`
+	SameFourOriginalValidatorKeys bool                                 `json:"same_four_original_validator_keys"`
+	SameOriginalLinuxVMProcesses  bool                                 `json:"same_original_github_vm_jobs"`
+	H1SignedTransferReexecuted    bool                                 `json:"h1_signed_transfer_reexecuted"`
+	H2EmptyBlockStateContinuity   bool                                 `json:"h2_empty_body_and_state_continuity_verified"`
+	H2ScheduledOriginalProposer   bool                                 `json:"h2_original_scheduled_proposer_verified"`
+	H1H2ThreeOfFourPhaseQCs       bool                                 `json:"both_heights_3of4_phase_qcs_verified"`
+	H2FourOriginalPolkaWitnesses  bool                                 `json:"h2_four_original_polka_witnesses_verified"`
+	ExternalGenesisTrustVerified  bool                                 `json:"independent_genesis_and_roster_provenance_verified"`
+	IndependentOperatorsVerified  bool                                 `json:"independent_operator_custody_verified"`
+	RealWANTransportVerified      bool                                 `json:"physical_cross_provider_transport_verified"`
+	ExecutedBFTFinalityVerified   bool                                 `json:"executed_bft_finality_verified"`
+	MainnetAuthorized             bool                                 `json:"mainnet_authorized"`
+	H1                            pqwire.GHRunnerExecutedPhaseBundle   `json:"h1"`
+	H2                            pqwire.ExperimentalProposedCandidate `json:"h2"`
+	H2Prevotes                    [][]byte                             `json:"h2_prevotes"`
+	H2PrevoteQC                   []byte                               `json:"h2_prevote_qc"`
+	H2Precommits                  [][]byte                             `json:"h2_precommits"`
+	H2PrecommitQC                 []byte                               `json:"h2_precommit_qc"`
+	H2PolkaWitnesses              [][]byte                             `json:"h2_polka_witnesses"`
 }
 
 // The source H0 pin and first transfer are intentionally synthetic. Verify
@@ -357,16 +357,16 @@ func runExecutedH2(mode string, c challenge, slot int, dir, candidate, qcPath, o
 			}
 			report := executedH2PublicProof{
 				Protocol: "zephyr/v3/ML-DSA-65/original-GH-H1-H2-executed-two-phase/source-lab",
-				Commit: c.Commit, RunID: c.RunID, Attempt: c.Attempt,
+				Commit:   c.Commit, RunID: c.RunID, Attempt: c.Attempt,
 				Height1: 1, Height2: 2,
-				H1Hash: hex.EncodeToString(h1.ExecutedBlockHash[:]),
-				H2Hash: hex.EncodeToString(target[:]),
-				H2StateRoot: hex.EncodeToString(h1.ExecutedStateRoot[:]),
+				H1Hash:                        hex.EncodeToString(h1.ExecutedBlockHash[:]),
+				H2Hash:                        hex.EncodeToString(target[:]),
+				H2StateRoot:                   hex.EncodeToString(h1.ExecutedStateRoot[:]),
 				SameFourOriginalValidatorKeys: true, SameOriginalLinuxVMProcesses: true,
 				H1SignedTransferReexecuted: true, H2EmptyBlockStateContinuity: true,
 				H2ScheduledOriginalProposer: true, H1H2ThreeOfFourPhaseQCs: true,
 				H2FourOriginalPolkaWitnesses: true,
-				H1: m.H1, H2: m.H2.Candidate,
+				H1:                           m.H1, H2: m.H2.Candidate,
 				H2Prevotes: pWires, H2PrevoteQC: polka,
 				H2Precommits: cWires, H2PrecommitQC: commitQC, H2PolkaWitnesses: wires,
 			}
