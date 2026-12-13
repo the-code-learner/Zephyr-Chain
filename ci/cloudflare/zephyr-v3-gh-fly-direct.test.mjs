@@ -556,3 +556,30 @@ test('paid Fly source and direct workflows reject OLD production broker/controll
     assert.notEqual(old.fly_6pn_source_contract_v1_ready,true);
   }
 });
+
+test('unique PR 398 one-use protected-main physical conditional GH Fly dispatch is immutable and fail-closed',()=>{
+ const workflow=readFileSync('.github/workflows/v3-gh-fly-direct.yml','utf8');
+ const beginning=workflow.indexOf('  one-shot-original-four-runner-conditional-fly-dispatch:');
+ const end=workflow.indexOf('  original-gh-prevote-signers:',beginning);
+ assert.ok(beginning>=0 && end>beginning,'dedicated guarded one-shot job must exist');
+ const once=workflow.slice(beginning,end);
+ const exact='test(v3): original four GH conditional PRECOMMIT real Fly physical proof (#398)';
+ assert.ok(once.includes(exact),'one-time push must be exact source title');
+ assert.match(once,/pull_number: 398/);
+ assert.match(once,/context\.eventName !== 'push'/);
+ assert.match(once,/context\.ref !== 'refs\/heads\/main'/);
+ assert.match(once,/context\.payload\.after !== context\.sha/);
+ assert.match(once,/context\.payload\.head_commit\?\.message\?\.split/);
+ assert.match(once,/pr\.data\.merge_commit_sha !== context\.sha/);
+ assert.match(once,/main\.data\.commit\.sha !== context\.sha/);
+ const reservation='refs/tags/zephyr-v3-four-gh-conditional-precommit-real-fly-once-pr398';
+ assert.ok(once.includes(reservation));
+ assert.ok(once.indexOf('github.rest.git.createRef')>0);
+ assert.ok(once.indexOf('github.rest.git.createRef')<once.indexOf('github.rest.actions.createWorkflowDispatch'),
+  'atomic immutable one-use reservation must come BEFORE any Fly workflow dispatch');
+ assert.match(once,/inputs: \{launch_fly: 'true', conditional_two_phase: 'true'\}/);
+ assert.ok(!once.includes('pull_number: 395'));
+ assert.match(workflow,/conditional_two_phase:\s*\n\s*description:[^\n]*\n\s*required: true\s*\n\s*default: false/);
+ assert.match(workflow,/needs\['conditional-sixth-verifier'\]\.result == 'success'/);
+ assert.match(workflow,/if: inputs\.conditional_two_phase == true[\s\S]*?name: v3-gh-live-original-key-conditional-two-phase-for-fly/);
+});
