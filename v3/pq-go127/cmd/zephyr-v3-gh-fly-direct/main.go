@@ -75,6 +75,7 @@ type message struct {
 	Nonce               [32]byte
 	Prevote             []byte
 	OriginalRunnerPolka *pqwire.GHRunnerPolkaBundle
+	OriginalConditionalPolka *pqwire.GHRunnerConditionalPhaseBundle
 	Production          bool
 }
 type answer struct {
@@ -86,7 +87,10 @@ type answer struct {
 	OriginalFourRunnerPolkaVerified     bool
 	FourDistinctSignedBootsVerified     bool
 	OriginalRunnerPrevoteQCSHA256       [32]byte
+	OriginalRunnerPrecommitQCSHA256     [32]byte
 	OriginalRunnerRosterRoot            [32]byte
+	OriginalConditionalPrecommitVerified bool
+	OriginalFourPolkaWitnessesVerified  bool
 }
 type report struct {
 	Protocol, SourceSHA, RunID, RunAttempt                                               string
@@ -100,6 +104,8 @@ type report struct {
 	InnerEndToEndHybridTLSVerified, RealCrossProviderApplicationExchange                 bool
 	OriginalFourRunnerPrevoteQCVerifiedOnFly, FourOriginalRunnerSignedBootsVerifiedOnFly bool
 	OriginalRunnerPrevoteQCSHA256, OriginalRunnerRosterRootSHA256                        string
+	OriginalRunnerPrecommitQCSHA256                                                      string
+	OriginalConditionalPrecommitVerified, OriginalFourPolkaWitnessesVerified             bool
 	ExternalValidatorRosterPinned                                                        bool
 }
 
@@ -230,39 +236,32 @@ func serveOne(conn *tls.Conn, s scope) error {
 	// It is authorized for this disposable Fly experiment ONLY by the
 	// original GH requester key pinned before Fly started, which signs the
 	// complete bundle hash within this exact end-to-end TLS exporter.
-	var runnerPolkaHash, runnerRosterRoot [32]byte
-	var proofBinding []byte
+	var proof originalBridgeProof
 	if s.RequireGHRunnerPolka {
-		if msg.OriginalRunnerPolka == nil {
-			return rejected
-		}
-		qcHash, root, err := pqwire.VerifyOriginalGHRunnerPolka(
-			*msg.OriginalRunnerPolka, s.SHA, s.Run, s.Attempt,
+		// The two packet shapes are mutually exclusive. In the conditional
+		// path Fly verifies the PREVOTE QC, four original polka witnesses
+		// and genuine 3/4 PRECOMMIT QC against the same source/roster.
+		verified, err := verifyOriginalBridgeProof(
+			s, msg.OriginalRunnerPolka, msg.OriginalConditionalPolka,
 		)
 		if err != nil {
 			return rejected
 		}
-		canonical, err := json.Marshal(msg.OriginalRunnerPolka)
-		if err != nil || len(canonical) == 0 || len(canonical) > 80000 {
-			return rejected
-		}
-		digest := sha256.Sum256(canonical)
-		proofBinding = digest[:]
-		runnerPolkaHash, runnerRosterRoot = qcHash, root
-	} else if msg.OriginalRunnerPolka != nil {
+		proof = verified
+	} else if msg.OriginalRunnerPolka != nil || msg.OriginalConditionalPolka != nil {
 		return rejected
 	}
 	prevote, err := pqwire.ParseBinary(msg.Prevote)
 	if err != nil || (s.PinnedGHKeyHash != ([32]byte{}) &&
 		sha256.Sum256(prevote.PublicKey) != s.PinnedGHKeyHash) ||
-		verify(prevote, s, pqwire.PurposePrevote, target("prevote", s, msg.Nonce, exporter, proofBinding)) != nil {
+		verify(prevote, s, pqwire.PurposePrevote, target("prevote", s, msg.Nonce, exporter, proof.bindingBytes())) != nil {
 		return rejected
 	}
 	flyKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil || bytes.Equal(flyKey.PublicKey().Bytes(), prevote.PublicKey) {
 		return rejected
 	}
-	witnessBinding := append(append([]byte(nil), msg.Prevote...), proofBinding...)
+	witnessBinding := append(append([]byte(nil), msg.Prevote...), proof.bindingBytes()...)
 	witness, err := pqwire.SignExperimental(flyKey, pqwire.PurposeWitness, s.network(), 0, 1, 0,
 		target("witness", s, msg.Nonce, exporter, witnessBinding))
 	if err != nil {
@@ -276,8 +275,11 @@ func serveOne(conn *tls.Conn, s scope) error {
 		PrevoteSHA: sha256.Sum256(msg.Prevote), Witness: wire, RealHybrid: true, NoCloudflare: true, NoMainnet: true,
 		OriginalFourRunnerPolkaVerified: s.RequireGHRunnerPolka,
 		FourDistinctSignedBootsVerified: s.RequireGHRunnerPolka,
-		OriginalRunnerPrevoteQCSHA256:   runnerPolkaHash,
-		OriginalRunnerRosterRoot:        runnerRosterRoot}
+		OriginalRunnerPrevoteQCSHA256:       proof.prevoteSHA,
+		OriginalRunnerPrecommitQCSHA256:     proof.precommitSHA,
+		OriginalRunnerRosterRoot:            proof.rosterRoot,
+		OriginalConditionalPrecommitVerified: proof.conditional,
+		OriginalFourPolkaWitnessesVerified:  proof.conditional}
 	if json.NewEncoder(conn).Encode(response) != nil {
 		return rejected
 	}
@@ -331,6 +333,12 @@ func runServer(s scope, certB64, keyB64, bind string) error {
 	return rejected
 }
 func probe(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, runnerPolka *pqwire.GHRunnerPolkaBundle) (report, error) {
+	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, runnerPolka, nil)
+}
+func probeConditional(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, conditional *pqwire.GHRunnerConditionalPhaseBundle) (report, error) {
+	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, conditional)
+}
+func probeProof(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, runnerPolka *pqwire.GHRunnerPolkaBundle, conditional *pqwire.GHRunnerConditionalPhaseBundle) (report, error) {
 	if !originalGHRunner(s) || !validFlyAddr.MatchString(address) || ghKey == nil {
 		return report{}, rejected
 	}
@@ -340,20 +348,13 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 	if err != nil || pin != sha256.Sum256(ghKey.PublicKey().Bytes()) {
 		return report{}, rejected
 	}
-	if runnerPolka == nil || !throughFlyProxy {
+	if !throughFlyProxy {
 		return report{}, rejected
 	}
-	qcHash, rosterRoot, err := pqwire.VerifyOriginalGHRunnerPolka(
-		*runnerPolka, s.SHA, s.Run, s.Attempt,
-	)
+	proof, err := verifyOriginalBridgeProof(s, runnerPolka, conditional)
 	if err != nil {
 		return report{}, rejected
 	}
-	canonical, err := json.Marshal(runnerPolka)
-	if err != nil || len(canonical) == 0 || len(canonical) > 80000 {
-		return report{}, rejected
-	}
-	polkaDigest := sha256.Sum256(canonical)
 	cfg, err := clientConfig(certPEM)
 	if err != nil {
 		return report{}, rejected
@@ -412,7 +413,7 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 	if _, err := rand.Read(nonce[:]); err != nil || nonce == ([32]byte{}) {
 		return report{}, rejected
 	}
-	prevote, err := pqwire.SignExperimental(ghKey, pqwire.PurposePrevote, s.network(), 0, 1, 0, target("prevote", s, nonce, exporter, polkaDigest[:]))
+	prevote, err := pqwire.SignExperimental(ghKey, pqwire.PurposePrevote, s.network(), 0, 1, 0, target("prevote", s, nonce, exporter, proof.bindingBytes()))
 	if err != nil {
 		return report{}, rejected
 	}
@@ -420,7 +421,7 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 	if err != nil {
 		return report{}, rejected
 	}
-	if json.NewEncoder(conn).Encode(message{SHA: s.SHA, Run: s.Run, Attempt: s.Attempt, Nonce: nonce, Prevote: wire, OriginalRunnerPolka: runnerPolka}) != nil {
+	if json.NewEncoder(conn).Encode(message{SHA: s.SHA, Run: s.Run, Attempt: s.Attempt, Nonce: nonce, Prevote: wire, OriginalRunnerPolka: runnerPolka, OriginalConditionalPolka: conditional}) != nil {
 		return report{}, rejected
 	}
 	var ans answer
@@ -428,12 +429,16 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 		ans.PrevoteSHA != sha256.Sum256(wire) || !ans.RealHybrid || !ans.NoCloudflare || !ans.NoMainnet ||
 		len(ans.Witness) != pqwire.WireSize ||
 		!ans.OriginalFourRunnerPolkaVerified || !ans.FourDistinctSignedBootsVerified ||
-		ans.OriginalRunnerPrevoteQCSHA256 != qcHash || ans.OriginalRunnerRosterRoot != rosterRoot {
+		ans.OriginalRunnerPrevoteQCSHA256 != proof.prevoteSHA ||
+		ans.OriginalRunnerPrecommitQCSHA256 != proof.precommitSHA ||
+		ans.OriginalRunnerRosterRoot != proof.rosterRoot ||
+		ans.OriginalConditionalPrecommitVerified != proof.conditional ||
+		ans.OriginalFourPolkaWitnessesVerified != proof.conditional {
 		return report{}, rejected
 	}
 	fly, err := pqwire.ParseBinary(ans.Witness)
 	if err != nil || bytes.Equal(fly.PublicKey, ghKey.PublicKey().Bytes()) ||
-		verify(fly, s, pqwire.PurposeWitness, target("witness", s, nonce, exporter, append(append([]byte(nil), wire...), polkaDigest[:]...))) != nil {
+		verify(fly, s, pqwire.PurposeWitness, target("witness", s, nonce, exporter, append(append([]byte(nil), wire...), proof.bindingBytes()...))) != nil {
 		return report{}, rejected
 	}
 	return report{Protocol: "zephyr/v3/gh-fly/nested-end-to-end-hybrid-tls-research", SourceSHA: s.SHA, RunID: s.Run, RunAttempt: s.Attempt,
@@ -446,9 +451,15 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 		OriginalGHMLDSAKeyPinnedBeforeFlyStart:     true,
 		OriginalFourRunnerPrevoteQCVerifiedOnFly:   true,
 		FourOriginalRunnerSignedBootsVerifiedOnFly: true,
-		OriginalRunnerPrevoteQCSHA256:              fmt.Sprintf("%x", qcHash),
-		OriginalRunnerRosterRootSHA256:             fmt.Sprintf("%x", rosterRoot),
-		ExternalValidatorRosterPinned:              false}, nil
+		OriginalRunnerPrevoteQCSHA256:              fmt.Sprintf("%x", proof.prevoteSHA),
+		OriginalRunnerRosterRootSHA256:             fmt.Sprintf("%x", proof.rosterRoot),
+		OriginalConditionalPrecommitVerified:       proof.conditional,
+		OriginalFourPolkaWitnessesVerified:        proof.conditional,
+		ExternalValidatorRosterPinned:              false,
+		OriginalRunnerPrecommitQCSHA256: func() string {
+			if !proof.conditional { return "" }
+			return fmt.Sprintf("%x", proof.precommitSHA)
+		}()}, nil
 }
 func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zephyr-v3-gh-fly-direct", flag.ContinueOnError)
