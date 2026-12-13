@@ -99,6 +99,28 @@ function allowedCommand(x,c){
     return x.body===null;
   return false;
 }
+// Independently demonstrate the compiled private broker only authorizes the
+// exact original-run custom 6PN create body and exposes a scrubbed exact-app
+// provider membership readback. This is CODE CONTRACT attestation, NOT proof
+// of Fly permission, real 6PN membership, or independent host custody.
+function originalRun6PNSourceContractReady(c,nonce){
+  try{
+    if(c.networkReadOnly===true||!NONCE.test(nonce))return false;
+    const name=appName(c,nonce), network=exactRunPrivateNetwork(c,nonce);
+    const command={nonce,method:'POST',path:'',
+      body:{name,org_slug:'personal',network}};
+    const allowed=allowedCommand(command,c);
+    const defaultDenied=!allowedCommand({...command,
+      body:{name,org_slug:'personal'}},c)&&
+      !allowedCommand({...command,body:{name,org_slug:'personal',network:'default'}},c);
+    const read=safeResult('GET','/'+name,{name,network,
+      organization:{slug:'personal'},foreign_sensitive:'DO_NOT_LEAK'});
+    return allowed&&defaultDenied&&read?.name===name&&
+      read?.network===network&&read?.organization_slug==='personal'&&
+      Object.keys(read).sort().join(',')==='name,network,organization_slug'&&
+      !JSON.stringify(read).includes('DO_NOT_LEAK');
+  }catch{return false;}
+}
 function safeResult(method,path,raw){
   // The broker already OIDC-allowlisted GET on the exact owned app; expose
   // only bounded membership proof, never the provider app object or CORTEX.
@@ -417,6 +439,7 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
       return reply(400,'ZEPHYR_V3_BROKER_BAD_CAPABILITY_PAYLOAD');
     return reply(200,'zephyr-v3-fly-existing-token-broker-v1',{
       v3_source_smoke:true,v3_direct_tcp_lab:c.direct===true,fly_api_proxy_ready:true,
+      fly_6pn_source_contract_v1_ready:originalRun6PNSourceContractReady(c,body.nonce),
       sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt
     });
   }
