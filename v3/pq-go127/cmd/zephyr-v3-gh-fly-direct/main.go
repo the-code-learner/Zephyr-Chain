@@ -507,6 +507,11 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 	if proof.conditional {
 		precommitDigestText = fmt.Sprintf("%x", proof.precommitSHA)
 	}
+	executedHashText, executedStateText := "", ""
+	if proof.executed {
+		executedHashText = fmt.Sprintf("%x", proof.executedHash)
+		executedStateText = fmt.Sprintf("%x", proof.executedRoot)
+	}
 	return report{Protocol: "zephyr/v3/gh-fly/nested-end-to-end-hybrid-tls-research", SourceSHA: s.SHA, RunID: s.Run, RunAttempt: s.Attempt,
 		DirectGHFlyTCP: !throughFlyProxy, NegotiatedHybridTLS: true, PinnedGHProvisionedTestCertificate: true,
 		OriginalGHMLDSAPrevoteVerifiedByFly: true, OriginalFlyMLDSAWitnessVerifiedByGH: true,
@@ -525,8 +530,8 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		OriginalRunnerPrecommitQCSHA256:            precommitDigestText,
 		OriginalExecutedBlockVerified:              proof.executed,
 		FlyReexecutedSignedWalletTransfer:           proof.executed,
-		OriginalExecutedBlockHashSHA256:            fmt.Sprintf("%x", proof.executedHash),
-		OriginalExecutedStateRootSHA256:            fmt.Sprintf("%x", proof.executedRoot)}, nil
+		OriginalExecutedBlockHashSHA256:            executedHashText,
+		OriginalExecutedStateRootSHA256:            executedStateText}, nil
 }
 func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zephyr-v3-gh-fly-direct", flag.ContinueOnError)
