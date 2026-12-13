@@ -380,3 +380,34 @@ Rollout remains prohibited until all original Postmaster/CORTEX modules
 and 23 bindings can be independently preserved and verified. Neither
 a staged controller version, a successful GitHub test, nor a user-paid
 Fly budget sets the deployed flag. Mainnet NO-GO.
+
+
+### Independent post-create peer inventory guard (source-only)
+
+The original `addWireGuardPeer` mutation response is **not** sufficient to
+approve a GitHub↔Fly 6PN session. Before any future attempt to install a
+route, accept a claimed private peer or perform application-level TLS,
+`verifyIndependentPrivate6PNPeerInventory` now requires a **separate**
+authenticated Fly peer-list readback, normalized by a trusted caller with
+`peers_http_status=200`, an explicitly exhausted pagination cursor
+(`next_cursor=null`), a bounded exact count, and every item providing
+canonical `name`, `network` and `pubkey`.
+
+It refuses a missing or renamed original peer, any other key or peer on
+the exact Zephyr-only custom 6PN, a reused original key on another network,
+duplicate peer names/keys, malformed foreign entries, partial lists and
+provider errors. The accepted response exposes **no** raw peer addresses,
+names, source keys or remote network contents in the returned proof.
+Regression tests inject a synthetic foreign CORTEX/default-network peer,
+a renamed-peer attack, truncated pagination and a forged mutation receipt.
+
+**Evidence boundary:** This is a pure source-only validator and cannot
+authenticate its own input. A future private Worker implementation must
+retrieve and validate the genuinely independent, complete Fly provider
+response itself, then enforce this guard before using the peer. Neither
+this patch nor its tests create a Fly peer, VM, custom network, credential
+or GitHub WireGuard tunnel. Peer absence following teardown remains an
+independent requirement. The teardown verifier now also refuses a missing or
+non-null provider pagination cursor, duplicated public keys, malformed
+foreign peer records and incomplete listings; an exact owned-app HTTP404
+alone is never evidence that a WireGuard key was revoked. CORTEX is unchanged; V3 mainnet remains NO-GO.

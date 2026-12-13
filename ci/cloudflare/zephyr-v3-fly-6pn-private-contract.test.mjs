@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   exactPrivate6PNPlan,exactPrivateAppCreateBody,
   verifyExactPrivate6PNInventory,exactPrivatePeerMutationSpec,
-  verifyPrivatePeerReceipt,verifyIndependentPrivate6PNTeardown,
+  verifyPrivatePeerReceipt,verifyIndependentPrivate6PNPeerInventory,verifyIndependentPrivate6PNTeardown,
   FIXED_6PN_PEER_MUTATION
 } from './zephyr-v3-fly-6pn-private-contract.mjs';
 
@@ -189,7 +189,7 @@ test('both original app 404 and complete peer-name + public-key absence proof re
   const otherKey=Buffer.alloc(32,2).toString('base64');
   const unrelated={name:'other-service',pubkey:otherKey};
   const proof={app_http_status:404,peers_http_status:200,
-    total_peers:1,peers:[unrelated]};
+    next_cursor:null,total_peers:1,peers:[unrelated]};
   const done=verifyIndependentPrivate6PNTeardown(p,originalKey,proof);
   assert.deepEqual(done,{exactAppAbsentHTTP404:true,
     originalPeerAbsentInCompleteList:true,networkNameMayPersist:true,
@@ -199,6 +199,13 @@ test('both original app 404 and complete peer-name + public-key absence proof re
     {...proof,app_http_status:202},
     {...proof,app_http_status:null},
     {...proof,peers_http_status:503},
+    {...proof,next_cursor:'page-2'},
+    {...proof,next_cursor:undefined},
+    {...proof,peers:[{...unrelated,pubkey:Buffer.alloc(32).toString('base64')}]},
+    {...proof,peers:[{...unrelated,extra:'unknown'}]},
+    {...proof,peers:[{name:'bad\\nname',pubkey:otherKey}]},
+    {...proof,peers:[{name:'',pubkey:otherKey}]},
+    {...proof,peers:[unrelated,{name:'another-name',pubkey:otherKey}],total_peers:2},
     {...proof,total_peers:2},
     {...proof,peers:[{name:p.peerName,pubkey:otherKey}]},
     // A provider rename of the original key is NOT revocation.
@@ -214,4 +221,70 @@ test('both original app 404 and complete peer-name + public-key absence proof re
   ];
   for(const b of bad)noGo(()=>verifyIndependentPrivate6PNTeardown(p,originalKey,b));
   noGo(()=>verifyIndependentPrivate6PNTeardown(p,'all-zero',proof));
+});
+
+test('independent complete peer inventory must pin original name, network and GH WireGuard key',()=>{
+  const p=plan(),key=publicKey();
+  const proof={peers_http_status:200,total_peers:2,next_cursor:null,peers:[
+    {name:'other-service',network:'default',pubkey:Buffer.alloc(32,2).toString('base64')},
+    {name:p.peerName,network:p.network,pubkey:key}
+  ]};
+  const verified=verifyIndependentPrivate6PNPeerInventory(p,key,proof);
+  assert.deepEqual(verified,{
+    exactNamedPeerInCompleteInventory:true,
+    solePeerInExactCustomNetwork:true,
+    originalGHWireGuardPublicKeyMatches:true,
+    providerReadbackAuthenticated:false,
+    actualTunnelVerified:false,executedBFTFinalityVerified:false,
+    mainnetAuthorized:false
+  });
+  assert.equal(Object.isFrozen(verified),true);
+  assert.equal(JSON.stringify(verified).includes(p.network),false);
+  assert.equal(JSON.stringify(verified).includes(key),false);
+});
+test('independent peer readback refuses pagination, collisions, renamed keys and foreign 6PN members',()=>{
+  const p=plan(),key=publicKey(),otherKey=Buffer.alloc(32,2).toString('base64');
+  const normal={peers_http_status:200,total_peers:2,next_cursor:null,peers:[
+    {name:'other-service',network:'default',pubkey:otherKey},
+    {name:p.peerName,network:p.network,pubkey:key}
+  ]};
+  const replacePeer=(index,changes)=>{
+    const clone=structuredClone(normal);
+    clone.peers[index]={...clone.peers[index],...changes};
+    return clone;
+  };
+  const bad=[
+    null,{},[],normal.peers,{...normal,extra:'cursor-hidden'},
+    {...normal,peers_http_status:206},
+    {...normal,next_cursor:'page-2'},
+    {...normal,next_cursor:undefined},
+    {...normal,total_peers:1},
+    {...normal,total_peers:201},
+    {...normal,peers:normal.peers.slice(0,1),total_peers:1},
+    {...normal,peers:[],total_peers:0},
+    replacePeer(0,{network:p.network}),
+    replacePeer(0,{name:p.peerName}),
+    replacePeer(0,{pubkey:key}),
+    replacePeer(1,{name:'renamed-original'}),
+    replacePeer(1,{network:'default'}),
+    replacePeer(1,{pubkey:otherKey}),
+    replacePeer(1,{pubkey:Buffer.alloc(32).toString('base64')}),
+    replacePeer(1,{pubkey:'not-a-wireguard-key'}),
+    replacePeer(0,{name:'other-service',network:null}),
+    replacePeer(0,{name:'bad\\nname'}),
+    replacePeer(0,{extra:'unverified'}),
+    {...normal,peers:[normal.peers[1],normal.peers[1]]}
+  ];
+  for(const sample of bad)noGo(()=>verifyIndependentPrivate6PNPeerInventory(p,key,sample));
+  noGo(()=>verifyIndependentPrivate6PNPeerInventory({...p,network:'default'},key,normal));
+  noGo(()=>verifyIndependentPrivate6PNPeerInventory(p,'invalid',normal));
+});
+test('a successful addWireGuardPeer mutation receipt cannot masquerade as an independent provider inventory',()=>{
+  const key=publicKey(),p=plan();
+  const receipt=verifyPrivatePeerReceipt(p,key,{data:{addWireGuardPeer:{
+    network:p.network,pubkey:key,peerip:'fdaa:6:7985:a7b:ce2:0:a:402',
+    endpointip:'iad1.gateway.6pn.dev'
+  }}});
+  assert.equal(receipt.peerRevokedVerified,false);
+  noGo(()=>verifyIndependentPrivate6PNPeerInventory(p,key,receipt));
 });
