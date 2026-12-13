@@ -121,7 +121,20 @@ jobs:
               const found=data.artifacts.filter(a=>
                 a.name==='v3-gh-exec-signed-proposal' && !a.expired &&
                 a.workflow_run?.id===context.runId && a.workflow_run?.head_sha===source);
-              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length===1){
+                // Actions artifact-list and downloader indices can disagree
+                // immediately after a genuine original VM finishes upload.
+                // Keep the SAME exact run/head/ID, never take another run.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                const {data:ready}=await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,repo,run_id:context.runId,per_page:100
+                });
+                const stable=ready.artifacts.filter(a=>a.id===found[0].id&&
+                  !a.expired&&a.workflow_run?.id===context.runId&&
+                  a.workflow_run?.head_sha===source);
+                if(stable.length!==1)continue;
+                core.setOutput('id',String(found[0].id));return;
+              }
               if(found.length>1)throw Error('duplicate original-proposer signature');
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
@@ -133,6 +146,60 @@ jobs:
           repository: ${{ github.repository }}
           run-id: ${{ github.run_id }}
           path: public
+      - name: Slots 2 and 3 cannot release original H1 PREVOTE before independent signed 2-of-4 no-QC proof
+        if: matrix.slot == 2 || matrix.slot == 3
+        id: wait-underquorum
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {owner,repo}=context.repo;
+            const source=context.payload.pull_request?.head?.sha??process.env.GITHUB_SHA;
+            const name='v3-gh-exec-two-of-four-underquorum';
+            for(let i=0;i<145;i++){
+              const {data}=await github.rest.actions.listWorkflowRunArtifacts({
+                owner,repo,run_id:context.runId,per_page:100
+              });
+              const found=data.artifacts.filter(a=>a.name===name&&!a.expired&&
+                a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
+              if(found.length===1){
+                // Actions artifact-list and downloader indices can disagree
+                // immediately after a genuine original VM finishes upload.
+                // Keep the SAME exact run/head/ID, never take another run.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                const {data:ready}=await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,repo,run_id:context.runId,per_page:100
+                });
+                const stable=ready.artifacts.filter(a=>a.id===found[0].id&&
+                  !a.expired&&a.workflow_run?.id===context.runId&&
+                  a.workflow_run?.head_sha===source);
+                if(stable.length!==1)continue;
+                core.setOutput('id',String(found[0].id));return;
+              }
+              if(found.length>1)throw Error('duplicate signed original 2-of-4 no-QC proof');
+              await new Promise(resolve=>setTimeout(resolve,5000));
+            }
+            throw Error('independent fifth GH VM did not certify original two-of-four underquorum');
+      - name: Obtain original 0/1 signed votes and fifth-VM two-of-four proof
+        if: matrix.slot == 2 || matrix.slot == 3
+        uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ steps.wait-underquorum.outputs.id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          path: public
+      - name: Before releasing original keys 2/3 independently reject 2-of-4 QC and authenticate signed source/roster/proposer
+        if: matrix.slot == 2 || matrix.slot == 3
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence exec-verify-underquorum \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -candidate "$GITHUB_WORKSPACE/public/signed-candidate.json" \
+            -dir "$GITHUB_WORKSPACE/public" \
+            -qc "$GITHUB_WORKSPACE/public/executed-2of4-underquorum.json" \
+            -out "$RUNNER_TEMP/exec-underquorum-verified-$GH_SLOT.json"
+          test -s "$RUNNER_TEMP/exec-underquorum-verified-$GH_SLOT.json"
       - name: Reexecute SAME signed ML-DSA wallet transfer, reject unapproved proposer/state/body, THEN reserve and sign executed H1 PREVOTE
         working-directory: v3/pq-go127
         run: |
@@ -161,7 +228,20 @@ jobs:
               const found=data.artifacts.filter(a=>
                 a.name==='v3-gh-exec-polka'&&!a.expired&&
                 a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
-              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length===1){
+                // Actions artifact-list and downloader indices can disagree
+                // immediately after a genuine original VM finishes upload.
+                // Keep the SAME exact run/head/ID, never take another run.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                const {data:ready}=await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,repo,run_id:context.runId,per_page:100
+                });
+                const stable=ready.artifacts.filter(a=>a.id===found[0].id&&
+                  !a.expired&&a.workflow_run?.id===context.runId&&
+                  a.workflow_run?.head_sha===source);
+                if(stable.length!==1)continue;
+                core.setOutput('id',String(found[0].id));return;
+              }
               if(found.length>1)throw Error('duplicate executed-block polka');
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
@@ -209,7 +289,20 @@ jobs:
               const {data}=await github.rest.actions.listWorkflowRunArtifacts({owner,repo,run_id:context.runId,per_page:100});
               const found=data.artifacts.filter(a=>a.name==='v3-gh-h2-unsigned-candidate'&&!a.expired&&
                 a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
-              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length===1){
+                // Actions artifact-list and downloader indices can disagree
+                // immediately after a genuine original VM finishes upload.
+                // Keep the SAME exact run/head/ID, never take another run.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                const {data:ready}=await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,repo,run_id:context.runId,per_page:100
+                });
+                const stable=ready.artifacts.filter(a=>a.id===found[0].id&&
+                  !a.expired&&a.workflow_run?.id===context.runId&&
+                  a.workflow_run?.head_sha===source);
+                if(stable.length!==1)continue;
+                core.setOutput('id',String(found[0].id));return;
+              }
               if(found.length>1)throw Error('duplicate same-run H2 v3-gh-h2-unsigned-candidate');
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
@@ -258,7 +351,20 @@ jobs:
               const {data}=await github.rest.actions.listWorkflowRunArtifacts({owner,repo,run_id:context.runId,per_page:100});
               const found=data.artifacts.filter(a=>a.name==='v3-gh-h2-signed-proposal'&&!a.expired&&
                 a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
-              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length===1){
+                // Actions artifact-list and downloader indices can disagree
+                // immediately after a genuine original VM finishes upload.
+                // Keep the SAME exact run/head/ID, never take another run.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                const {data:ready}=await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,repo,run_id:context.runId,per_page:100
+                });
+                const stable=ready.artifacts.filter(a=>a.id===found[0].id&&
+                  !a.expired&&a.workflow_run?.id===context.runId&&
+                  a.workflow_run?.head_sha===source);
+                if(stable.length!==1)continue;
+                core.setOutput('id',String(found[0].id));return;
+              }
               if(found.length>1)throw Error('duplicate same-run H2 v3-gh-h2-signed-proposal');
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
@@ -297,7 +403,20 @@ jobs:
               const {data}=await github.rest.actions.listWorkflowRunArtifacts({owner,repo,run_id:context.runId,per_page:100});
               const found=data.artifacts.filter(a=>a.name==='v3-gh-h2-polka'&&!a.expired&&
                 a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
-              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length===1){
+                // Actions artifact-list and downloader indices can disagree
+                // immediately after a genuine original VM finishes upload.
+                // Keep the SAME exact run/head/ID, never take another run.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                const {data:ready}=await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,repo,run_id:context.runId,per_page:100
+                });
+                const stable=ready.artifacts.filter(a=>a.id===found[0].id&&
+                  !a.expired&&a.workflow_run?.id===context.runId&&
+                  a.workflow_run?.head_sha===source);
+                if(stable.length!==1)continue;
+                core.setOutput('id',String(found[0].id));return;
+              }
               if(found.length>1)throw Error('duplicate same-run H2 v3-gh-h2-polka');
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
@@ -375,7 +494,11 @@ jobs:
                 if(found.length!==1)break;
                 ids.push(found[0].id);
               }
-              if(ids.length===4){core.setOutput('ids',ids.join(','));return;}
+              if(ids.length===4){
+                // Wait for cross-API artifact visibility after the last upload.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                core.setOutput('ids',ids.join(','));return;
+              }
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
             throw Error('four original boot identities missing');
@@ -400,6 +523,64 @@ jobs:
           path: public/unsigned-candidate.json
           if-no-files-found: error
           retention-days: 7
+      - name: Fifth GH VM wait for EXACT original PREVOTEs 0 and 1 while original VM keys 2 and 3 are gated
+        id: first-two-prevotes
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {owner,repo}=context.repo;
+            const source=context.payload.pull_request?.head?.sha??process.env.GITHUB_SHA;
+            for(let i=0;i<145;i++){
+              const {data}=await github.rest.actions.listWorkflowRunArtifacts({owner,repo,run_id:context.runId,per_page:100});
+              const matching=name=>data.artifacts.filter(a=>a.name===name&&!a.expired&&
+                a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
+              const early=[2,3].some(x=>matching('v3-gh-exec-prevote-'+x).length>0);
+              if(early)throw Error('original key 2/3 PREVOTEd BEFORE authenticated underquorum release');
+              const found=[0,1].map(x=>matching('v3-gh-exec-prevote-'+x));
+              if(found.some(v=>v.length>1))throw Error('duplicate original early PREVOTE');
+              if(found.every(v=>v.length===1)){
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                core.setOutput('ids',found.map(v=>v[0].id).join(','));
+                return;
+              }
+              await new Promise(resolve=>setTimeout(resolve,5000));
+            }
+            throw Error('missing two original real GitHub VM PREVOTEs before H1 release');
+      - name: Download ONLY two already signed ORIGINAL H1 PREVOTEs
+        uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ steps.first-two-prevotes.outputs.ids }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          merge-multiple: true
+          path: public
+      - name: Obtain actual original scheduled-proposer signature for two-of-four source-pinned proof
+        uses: actions/download-artifact@v6
+        with:
+          pattern: v3-gh-exec-signed-proposal
+          merge-multiple: true
+          path: public
+      - name: Fifth GH VM independently reexecute H1, verify original 0/1 boots and signed votes, reject 2-of-4 phase QC
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence exec-underquorum \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -candidate "$GITHUB_WORKSPACE/public/signed-candidate.json" \
+            -dir "$GITHUB_WORKSPACE/public" \
+            -out "$GITHUB_WORKSPACE/public/executed-2of4-underquorum.json"
+          test -s "$GITHUB_WORKSPACE/public/executed-2of4-underquorum.json"
+      - name: Publish original signed 2-of-4 no-QC result to release ONLY same first-height keys 2/3
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-exec-two-of-four-underquorum
+          path: |
+            public/executed-2of4-underquorum.json
+            public/exec-prevote-0.zpq3
+            public/exec-prevote-1.zpq3
+          retention-days: 7
+          if-no-files-found: error
       - name: Wait for all four independent GH VM executed-block PREVOTE signatures
         id: prevotes
         uses: actions/github-script@v8
@@ -418,7 +599,11 @@ jobs:
                 if(found.length!==1)break;
                 ids.push(found[0].id);
               }
-              if(ids.length===4){core.setOutput('ids',ids.join(','));return;}
+              if(ids.length===4){
+                // Wait for cross-API artifact visibility after the last upload.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                core.setOutput('ids',ids.join(','));return;
+              }
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
             throw Error('four original executed-block PREVOTEs missing');
@@ -469,7 +654,11 @@ jobs:
                 if(found.length!==1)break;
                 ids.push(found[0].id);
               }
-              if(ids.length===4){core.setOutput('ids',ids.join(','));return;}
+              if(ids.length===4){
+                // Wait for cross-API artifact visibility after the last upload.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                core.setOutput('ids',ids.join(','));return;
+              }
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
             throw Error('four same-run original key v3-gh-exec-precommit artifacts missing');
@@ -519,7 +708,11 @@ jobs:
                 if(found.length!==1)break;
                 ids.push(found[0].id);
               }
-              if(ids.length===4){core.setOutput('ids',ids.join(','));return;}
+              if(ids.length===4){
+                // Wait for cross-API artifact visibility after the last upload.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                core.setOutput('ids',ids.join(','));return;
+              }
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
             throw Error('four same-run original key v3-gh-h2-prevote artifacts missing');
@@ -572,6 +765,25 @@ jobs:
           pattern: v3-gh-exec-*
           merge-multiple: true
           path: public
+      - name: Sixth independent GH VM recomputes two genuine original signed PREVOTEs and rejects 2-of-4 quorum before H1/H2 approval
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/report"
+          go run ./cmd/zephyr-v3-runner-evidence exec-verify-underquorum \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -candidate "$GITHUB_WORKSPACE/public/signed-candidate.json" \
+            -dir "$GITHUB_WORKSPACE/public" \
+            -qc "$GITHUB_WORKSPACE/public/executed-2of4-underquorum.json" \
+            -out "$GITHUB_WORKSPACE/report/original-gh-two-of-four-no-quorum-proof.json"
+          jq -e '
+            .InsufficientTwoOfFour==true and
+            .IndependentGenesisVerified==false and
+            .IndependentCustodyVerified==false and
+            .RealWANPartitionVerified==false and .MainnetAuthorized==false and
+            (.OriginalSignedVotes|length)==2 and
+            .OriginalSlots==[0,1]
+          ' "$GITHUB_WORKSPACE/report/original-gh-two-of-four-no-quorum-proof.json"
       - name: Sixth independent GH VM re-executes original signed wallet transfer and checks four original boots, proposer, dual-phase QCs and QC witnesses
         working-directory: v3/pq-go127
         run: |
@@ -632,7 +844,9 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: v3-original-four-GH-executed-H1-H2-same-key-public-proof
-          path: report/original-gh-executed-h1-h2-source-proof.json
+          path: |
+            report/original-gh-executed-h1-h2-source-proof.json
+            report/original-gh-two-of-four-no-quorum-proof.json
           if-no-files-found: error
           retention-days: 7
       - name: Re-run adversarial original-host executed block proof and local-only key custody regressions

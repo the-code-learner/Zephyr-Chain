@@ -408,6 +408,15 @@ func runExecutedLive(args []string, out, stderr io.Writer) int {
 		return 2
 	}
 	switch mode {
+	case "exec-underquorum", "exec-verify-underquorum":
+		if *slot != -1 || *witness != "" {
+			return 2
+		}
+		if err := runExecutedGHUnderquorum(c, mode, *candidate, *dir, *qcPath, *output); err != nil {
+			return refuse("invalid original-key two-of-four executed PREVOTE proof")
+		}
+		fmt.Fprintln(out, "independently checked two genuine original GH VM executed PREVOTEs are below 3-of-4 QC; NO WAN/mainnet claim")
+		return 0
 	case "exec-boot":
 		if *slot < 0 || *slot > 3 || *dir != "" || *candidate != "" || *qcPath != "" || *witness != "" ||
 			os.Getenv("GH_SLOT") != strconv.Itoa(*slot) {

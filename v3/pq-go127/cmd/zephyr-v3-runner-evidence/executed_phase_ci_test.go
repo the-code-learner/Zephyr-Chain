@@ -136,6 +136,7 @@ func TestExecutedLiveFourOriginalKeysReexecuteBeforeBlockPREVOTEAndConditionalPR
 	signed := filepath.Join(dir, "signed-candidate.json")
 	executedMustRun(t, c, "exec-propose",
 		"-slot", strconv.Itoa(selected), "-candidate", unsigned, "-out", signed)
+	underquorum := filepath.Join(dir, "original-two-of-four-underquorum.json")
 	for i := 0; i < 4; i++ {
 		if err := os.Setenv("GH_SLOT", strconv.Itoa(i)); err != nil {
 			t.Fatal(err)
@@ -146,7 +147,48 @@ func TestExecutedLiveFourOriginalKeysReexecuteBeforeBlockPREVOTEAndConditionalPR
 		executedMustRefuse(t, c, "exec-prevote",
 			"-slot", strconv.Itoa(i), "-candidate", signed,
 			"-out", filepath.Join(dir, "repeat-prevote-"+strconv.Itoa(i)+".zpq3"))
+		if i == 1 {
+			// Simulate actual fifth-GH-VM snapshot BEFORE original slots
+			// 2 and 3 are released to sign. No fabricated negative QC.
+			executedMustRun(t, c, "exec-underquorum",
+				"-candidate", signed, "-dir", dir, "-out", underquorum)
+			executedMustRun(t, c, "exec-verify-underquorum",
+				"-candidate", signed, "-dir", dir, "-qc", underquorum,
+				"-out", filepath.Join(dir, "independent-two-of-four-check.json"))
+			var report executedGHUnderquorumProof
+			if readExecutedJSON(underquorum, 128<<10, &report) != nil ||
+				!report.InsufficientTwoOfFour || report.MainnetAuthorized ||
+				report.RealWANPartitionVerified || report.IndependentCustodyVerified ||
+				len(report.OriginalSignedVotes) != 2 || len(report.OriginalSignedBoots) != 2 {
+				t.Fatal("two genuine original-key signatures misreported underquorum scope")
+			}
+			// Tampering the public underquorum proof MUST fail independent
+			// replay, including forged evidence and a forged Boolean.
+			bad := report
+			bad.OriginalSignedVotes = make([][]byte, len(report.OriginalSignedVotes))
+			for j, sig := range report.OriginalSignedVotes {
+				bad.OriginalSignedVotes[j] = append([]byte(nil), sig...)
+			}
+			bad.OriginalSignedVotes[0][len(bad.OriginalSignedVotes[0])-1] ^= 0x80
+			badPath := filepath.Join(dir, "forged-two-of-four.json")
+			if err := writeJSON(badPath, bad); err != nil {
+				t.Fatal(err)
+			}
+			executedMustRefuse(t, c, "exec-verify-underquorum",
+				"-candidate", signed, "-dir", dir, "-qc", badPath,
+				"-out", filepath.Join(dir, "bad-two-of-four-check.json"))
+		}
 	}
+	// After the third/fourth authentic signatures have arrived, a new
+	// coordinator may not retroactively label the full set "outage".
+	executedMustRefuse(t, c, "exec-underquorum",
+		"-candidate", signed, "-dir", dir,
+		"-out", filepath.Join(dir, "late-underquorum.json"))
+	// The sixth independent verifier can replay the authentic *earlier*
+	// two-of-four proof even after receiving the later full four votes.
+	executedMustRun(t, c, "exec-verify-underquorum",
+		"-candidate", signed, "-dir", dir, "-qc", underquorum,
+		"-out", filepath.Join(dir, "independent-late-two-of-four-check.json"))
 	polka := filepath.Join(dir, "executed-polka.zpc3")
 	executedMustRun(t, c, "exec-polka", "-candidate", signed, "-dir", dir, "-out", polka)
 	for i := 0; i < 4; i++ {
