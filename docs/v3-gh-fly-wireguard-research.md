@@ -411,3 +411,66 @@ independent requirement. The teardown verifier now also refuses a missing or
 non-null provider pagination cursor, duplicated public keys, malformed
 foreign peer records and incomplete listings; an exact owned-app HTTP404
 alone is never evidence that a WireGuard key was revoked. CORTEX is unchanged; V3 mainnet remains NO-GO.
+
+
+### Fixed live Fly WireGuard peer inventory read-only admission (13 December 2026)
+
+A further **zero-Fly-resource** protected-main OIDC probe extends the existing
+\`network-readonly\` action. Inside the original, version-verified **private
+Postmaster Zephyr broker only**, one additional, non-mutating Fly GraphQL
+request retrieves exactly:
+
+\`\`\`graphql
+query {
+  organization(slug: "personal") {
+    slug
+    wireGuardPeers {
+      totalCount
+      nodes { name network pubkey }
+    }
+  }
+}
+\`\`\`
+
+This shape follows the Fly GraphQL WireGuard peers model; see
+[Fly's published GraphQL schema](https://github.com/superfly/fly-go/blob/main/schema.graphql)
+and [its WireGuard peer management documentation](https://fly.io/docs/networking/private-networking/).
+The GraphQL API/schema may evolve: a changed or unauthorized field causes a
+strict **NO-GO**, not a fallback to an unrelated organization, a guessed
+network or a mutating request.
+
+The private broker checks the literal organization slug, HTTP 200 without
+redirects, no GraphQL error/extension fields, strict response size, exact
+unique names and canonical 32-byte nonzero WireGuard public keys. Most
+importantly, the returned \`totalCount\` must **exactly equal**
+\`nodes.length\` (maximum 200): an incomplete/paginated provider list is
+NOT proof of peer absence. Every entry, including unrelated CORTEX peers,
+must have a canonical, nonempty \`network\`; otherwise the whole request
+fails closed. We never expose the names, keys, networks, provider errors,
+addresses, counts, or raw response to GitHub or the public controller.
+
+The controller and original main-push Actions script now require the
+allowlisted boolean \`fly_6pn_peer_inventory_shape_verified===true\` in
+addition to the existing signed paidPlan and complete REST app-inventory
+shape evidence. The source regression uses a real signed (test) OIDC JWT
+and adversarial mocked GraphQL responses including foreign peers,
+duplicate keys, truncated \`totalCount\`, malformed network, wrong org,
+provider errors, wrong status and oversized bodies.
+
+**Evidence boundary:** this validates the shape of the *current* real
+provider peer inventory, once the new reviewed private Workers have been
+deployed and the original signed GitHub read-only job has actually passed.
+It does **not** create any peer, prove custom 6PN create permission, reveal
+an inventory, establish an independently operated network, demonstrate
+replay-safe GH↔Fly WireGuard or PQ TLS, or authorize mainnet. For actual
+peer creation/teardown we still require **separately authenticated
+before/after exact-source inventory**, original key custody and peer
+revocation, a real tunnel and full application-level ML-DSA-65 identity.
+
+The shared Worker deployment must retain every unrelated Postmaster/CORTEX
+module byte-identical, preserve all original bindings and SQLite Durable
+Object identity, and retain an independently verified rollback version.
+Do not merge the source into main ahead of source-preserving live
+deployment if the protected main-push read-only test would otherwise hit
+the old Worker. There are no new GitHub tokens, Fly credentials or
+billable mutations. **Future production V3 only, MAINNET NO-GO.**

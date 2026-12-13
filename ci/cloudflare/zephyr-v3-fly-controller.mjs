@@ -334,12 +334,14 @@ async function checkNetworkReadOnlyCapability(env,authorization,c,o){
      p.sourceSHA!==c.sha||p.runID!==c.run||
      p.runAttempt!==c.attempt||typeof p.fly_paid_plan_flag!=='boolean'||
      p.fly_6pn_app_inventory_shape_verified!==true||
+     p.fly_6pn_peer_inventory_shape_verified!==true||
      p.mainnetAuthorized!==false||p.executedBFTFinalityVerified!==false||
      p.fly_resources_created!==false)
     return reply(503,'ZEPHYR_V3_FLY_6PN_PROVIDER_READ_UNVERIFIED');
   return reply(200,'ZEPHYR_V3_FLY_6PN_ORG_READ_ONLY_VERIFIED',{
     fly_paid_plan_flag:p.fly_paid_plan_flag,
     fly_6pn_app_inventory_shape_verified:true,
+    fly_6pn_peer_inventory_shape_verified:true,
     fly_account_is_in_trial_verified:false,
     fly_dedicated_ipv4_permission_verified:false,
     custom_6pn_permission_verified:false,
