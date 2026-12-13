@@ -66,6 +66,11 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -v -count=2 ./pqwire -run '^TestV3LocalWALRejectsLiveJournalPathAndInodeSubstitution$' -timeout=4m
+      - name: Real Linux SIGKILL after fsynced proof-aware PREVOTE reservation retains original-key high-water
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go test -race -v -count=2 ./pqwire -run '^TestV3LocalWALRealSIGKILLAfterFsyncedReservation$' -timeout=4m
       - name: Lost acknowledgment burns same round and refuses retransmitted genuine ML-DSA vote
         working-directory: v3/pq-go127
         run: |
