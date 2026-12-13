@@ -3,7 +3,6 @@
 package pqwire
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -116,7 +115,7 @@ func TestV3LocalWALRealMLDSASignerCrashRestartH10H11(t *testing.T) {
 	if _, err := s11.SignVerifiedPrevote(ctx, c11); !errors.Is(err, ErrExperimentalProposalAdmission) {
 		t.Fatalf("old H11 signer bypassed restarted H12 floor: %v", err)
 	}
-	if _, err := h11.CompareAndSwap(ctx, original.publicKey, entry.Revision, entry.Digest, entry); !errors.Is(err, ErrExperimentalLocalWAL) {
+	if err := h11.CompareAndSwap(ctx, original.publicKey, entry.Revision, entry.Digest, entry); !errors.Is(err, ErrExperimentalLocalWAL) {
 		t.Fatalf("raw unverified CAS bypassed proof-aware signer: %v", err)
 	}
 }
@@ -333,9 +332,6 @@ func TestV3LocalWALRefusesPinSwapTruncationSymlinksAndReset(t *testing.T) {
 	if _, err := OpenExperimentalLocalWAL(dir, genesis, pins); !errors.Is(err, ErrExperimentalLocalWAL) {
 		t.Fatalf("partial crash-tail WAL incorrectly repaired or accepted: %v", err)
 	}
-	// A local WAL cannot protect against attacker-restored snapshots;
-	// this is intentionally NOT asserted. Needs provider-protected CAS.
-	if bytes.Equal([]byte("linux-local-wal"), []byte("production-remote-cas")) {
-		t.Fatal("invalid source-only scope")
-	}
+	// Restoring a historical VM image remains UNDETECTABLE using local WAL
+	// alone. Do not make a misleading positive anti-snapshot assertion.
 }
