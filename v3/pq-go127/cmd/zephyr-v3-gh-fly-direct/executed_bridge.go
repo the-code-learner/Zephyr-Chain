@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"unicode/utf8"
 
 	"github.com/zephyr-chain/zephyr-chain/v3/pq-go127/pqwire"
 )
@@ -119,7 +120,7 @@ func readOriginalExecutedFile(s scope, filename string) (*pqwire.GHRunnerExecute
 // The authenticated channel signs canonical RE-ENCODED packets, not attacker
 // selected byte spellings, to avoid interpretative differences.
 func rejectAmbiguousBridgeJSON(raw []byte) error {
-	if len(raw) == 0 || !json.Valid(raw) {
+	if len(raw) == 0 || !utf8.Valid(raw) || !json.Valid(raw) {
 		return rejected
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
