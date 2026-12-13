@@ -85,7 +85,7 @@ func testOriginalFourRunnerBundle(t *testing.T, s scope) pqwire.GHRunnerPolkaBun
 func TestV3FourOriginalRunnerPolkaRealInnerHybridTLSFlyAdmission(t *testing.T) {
 	for _, tc := range []struct {
 		name, mutation string
-		allow bool
+		allow          bool
 	}{
 		{name: "four source-bound boot proofs and genuine three-of-four signed polka", allow: true},
 		{name: "even a valid unrelated original GH transport signer cannot impersonate", mutation: "wrong-sender"},

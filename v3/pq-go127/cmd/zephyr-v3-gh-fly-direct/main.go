@@ -71,11 +71,11 @@ func target(domain string, s scope, nonce, exporter [32]byte, prior []byte) [32]
 }
 
 type message struct {
-	SHA, Run, Attempt string
-	Nonce             [32]byte
-	Prevote           []byte
+	SHA, Run, Attempt   string
+	Nonce               [32]byte
+	Prevote             []byte
 	OriginalRunnerPolka *pqwire.GHRunnerPolkaBundle
-	Production        bool
+	Production          bool
 }
 type answer struct {
 	SHA, Run, Attempt                   string
@@ -83,24 +83,24 @@ type answer struct {
 	PrevoteSHA                          [32]byte
 	Witness                             []byte
 	RealHybrid, NoCloudflare, NoMainnet bool
-	OriginalFourRunnerPolkaVerified bool
-	FourDistinctSignedBootsVerified bool
-	OriginalRunnerPrevoteQCSHA256 [32]byte
-	OriginalRunnerRosterRoot [32]byte
+	OriginalFourRunnerPolkaVerified     bool
+	FourDistinctSignedBootsVerified     bool
+	OriginalRunnerPrevoteQCSHA256       [32]byte
+	OriginalRunnerRosterRoot            [32]byte
 }
 type report struct {
-	Protocol, SourceSHA, RunID, RunAttempt                                             string
-	DirectGHFlyTCP, NegotiatedHybridTLS, PinnedGHProvisionedTestCertificate            bool
-	OriginalGHMLDSAPrevoteVerifiedByFly, OriginalFlyMLDSAWitnessVerifiedByGH           bool
-	TLSSessionExporterBound, FlyGeneratedIndependentEphemeralKey                       bool
-	CloudflareDataRelayUsed, IndependentOperatorsVerified, ExecutedBFTFinalityVerified bool
-	GloballyNonrollbackableSignerCustody, MainnetAuthorized                            bool
-	FlyProxyOuterTLSUsed, FlySharedIPv4Used, OuterTLS13HybridWebPKIVerified            bool
-	OriginalGHMLDSAKeyPinnedBeforeFlyStart                                             bool
-	InnerEndToEndHybridTLSVerified, RealCrossProviderApplicationExchange               bool
+	Protocol, SourceSHA, RunID, RunAttempt                                               string
+	DirectGHFlyTCP, NegotiatedHybridTLS, PinnedGHProvisionedTestCertificate              bool
+	OriginalGHMLDSAPrevoteVerifiedByFly, OriginalFlyMLDSAWitnessVerifiedByGH             bool
+	TLSSessionExporterBound, FlyGeneratedIndependentEphemeralKey                         bool
+	CloudflareDataRelayUsed, IndependentOperatorsVerified, ExecutedBFTFinalityVerified   bool
+	GloballyNonrollbackableSignerCustody, MainnetAuthorized                              bool
+	FlyProxyOuterTLSUsed, FlySharedIPv4Used, OuterTLS13HybridWebPKIVerified              bool
+	OriginalGHMLDSAKeyPinnedBeforeFlyStart                                               bool
+	InnerEndToEndHybridTLSVerified, RealCrossProviderApplicationExchange                 bool
 	OriginalFourRunnerPrevoteQCVerifiedOnFly, FourOriginalRunnerSignedBootsVerifiedOnFly bool
-	OriginalRunnerPrevoteQCSHA256, OriginalRunnerRosterRootSHA256 string
-	ExternalValidatorRosterPinned bool
+	OriginalRunnerPrevoteQCSHA256, OriginalRunnerRosterRootSHA256                        string
+	ExternalValidatorRosterPinned                                                        bool
 }
 
 // GitHub creates a fresh short-lived self-signed TEST certificate + private
@@ -276,8 +276,8 @@ func serveOne(conn *tls.Conn, s scope) error {
 		PrevoteSHA: sha256.Sum256(msg.Prevote), Witness: wire, RealHybrid: true, NoCloudflare: true, NoMainnet: true,
 		OriginalFourRunnerPolkaVerified: s.RequireGHRunnerPolka,
 		FourDistinctSignedBootsVerified: s.RequireGHRunnerPolka,
-		OriginalRunnerPrevoteQCSHA256: runnerPolkaHash,
-		OriginalRunnerRosterRoot: runnerRosterRoot}
+		OriginalRunnerPrevoteQCSHA256:   runnerPolkaHash,
+		OriginalRunnerRosterRoot:        runnerRosterRoot}
 	if json.NewEncoder(conn).Encode(response) != nil {
 		return rejected
 	}
@@ -443,12 +443,12 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 		FlyProxyOuterTLSUsed: throughFlyProxy, FlySharedIPv4Used: throughFlyProxy,
 		OuterTLS13HybridWebPKIVerified: throughFlyProxy,
 		InnerEndToEndHybridTLSVerified: true, RealCrossProviderApplicationExchange: throughFlyProxy,
-		OriginalGHMLDSAKeyPinnedBeforeFlyStart: true,
-		OriginalFourRunnerPrevoteQCVerifiedOnFly: true,
+		OriginalGHMLDSAKeyPinnedBeforeFlyStart:     true,
+		OriginalFourRunnerPrevoteQCVerifiedOnFly:   true,
 		FourOriginalRunnerSignedBootsVerifiedOnFly: true,
-		OriginalRunnerPrevoteQCSHA256: fmt.Sprintf("%x", qcHash),
-		OriginalRunnerRosterRootSHA256: fmt.Sprintf("%x", rosterRoot),
-		ExternalValidatorRosterPinned: false}, nil
+		OriginalRunnerPrevoteQCSHA256:              fmt.Sprintf("%x", qcHash),
+		OriginalRunnerRosterRootSHA256:             fmt.Sprintf("%x", rosterRoot),
+		ExternalValidatorRosterPinned:              false}, nil
 }
 func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zephyr-v3-gh-fly-direct", flag.ContinueOnError)

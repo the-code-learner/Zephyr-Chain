@@ -21,10 +21,10 @@ var ErrGHRunnerPolka = errors.New("invalid or unendorsed original GitHub multi-r
 var ghRunnerBootID = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 type GHRunnerSignedBoot struct {
-	Slot       int
-	BootID     string
-	PublicKey  []byte
-	HostZPQ    []byte
+	Slot      int
+	BootID    string
+	PublicKey []byte
+	HostZPQ   []byte
 }
 
 type GHRunnerPolkaBundle struct {

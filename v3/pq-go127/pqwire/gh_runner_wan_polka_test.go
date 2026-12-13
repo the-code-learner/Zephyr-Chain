@@ -71,28 +71,34 @@ func TestOriginalGHRunnerPolkaFourSignersAndThreeVoteQC(t *testing.T) {
 
 func TestOriginalGHRunnerPolkaRejectsWrongRunBootReplayAndForgedRoster(t *testing.T) {
 	tests := map[string]func(*GHRunnerPolkaBundle){
-		"wrong source SHA": func(b *GHRunnerPolkaBundle) { b.SourceSHA = strings.Repeat("b", 40) },
-		"changed original run": func(b *GHRunnerPolkaBundle) { b.RunID = "12346" },
-		"replayed run attempt": func(b *GHRunnerPolkaBundle) { b.Attempt = "2" },
-		"duplicate boot identity": func(b *GHRunnerPolkaBundle) { b.Hosts[2].BootID = b.Hosts[0].BootID },
-		"no fourth original signer": func(b *GHRunnerPolkaBundle) { b.Hosts = b.Hosts[:3] },
+		"wrong source SHA":           func(b *GHRunnerPolkaBundle) { b.SourceSHA = strings.Repeat("b", 40) },
+		"changed original run":       func(b *GHRunnerPolkaBundle) { b.RunID = "12346" },
+		"replayed run attempt":       func(b *GHRunnerPolkaBundle) { b.Attempt = "2" },
+		"duplicate boot identity":    func(b *GHRunnerPolkaBundle) { b.Hosts[2].BootID = b.Hosts[0].BootID },
+		"no fourth original signer":  func(b *GHRunnerPolkaBundle) { b.Hosts = b.Hosts[:3] },
 		"wrong original signer slot": func(b *GHRunnerPolkaBundle) { b.Hosts[0].Slot = 2 },
-		"reordered roster": func(b *GHRunnerPolkaBundle) { b.Hosts[0], b.Hosts[1] = b.Hosts[1], b.Hosts[0] },
+		"reordered roster":           func(b *GHRunnerPolkaBundle) { b.Hosts[0], b.Hosts[1] = b.Hosts[1], b.Hosts[0] },
 		"tampered fourth signed host": func(b *GHRunnerPolkaBundle) {
 			b.Hosts[3].HostZPQ = append([]byte(nil), b.Hosts[3].HostZPQ...)
 			b.Hosts[3].HostZPQ[len(b.Hosts[3].HostZPQ)-1] ^= 0x80
 		},
 		"unadmitted signer public key": func(b *GHRunnerPolkaBundle) {
 			priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
-			if err != nil { t.Fatal(err) }
+			if err != nil {
+				t.Fatal(err)
+			}
 			b.Hosts[2].PublicKey = priv.PublicKey().Bytes()
 		},
 		"two-of-four original PREVOTEs": func(b *GHRunnerPolkaBundle) {
 			qc, err := ParseExperimentalPhaseCertificate(b.PrevoteQC)
-			if err != nil { t.Fatal(err) }
+			if err != nil {
+				t.Fatal(err)
+			}
 			qc.Signers = qc.Signers[:2]
 			b.PrevoteQC, err = qc.MarshalBinary()
-			if err != nil { t.Fatal(err) }
+			if err != nil {
+				t.Fatal(err)
+			}
 		},
 		"PRECOMMIT purpose substitution": func(b *GHRunnerPolkaBundle) {
 			b.PrevoteQC = append([]byte(nil), b.PrevoteQC...)

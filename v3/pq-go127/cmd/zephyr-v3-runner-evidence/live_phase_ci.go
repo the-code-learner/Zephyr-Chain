@@ -419,7 +419,7 @@ func runLive(args []string, out, stderr io.Writer) int {
 			bundle.Hosts[i] = pqwire.GHRunnerSignedBoot{
 				Slot: i, BootID: receipt.BootID,
 				PublicKey: vote.PublicKey,
-				HostZPQ: receipt.HostZPQ,
+				HostZPQ:   receipt.HostZPQ,
 			}
 		}
 		if _, _, err := pqwire.VerifyOriginalGHRunnerPolka(bundle, c.Commit, c.RunID, c.Attempt); err != nil {
