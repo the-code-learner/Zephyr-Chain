@@ -22,6 +22,9 @@ type testCLIInput struct {
 	cert       pqwire.ExperimentalGenesisCertificate
 	council    []*mldsa.PrivateKey
 	validators []*mldsa.PrivateKey
+	accountKeys []*mldsa.PrivateKey
+	roster     []pqwire.Validator
+	ledger     []pqwire.ExperimentalAccount
 	network    [32]byte
 }
 
@@ -65,6 +68,7 @@ func testSignedV3CLIInput(t *testing.T) testCLIInput {
 		}
 	}
 	accounts := make([]pqwire.ExperimentalAccount, 3)
+	accountKeys := make([]*mldsa.PrivateKey, 3)
 	accountList := make([]accountDocument, 3)
 	for i := range accounts {
 		key, err := mldsa.GenerateKey(mldsa.MLDSA65())
@@ -72,6 +76,7 @@ func testSignedV3CLIInput(t *testing.T) testCLIInput {
 			t.Fatal(err)
 		}
 		pk := key.PublicKey().Bytes()
+		accountKeys[i] = key
 		accounts[i] = pqwire.ExperimentalAccount{
 			PublicKey: pk, Balance: uint64(100 + i*9),
 		}
@@ -124,7 +129,8 @@ func testSignedV3CLIInput(t *testing.T) testCLIInput {
 	}
 	return testCLIInput{
 		pin: pinRaw, inventory: inventoryRaw, proof: proofRaw,
-		cert: cert, council: keys[:], validators: validatorKeys, network: network,
+		cert: cert, council: keys[:], validators: validatorKeys,
+		accountKeys: accountKeys, roster: roster, ledger: accounts, network: network,
 	}
 }
 
