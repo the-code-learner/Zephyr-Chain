@@ -48,6 +48,13 @@ type scope struct {
 	// The actual Fly server must require an original four-GH-runner
 	// signature bundle, endorsed by the separately pinned GH sender.
 	RequireGHRunnerPolka bool
+	// Executed H1 admission is DISABLED unless a separately trusted
+	// provider config installs these exact pin values before accepting
+	// the packet. Never copy a network peer's own proof into these pins.
+	RequireExecutedProof bool
+	ExecutedParentPin pqwire.ExperimentalCheckpoint
+	ExecutedParentStateRoot [32]byte
+	ExecutedTipStateRoot [32]byte
 }
 
 func (s scope) ok() bool {
@@ -76,6 +83,7 @@ type message struct {
 	Prevote                  []byte
 	OriginalRunnerPolka      *pqwire.GHRunnerPolkaBundle
 	OriginalConditionalPolka *pqwire.GHRunnerConditionalPhaseBundle
+	OriginalExecutedBlock    *pqwire.GHRunnerExecutedPhaseBundle
 	Production               bool
 }
 type answer struct {
@@ -91,6 +99,9 @@ type answer struct {
 	OriginalRunnerRosterRoot             [32]byte
 	OriginalConditionalPrecommitVerified bool
 	OriginalFourPolkaWitnessesVerified   bool
+	OriginalExecutedBlockVerified        bool
+	OriginalExecutedStateRoot             [32]byte
+	OriginalExecutedBlockHash             [32]byte
 }
 type report struct {
 	Protocol, SourceSHA, RunID, RunAttempt                                               string
@@ -107,6 +118,8 @@ type report struct {
 	OriginalRunnerPrecommitQCSHA256                                                      string
 	OriginalConditionalPrecommitVerified, OriginalFourPolkaWitnessesVerified             bool
 	ExternalValidatorRosterPinned                                                        bool
+	OriginalExecutedBlockVerified, FlyReexecutedSignedWalletTransfer                      bool
+	OriginalExecutedBlockHashSHA256, OriginalExecutedStateRootSHA256                     string
 }
 
 // GitHub creates a fresh short-lived self-signed TEST certificate + private
@@ -197,8 +210,11 @@ func read(conn *tls.Conn, v any) error {
 	// The bounded two-phase packet is larger than the PREVOTE-only
 	// packet. Keep a strict single-line cap, including the transport ML-DSA
 	// vote and JSON envelope, without permitting unbounded stream reads.
-	line, err := bufio.NewReader(io.LimitReader(conn, 160001)).ReadBytes('\n')
-	if err != nil || len(line) > 160000 || len(line) < 20 {
+	// Executed H1 includes a full signed transfer, four complete
+	// original vote wires per phase, two indexed QCs and four witnesses.
+	// Still reject overlong frames before decoding/cryptographic work.
+	line, err := bufio.NewReader(io.LimitReader(conn, 300001)).ReadBytes('\n')
+	if err != nil || len(line) > 300000 || len(line) < 20 {
 		return rejected
 	}
 	d := json.NewDecoder(bytes.NewReader(line))
@@ -244,14 +260,32 @@ func serveOne(conn *tls.Conn, s scope) error {
 		// The two packet shapes are mutually exclusive. In the conditional
 		// path Fly verifies the PREVOTE QC, four original polka witnesses
 		// and genuine 3/4 PRECOMMIT QC against the same source/roster.
-		verified, err := verifyOriginalBridgeProof(
-			s, msg.OriginalRunnerPolka, msg.OriginalConditionalPolka,
-		)
-		if err != nil {
-			return rejected
+		if msg.OriginalExecutedBlock != nil {
+			// The complete executed H1 path is mutually exclusive with
+			// legacy PREVOTE-only and source-challenge PRECOMMIT packets.
+			// Reject before any GH transport endorsement or Fly witness.
+			if msg.OriginalRunnerPolka != nil || msg.OriginalConditionalPolka != nil {
+				return rejected
+			}
+			verified, err := verifyOriginalExecutedBridgeProof(s, msg.OriginalExecutedBlock)
+			if err != nil {
+				return rejected
+			}
+			proof = verified
+		} else {
+			if s.RequireExecutedProof {
+				return rejected
+			}
+			verified, err := verifyOriginalBridgeProof(
+				s, msg.OriginalRunnerPolka, msg.OriginalConditionalPolka,
+			)
+			if err != nil {
+				return rejected
+			}
+			proof = verified
 		}
-		proof = verified
-	} else if msg.OriginalRunnerPolka != nil || msg.OriginalConditionalPolka != nil {
+	} else if msg.OriginalRunnerPolka != nil || msg.OriginalConditionalPolka != nil ||
+		msg.OriginalExecutedBlock != nil {
 		return rejected
 	}
 	prevote, err := pqwire.ParseBinary(msg.Prevote)
@@ -282,7 +316,10 @@ func serveOne(conn *tls.Conn, s scope) error {
 		OriginalRunnerPrecommitQCSHA256:      proof.precommitSHA,
 		OriginalRunnerRosterRoot:             proof.rosterRoot,
 		OriginalConditionalPrecommitVerified: proof.conditional,
-		OriginalFourPolkaWitnessesVerified:   proof.conditional}
+		OriginalFourPolkaWitnessesVerified:   proof.conditional,
+		OriginalExecutedBlockVerified:       proof.executed,
+		OriginalExecutedStateRoot:           proof.executedRoot,
+		OriginalExecutedBlockHash:           proof.executedHash}
 	if json.NewEncoder(conn).Encode(response) != nil {
 		return rejected
 	}
