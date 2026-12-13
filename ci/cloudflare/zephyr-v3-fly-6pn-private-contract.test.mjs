@@ -4,7 +4,9 @@ import {
   exactPrivate6PNPlan,exactPrivateAppCreateBody,
   verifyExactPrivate6PNInventory,exactPrivatePeerMutationSpec,
   verifyPrivatePeerReceipt,verifyIndependentPrivate6PNPeerInventory,verifyIndependentPrivate6PNTeardown,
-  FIXED_6PN_PEER_MUTATION
+  exactPrivatePeerRemovalSpec,verifyPrivatePeerRemovalReceipt,
+  verifyIndependentPrivate6PNPeerRevocation,
+  FIXED_6PN_PEER_MUTATION,FIXED_6PN_PEER_REMOVE_MUTATION
 } from './zephyr-v3-fly-6pn-private-contract.mjs';
 
 const original={sourceSHA:'a'.repeat(40),runID:'987654321',runAttempt:'1',nonce:'f'.repeat(32)};
@@ -187,7 +189,7 @@ test('only exact provider peer network and original GH-generated key are accepta
 test('both original app 404 and complete peer-name + public-key absence proof required to finish cleanup',()=>{
   const p=plan(),originalKey=publicKey();
   const otherKey=Buffer.alloc(32,2).toString('base64');
-  const unrelated={name:'other-service',pubkey:otherKey};
+  const unrelated={name:'other-service',network:'default',pubkey:otherKey};
   const proof={app_http_status:404,peers_http_status:200,
     next_cursor:null,total_peers:1,peers:[unrelated]};
   const done=verifyIndependentPrivate6PNTeardown(p,originalKey,proof);
@@ -207,12 +209,13 @@ test('both original app 404 and complete peer-name + public-key absence proof re
     {...proof,peers:[{name:'',pubkey:otherKey}]},
     {...proof,peers:[unrelated,{name:'another-name',pubkey:otherKey}],total_peers:2},
     {...proof,total_peers:2},
-    {...proof,peers:[{name:p.peerName,pubkey:otherKey}]},
+    {...proof,peers:[{name:p.peerName,network:'default',pubkey:otherKey}]},
+    {...proof,peers:[{...unrelated,network:p.network}]},
     // A provider rename of the original key is NOT revocation.
-    {...proof,peers:[{name:'renamed-peer',pubkey:originalKey}]},
+    {...proof,peers:[{name:'renamed-peer',network:'default',pubkey:originalKey}]},
     {...proof,peers:[{name:'other-service'}]},
-    {...proof,peers:[unrelated,{name:p.peerName,pubkey:otherKey}],total_peers:2},
-    {...proof,peers:[unrelated,{name:'renamed-peer',pubkey:originalKey}],total_peers:2},
+    {...proof,peers:[unrelated,{name:p.peerName,network:'default',pubkey:otherKey}],total_peers:2},
+    {...proof,peers:[unrelated,{name:'renamed-peer',network:'default',pubkey:originalKey}],total_peers:2},
     {...proof,peers:[unrelated,unrelated],total_peers:2},
     {...proof,peers:[{}]},
     {...proof,extra:'unverified'},
@@ -287,4 +290,90 @@ test('a successful addWireGuardPeer mutation receipt cannot masquerade as an ind
   }}});
   assert.equal(receipt.peerRevokedVerified,false);
   noGo(()=>verifyIndependentPrivate6PNPeerInventory(p,key,receipt));
+});
+
+
+test('GraphQL WireGuard remove is FIXED exact original-run name and GraphQL global org ID, not arbitrary name/pubkey/network',()=>{
+  const p=plan(),spec=exactPrivatePeerRemovalSpec(p,'Organization_xyz4');
+  assert.equal(spec.query,FIXED_6PN_PEER_REMOVE_MUTATION);
+  assert.deepEqual(spec.variables.input,{
+    organizationId:'Organization_xyz4',name:p.peerName
+  });
+  assert.equal(spec.sourceOnly,true);
+  assert.equal(spec.mainnetAuthorized,false);
+  assert.equal(Object.keys(spec.variables.input).sort().join(','),'name,organizationId');
+  assert.equal(Object.isFrozen(spec.variables.input),true);
+  assert.equal(Object.isFrozen(spec.variables),true);
+  assert.equal(Object.isFrozen(spec),true);
+  for(const org of [null,undefined,1234,'1234','personal','default','cortex',
+    'cortex@another.invalid','org:123','', 'A'.repeat(257)])
+    noGo(()=>exactPrivatePeerRemovalSpec(p,org));
+  for(const changes of [{peerName:'cortex-existing'}, {network:'default'},
+    {sourceSHA:'b'.repeat(40)},{runAttempt:'2'},{orgSlug:'cortex'}]){
+    noGo(()=>exactPrivatePeerRemovalSpec({...p,...changes},'Organization_xyz4'));
+  }
+  assert.equal(JSON.stringify(spec).includes('private-key'),false);
+});
+test('removeWireGuardPeer mutation receipt is org+schema bound, but NEVER sufficient for peer deletion or mainnet',()=>{
+  const p=plan(),orgID='Organization_xyz4';
+  const packet={data:{removeWireGuardPeer:{organization:{id:orgID,slug:'personal'}}}};
+  const receipt=verifyPrivatePeerRemovalReceipt(p,orgID,packet);
+  assert.deepEqual(receipt,{
+    originalRunRemovalReceiptShapeVerified:true,
+    peerAbsentInIndependentInventoryVerified:false,
+    originalGHPrivateKeyStillRunnerLocalUnproven:true,
+    actualTunnelVerified:false,mainnetAuthorized:false
+  });
+  assert.equal(Object.isFrozen(receipt),true);
+  assert.equal(JSON.stringify(receipt).includes(orgID),false);
+  assert.equal(JSON.stringify(receipt).includes(p.peerName),false);
+  for(const bad of [
+    null,{},[],packet.data,
+    {errors:[{message:'not-allowed'}],...packet},
+    {errors:[],...packet},
+    {data:{removeWireGuardPeer:null}},
+    {data:{removeWireGuardPeer:{organization:{id:'another',slug:'personal'}}}},
+    {data:{removeWireGuardPeer:{organization:{id:orgID,slug:'cortex'}}}},
+    {data:{removeWireGuardPeer:{organization:{id:orgID}}}},
+    {data:{removeWireGuardPeer:{organization:{id:orgID,slug:'personal',private_token:'do-not-leak'}}}},
+    {data:{removeWireGuardPeer:{organization:packet.data.removeWireGuardPeer.organization,clientMutationId:'unexpected'}}},
+    {...packet,extensions:{secret:'do-not-leak'}}
+  ])noGo(()=>verifyPrivatePeerRemovalReceipt(p,orgID,bad));
+  noGo(()=>verifyPrivatePeerRemovalReceipt({...p,peerName:'cortex-peer'},orgID,packet));
+  noGo(()=>verifyPrivatePeerRemovalReceipt(p,'cortex',packet));
+  // No response from the mutation can be repackaged as a complete readback.
+  noGo(()=>verifyIndependentPrivate6PNPeerRevocation(p,publicKey(),receipt));
+});
+test('independent source-only WireGuard revocation requires COMPLETE provider network-aware inventory and original GH key absence',()=>{
+  const p=plan(),key=publicKey(),otherKey=Buffer.alloc(32,2).toString('base64');
+  const normal={peers_http_status:200,total_peers:1,next_cursor:null,
+    peers:[{name:'unrelated-cortex',network:'default',pubkey:otherKey}]};
+  const verified=verifyIndependentPrivate6PNPeerRevocation(p,key,normal);
+  assert.deepEqual(verified,{
+    originalRunPeerAbsentInCompleteProviderInventory:true,
+    originalGHWireGuardPublicKeyAbsent:true,
+    noOtherPeerInOriginalCustom6PN:true,
+    providerReadbackAuthenticated:false,
+    actualTunnelVerified:false,mainnetAuthorized:false
+  });
+  assert.equal(Object.isFrozen(verified),true);
+  assert.equal(JSON.stringify(verified).includes(key),false);
+  assert.equal(JSON.stringify(verified).includes(p.network),false);
+  const tamper=(changes)=>({...normal,...changes});
+  for(const bad of [
+    null,{},[],normal.peers,{...normal,extra:'raw-provider'},
+    tamper({peers_http_status:503}),tamper({next_cursor:'page2'}),
+    tamper({next_cursor:undefined}),tamper({total_peers:0}),
+    tamper({total_peers:201}),tamper({peers:[]}),
+    tamper({peers:[{...normal.peers[0],name:p.peerName}]}),
+    tamper({peers:[{...normal.peers[0],network:p.network}]}),
+    tamper({peers:[{...normal.peers[0],pubkey:key}]}),
+    tamper({peers:[{...normal.peers[0],network:'other',pubkey:Buffer.alloc(32).toString('base64')}]}),
+    tamper({peers:[{name:'unrelated-cortex',pubkey:otherKey}]}),
+    tamper({peers:[{...normal.peers[0],network:'default',extra:'do-not-leak'}]}),
+    tamper({peers:[normal.peers[0],normal.peers[0]],total_peers:2}),
+    tamper({peers:[{...normal.peers[0],name:'bad\nname'}]})
+  ])noGo(()=>verifyIndependentPrivate6PNPeerRevocation(p,key,bad));
+  noGo(()=>verifyIndependentPrivate6PNPeerRevocation(p,'bad',normal));
+  noGo(()=>verifyIndependentPrivate6PNPeerRevocation({...p,network:'default'},key,normal));
 });
