@@ -307,6 +307,48 @@ async function queryFly6PNOrgReadOnly(token,fetcher){
     fly_paid_plan_flag:packet.data.organization.paidPlan};
 }
 
+// Also obtain a strictly bounded, read-only snapshot of the personal org's
+// Machines REST app list. This does NOT prove that creating a new network,
+// adding a peer or scheduling a Machine is authorized. Names, networks and
+// raw provider bodies never leave this private Postmaster broker.
+const V3_6PN_APP_INVENTORY_URL=API+'?org_slug=personal';
+async function queryFly6PNAppInventoryReadOnly(token,fetcher){
+  let r;
+  try {
+    r=await fetcher(V3_6PN_APP_INVENTORY_URL,{
+      method:'GET',redirect:'manual',signal:AbortSignal.timeout(6000),
+      headers:{Authorization:token,Accept:'application/json'}
+    });
+  }catch{return {status:503,kind:'ZEPHYR_V3_FLY_6PN_APP_INVENTORY_UNVERIFIED'};}
+  if(r.redirected||r.status!==200)
+    return {status:503,kind:'ZEPHYR_V3_FLY_6PN_APP_INVENTORY_UNVERIFIED'};
+  let packet;
+  try {packet=JSON.parse(await limited(r.body,65536));}
+  catch{return {status:503,kind:'ZEPHYR_V3_FLY_6PN_APP_INVENTORY_UNVERIFIED'};}
+  if(!packet||typeof packet!=='object'||Array.isArray(packet)||
+     Object.keys(packet).sort().join(',')!=='apps,total_apps'||
+     !Number.isSafeInteger(packet.total_apps)||packet.total_apps<0||
+     packet.total_apps>200||!Array.isArray(packet.apps)||
+     packet.apps.length!==packet.total_apps)
+    return {status:503,kind:'ZEPHYR_V3_FLY_6PN_APP_INVENTORY_UNVERIFIED'};
+  const names=new Set();
+  for(const a of packet.apps) {
+    // All entries, including unrelated CORTEX apps, must report network
+    // membership. Unknown foreign network MUST NOT be interpreted as
+    // proof that an isolated Zephyr-only custom 6PN is available.
+    if(!a||typeof a!=='object'||Array.isArray(a)||
+       typeof a.name!=='string'||a.name.length<2||a.name.length>150||
+       !/^[a-z0-9][a-z0-9-]*$/.test(a.name)||names.has(a.name)||
+       typeof a.network!=='string'||a.network.length<1||
+       a.network.length>63||!/^[a-z][a-z0-9-]*$/.test(a.network))
+      return {status:503,kind:'ZEPHYR_V3_FLY_6PN_APP_INVENTORY_UNVERIFIED'};
+    names.add(a.name);
+  }
+  // Snapshot *shape* only. No app counts, identifiers, private IPv6,
+  // network names, keys or provider error messages are returned.
+  return {status:200,kind:'zephyr-v3-fly-6pn-app-inventory-shape-readonly-v1',
+    fly_6pn_app_inventory_shape_verified:true};
+}
 async function fly(token,fetcher,method,path,body){
   if(method==='POST'&&path.endsWith('/ip_assignments'))
     return allocateExactDirectFlyIPv4(token,fetcher,method,path,body);
@@ -350,9 +392,13 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
       return reply(403,'ZEPHYR_V3_BROKER_READ_ONLY_CONTEXT_REFUSED');
     const result=await queryFly6PNOrgReadOnly(env.FLY_READONLY_TOKEN,fetcher);
     if(result.status!==200)return reply(503,result.kind);
+    const inventory=await queryFly6PNAppInventoryReadOnly(env.FLY_READONLY_TOKEN,fetcher);
+    if(inventory.status!==200)return reply(503,inventory.kind);
     return reply(200,result.kind,{
       sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt,
-      fly_paid_plan_flag:result.fly_paid_plan_flag,fly_resources_created:false
+      fly_paid_plan_flag:result.fly_paid_plan_flag,
+      fly_6pn_app_inventory_shape_verified:inventory.fly_6pn_app_inventory_shape_verified,
+      fly_resources_created:false
     });
   }
   if(action==='network-readonly')return reply(403,'ZEPHYR_V3_BROKER_READ_ONLY_ACTION_REFUSED');
