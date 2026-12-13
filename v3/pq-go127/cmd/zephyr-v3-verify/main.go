@@ -91,12 +91,16 @@ func run(args []string, out, stderr io.Writer) int {
 	inventoryPath := flags.String("inventory", "", "untrusted V3 public account, validator and council JSON")
 	proofPath := flags.String("certificate", "", "untrusted canonical binary ZGC3 authority certificate")
 	equivocationPath := flags.String("equivocation-proof", "", "optional untrusted binary ZEV3 same-round proof for first V3 genesis height")
+	trustedTipPath := flags.String("trusted-tip", "", "optional separately authenticated immutable terminal checkpoint and executed state root JSON")
+	executedProofPath := flags.String("executed-chain", "", "optional untrusted full signed proposer/PREVOTE/PRECOMMIT multi-height executed transfer JSON")
 	purposeArg := flags.String("equivocation-purpose", "", "expected exact proposal, prevote or precommit role")
 	roundArg := flags.String("equivocation-round", "", "expected canonical decimal signing round, required with ZEV3")
 	if flags.Parse(args) != nil || flags.NArg() != 0 ||
 		*pinPath == "" || *inventoryPath == "" || *proofPath == "" ||
 		(*equivocationPath == "" && (*purposeArg != "" || *roundArg != "")) ||
-		(*equivocationPath != "" && (*purposeArg == "" || *roundArg == "")) {
+		(*equivocationPath != "" && (*purposeArg == "" || *roundArg == "")) ||
+		(*trustedTipPath == "") != (*executedProofPath == "") ||
+		(*executedProofPath != "" && *equivocationPath != "") {
 		fmt.Fprintln(stderr, "refused: trusted genesis files and complete optional ZEV3 pin arguments required")
 		return 2
 	}
@@ -105,6 +109,9 @@ func run(args []string, out, stderr io.Writer) int {
 	paths := []string{*pinPath, *inventoryPath, *proofPath}
 	if *equivocationPath != "" {
 		paths = append(paths, *equivocationPath)
+	}
+	if *executedProofPath != "" {
+		paths = append(paths, *trustedTipPath, *executedProofPath)
 	}
 	infos := make([]os.FileInfo, 0, len(paths))
 	for _, path := range paths {
@@ -125,7 +132,8 @@ func run(args []string, out, stderr io.Writer) int {
 	}
 	// The separate trusted pin is not automatically trusted because it is a
 	// local file. At least refuse obvious group/world-writable pin files.
-	if infos[0].Mode().Perm()&0o022 != 0 {
+	if infos[0].Mode().Perm()&0o022 != 0 ||
+		(*executedProofPath != "" && infos[3].Mode().Perm()&0o022 != 0) {
 		fmt.Fprintln(stderr, "refused: trusted pin file is writable by other users")
 		return 2
 	}
@@ -214,6 +222,12 @@ func run(args []string, out, stderr io.Writer) int {
 	}
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")
+	if *executedProofPath != "" {
+		return runExecutedChain(
+			out, stderr, *trustedTipPath, *executedProofPath,
+			infos[3], infos[4], pin, cert, council, validators, accounts, report,
+		)
+	}
 	if *equivocationPath != "" {
 		// Reuse the ALREADY independently authenticated genesis council,
 		// exact first-height roster and state. No peer can provide its own
