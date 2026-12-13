@@ -92,6 +92,7 @@ test('existing secret stays only in Postmaster; V3 capability is run-bound',asyn
  assert.equal(result.runID,'4567891');
  assert.equal(result.v3_source_smoke,true);
  assert.equal(result.fly_api_proxy_ready,true);
+ assert.equal(result.fly_6pn_source_contract_v1_ready,true);
  assert.equal(result.mainnetAuthorized,false);
  assert.equal(JSON.stringify(result).includes(token),false);
  assert.equal(b.calls.length,0);
