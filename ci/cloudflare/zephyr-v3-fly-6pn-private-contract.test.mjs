@@ -21,9 +21,11 @@ test('derived app, peer, and custom 6PN names are exact source/run/nonce pinned 
   assert.equal(p.appName,'zephyr-v3-fly-aaaaaaaaaaaa-987654321-1-ffffffffffffffff');
   assert.equal(p.network,'zephyr-v3-6pn-aaaaaaaaaaaa-987654321-1-ffffffffffffffff');
   assert.equal(p.peerName,'zephyr-v3-wg-aaaaaaaaaaaa-987654321-1-ffffffffffffffff');
-  assert.deepEqual(a,{app_name:p.appName,org_slug:'personal',network:p.network});
-  assert.deepEqual(Object.keys(a).sort(),['app_name','network','org_slug']);
-  assert.equal(Object.hasOwn(a,'name'),false);
+  assert.deepEqual(a,{name:p.appName,org_slug:'personal',network:p.network});
+  assert.deepEqual(Object.keys(a).sort(),['name','network','org_slug']);
+  assert.equal(Object.hasOwn(a,'app_name'),false);
+  assert.equal(a.name,p.appName);
+  assert.notEqual(a.network,'default');
   assert.equal(a.network==='default',false);
   assert.equal(p.mainnetAuthorized,false);
   assert.equal(p.sourceOnly,true);
