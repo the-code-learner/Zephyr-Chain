@@ -411,6 +411,23 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
         return reply(503,'ZEPHYR_V3_FLY_APP_CREATE_NOT_PROVEN');
       }
       await patch(env,id,{state:'APP_CREATED',create_app_http:201,checked_ms:now});
+      // Trust the *provider's actual saved network membership*, not only the
+      // request body which an API version might ignore or normalize.
+      // No IP allocation or Machine may follow an ambiguous 6PN response.
+      // GET is exact-app-only, independently OIDC-validated by the broker;
+      // its scrubbed response contains only name, network and org slug.
+      const observed=await fly(env,request.headers.get('authorization'),c,o.nonce,
+        'GET','/'+name,undefined,options);
+      const network=exactRunPrivateNetwork(c,o.nonce);
+      if(observed.status!==200||observed.json?.name!==name||
+         observed.json?.network!==network||
+         observed.json?.organization_slug!=='personal'){
+        const cleanup=await clean(env,await row(env,id),request.headers.get('authorization'),c,now,options);
+        return reply(503,'ZEPHYR_V3_FLY_APP_6PN_PROVIDER_READBACK_UNVERIFIED',{
+          app_cleanup_http_404_verified:cleanup.status===200,
+          fly_machine_launched:false
+        });
+      }
       if(c.direct===true){
         // A public Fly Machine address is NOT automatically allocated by
         // Machines API. Raw TCP on 443 requires a dedicated IPv4, not the
