@@ -185,6 +185,11 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
+      - name: Download exact same-run original four-host signed PREVOTE 3/4 QC before provisioning Fly
+        uses: actions/download-artifact@v6
+        with:
+          name: v3-gh-fly-original-four-runner-polka
+          path: public
       - name: Pin exact protected main checkout and mint one disposable TLS TEST certificate (0600; no artifact)
         id: ephemeral
         run: |
@@ -250,6 +255,7 @@ jobs:
             -mode probe-proxy -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" \
             -attempt "$GITHUB_RUN_ATTEMPT" \
             -addr "$host:443" -cert-file "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" \
+            -polka-file "$GITHUB_WORKSPACE/public/gh-fly-polka.json" \
             -out "$GITHUB_WORKSPACE/v3-gh-fly-direct-report.json"
           jq -e '.DirectGHFlyTCP==false and
             .FlyProxyOuterTLSUsed==true and
@@ -261,7 +267,12 @@ jobs:
             .PinnedGHProvisionedTestCertificate==true and
             .OriginalGHMLDSAPrevoteVerifiedByFly==true and
             .OriginalGHMLDSAKeyPinnedBeforeFlyStart==true and
-            .OriginalFlyMLDSAWitnessVerifiedByGH==true and
+             .OriginalFlyMLDSAWitnessVerifiedByGH==true and
+            .OriginalFourRunnerPrevoteQCVerifiedOnFly==true and
+            .FourOriginalRunnerSignedBootsVerifiedOnFly==true and
+            (.OriginalRunnerPrevoteQCSHA256|test("^[0-9a-f]{64}$")) and
+            (.OriginalRunnerRosterRootSHA256|test("^[0-9a-f]{64}$")) and
+            .ExternalValidatorRosterPinned==false and
             .TLSSessionExporterBound==true and
             .FlyGeneratedIndependentEphemeralKey==true and
             .CloudflareDataRelayUsed==false and
@@ -286,7 +297,7 @@ jobs:
             sleep 7
           done
           test "$ok" = 1
-      - name: Publish ONLY public source-lab verified flags; NO cert private key, OIDC, Fly credential or signer seed
+      - name: Publish ONLY public source-lab and remote GH-runner quorum verified flags; NO secrets
         uses: actions/upload-artifact@v6
         with:
           name: v3-gh-fly-direct-hybrid-fips204-proof
