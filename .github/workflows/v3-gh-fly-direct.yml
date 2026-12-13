@@ -180,7 +180,9 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Always DELETE only this exact source/nonce-owned Fly app; verify provider HTTP 404
-        if: always() && steps.ephemeral.outcome == 'success'
+        # Cleanup is mandatory after any attempted start, but never call Fly
+        # when the admission gate blocked start before app creation.
+        if: always() && steps.ephemeral.outcome == 'success' && (steps.started.outcome == 'success' || steps.started.outcome == 'failure')
         run: |
           set -euo pipefail
           for i in $(seq 1 15); do
