@@ -17,7 +17,9 @@ import (
 // A separate OIDC-enrolled GH transport signer endorses the ENTIRE public
 // proof via a signed PREVOTE bound to the exact inner hybrid TLS exporter
 // and per-connection nonce. Never trust a roster supplied only by the peer.
-const maxOriginalTransportProofBytes = 90000
+// The original source exporter emits at most 100,000 public JSON bytes;
+// transport adds a separately signed FIPS204 requester vote and metadata.
+const maxOriginalTransportProofBytes = 100000
 
 type originalBridgeProof struct {
 	prevoteSHA   [32]byte
