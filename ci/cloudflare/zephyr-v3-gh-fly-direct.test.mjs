@@ -63,8 +63,11 @@ function db() {
   };
 }
 
-function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=false,missingIPRegion=false,globalIPLabel=false,appInvisible=false,appInitiallyInvisible=false,appWrongName=false,appReadMalformed=false,appReadErrorMessage=null,graphqlErrorMessage=null,graphqlBadBody=false,graphqlBadHTTP=false,tamperService=false,wrongImage=false,missingApp=true}={}){
+function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=false,missingIPRegion=false,globalIPLabel=false,appInvisible=false,appInitiallyInvisible=false,appWrongName=false,appReadMalformed=false,appReadErrorMessage=null,graphqlErrorMessage=null,graphqlBadBody=false,graphqlBadHTTP=false,tamperService=false,wrongImage=false,missingApp=true,
+ appSavedStatus=200,appSavedWrongNetwork=false,appSavedMissingNetwork=false,
+ appSavedWrongName=false,appSavedWrongOrg=false,appSavedMissingOrg=false}={}){
  const calls=[];
+ let deleted=false;
  let visibilityReads=0;
  const name='zephyr-v3-fly-987654321-'+nonce.slice(0,8);
  const fetcher=async(url,opt)=>{
@@ -116,8 +119,17 @@ function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=fals
     config:{...vm.config,services,image:wrongImage?'untrusted:latest':vm.config.image},
     events:[{request:{exit_event:{exit_code:0}}}]});
   }
-  if(url.endsWith('?force=true')&&opt.method==='DELETE')return respond({},202);
-  if(url.endsWith('/'+name)&&opt.method==='GET')return respond({},missingApp?404:200);
+  if(url.endsWith('?force=true')&&opt.method==='DELETE'){deleted=true;return respond({},202);}
+  if(url.endsWith('/'+name)&&opt.method==='GET'){
+   if(deleted)return respond({},missingApp?404:200);
+   const p={name:appSavedWrongName?'unrelated-cortex':name,
+     network:appSavedWrongNetwork?'default':
+       exactRunPrivateNetwork({sha,run:'987654321',attempt:'1'},nonce),
+     organization:{slug:appSavedWrongOrg?'unrelated-cortex':'personal'}};
+   if(appSavedMissingNetwork)delete p.network;
+   if(appSavedMissingOrg)delete p.organization;
+   return respond(p,appSavedStatus);
+  }
   throw Error('unexpected Fly API '+url);
  };
  return {fetcher,calls,name};
@@ -170,20 +182,21 @@ test('valid GH DIRECT OIDC allows exactly scoped source command, one paid IPv4, 
  assert.equal(start.fly_raw_tcp_passthrough_configured,true);
  assert.equal(start.public_app_hostname,fly.name+'.fly.dev');
  assert.equal(start.mainnet_authorized,false);
- assert.equal(fly.calls.length,4);
+ assert.equal(fly.calls.length,5);
  assert.deepEqual(fly.calls[0].data,{name:fly.name,org_slug:'personal',
    network:exactRunPrivateNetwork({sha,run:'987654321',attempt:'1'},nonce)});
  assert.notEqual(fly.calls[0].data.network,'default');
  assert.deepEqual(fly.calls.map(x=>[x.method,x.url.split('/').at(-1)]),
- [['POST','apps'],['POST','graphql'],['POST','graphql'],['POST','machines']]);
- assert.equal(fly.calls[1].url,'https://api.fly.io/graphql');
- assert.deepEqual(fly.calls[1].data.variables,{name:fly.name});
- assert.equal(fly.calls[1].data.query,'query($name: String!) { app(name: $name) { name } }');
- assert.deepEqual(fly.calls[2].data.variables,{input:{appId:fly.name,type:'v4',region:''}});
- assert.equal(fly.calls[2].data.query.includes('allocateIpAddress'),true);
- assert.equal(JSON.stringify(fly.calls[3].data).includes('FLY_READONLY_TOKEN'),false);
+ [['POST','apps'],['GET',fly.name],['POST','graphql'],['POST','graphql'],['POST','machines']]);
+ assert.equal(fly.calls[1].url,'https://api.machines.dev/v1/apps/'+fly.name);
+ assert.equal(fly.calls[2].url,'https://api.fly.io/graphql');
+ assert.deepEqual(fly.calls[2].data.variables,{name:fly.name});
+ assert.equal(fly.calls[2].data.query,'query($name: String!) { app(name: $name) { name } }');
+ assert.deepEqual(fly.calls[3].data.variables,{input:{appId:fly.name,type:'v4',region:''}});
+ assert.equal(fly.calls[3].data.query.includes('allocateIpAddress'),true);
+ assert.equal(JSON.stringify(fly.calls[4].data).includes('FLY_READONLY_TOKEN'),false);
  assert.equal((await handle(post('start'),e,{fetcher:fly.fetcher})).status,409);
- assert.equal(fly.calls.length,4);
+ assert.equal(fly.calls.length,5);
  const status=await (await handle(post('status'),e,{fetcher:fly.fetcher})).json();
  assert.equal(status.machine_api_verified,true,JSON.stringify(status));
  assert.equal(status.source_tests_exit_zero,true);
@@ -195,6 +208,24 @@ test('valid GH DIRECT OIDC allows exactly scoped source command, one paid IPv4, 
  assert.equal(cleanup.app_deleted_verified,true);
  assert.equal(fly.calls.at(-2).method,'DELETE');
  assert.equal(fly.calls.at(-1).method,'GET');
+});
+test('Fly app saved in wrong or unverified 6PN is deleted before ANY paid IPv4 or Machine',async()=>{
+ for(const option of [{appSavedStatus:404},{appSavedStatus:500},
+   {appSavedWrongNetwork:true},{appSavedMissingNetwork:true},
+   {appSavedWrongName:true},{appSavedWrongOrg:true},{appSavedMissingOrg:true}]){
+   const fly=mockFly(option),e=env(fly);
+   const response=await handle(post('start'),e,{fetcher:fly.fetcher});
+   assert.equal(response.status,503,JSON.stringify(option));
+   const data=await response.json();
+   assert.equal(data.state,'ZEPHYR_V3_FLY_APP_6PN_PROVIDER_READBACK_UNVERIFIED');
+   assert.equal(data.fly_machine_launched,false);
+   assert.equal(data.app_cleanup_http_404_verified,true);
+   assert.deepEqual(fly.calls.map(c=>c.method),['POST','GET','DELETE','GET']);
+   assert.equal(fly.calls.some(c=>c.url.includes('graphql')),false);
+   assert.equal(fly.calls.some(c=>c.url.endsWith('/machines')),false);
+   assert.equal(JSON.stringify(data).includes('unrelated-cortex'),false);
+   assert.equal(JSON.stringify(data).includes('FlyV1'),false);
+ }
 });
 test('wrong direct TLS handler, injected image or service rejected on provider status',async()=>{
  for(const option of [{tamperService:true},{wrongImage:true}]){
@@ -216,8 +247,8 @@ test('IP allocation failure is fail-closed and always deletes exact-owned Fly ap
  assert.equal(result.app_cleanup_http_404_verified,true);
  assert.equal(JSON.stringify(result).includes('FlyV1'),false);
  assert.equal(JSON.stringify(result).includes('BEGIN PRIVATE KEY'),false);
- assert.equal(fly.calls.length,5);
- assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','POST','DELETE','GET']);
+ assert.equal(fly.calls.length,6);
+ assert.deepEqual(fly.calls.map(x=>x.method),['POST','GET','POST','POST','DELETE','GET']);
  assert.ok(!fly.calls.some(x=>x.url.endsWith('/machines')));
  assert.equal((await handle(post('start'),e,{fetcher:fly.fetcher})).status,409);
 });
@@ -230,8 +261,8 @@ test('Fly GraphQL HTTP 200 with explicit errors or a private IP NEVER permits a 
   assert.equal(output.ip_failure_class,
     option.graphqlError?'GRAPHQL_PROVIDER_ERROR':'GRAPHQL_ALLOCATION_RESULT_UNVERIFIED');
   assert.equal(output.app_cleanup_http_404_verified,true);
-  assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','POST','DELETE','GET']);
-  assert.equal(fly.calls[1].url,'https://api.fly.io/graphql');
+  assert.deepEqual(fly.calls.map(x=>x.method),['POST','GET','POST','POST','DELETE','GET']);
+  assert.equal(fly.calls[2].url,'https://api.fly.io/graphql');
   assert.ok(!fly.calls.some(x=>x.url.endsWith('/machines')));
   assert.equal(JSON.stringify(output).includes('FlyV1'),false);
  }
@@ -254,7 +285,7 @@ test('real Fly GraphQL errors safely classify schema, authorization, billing, qu
   assert.equal(out.ip_failure_class,item.expected,JSON.stringify(item));
   assert.equal(out.ip_provider_http_status,item.graphqlBadHTTP?401:200);
   assert.equal(out.app_cleanup_http_404_verified,true);
-  assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','POST','DELETE','GET']);
+  assert.deepEqual(fly.calls.map(x=>x.method),['POST','GET','POST','POST','DELETE','GET']);
   assert.ok(!fly.calls.some(x=>x.url.endsWith('/machines')));
   const publicResult=JSON.stringify(out);
   assert.equal(publicResult.includes('Provider secret diagnostics'),false);
@@ -304,14 +335,14 @@ test('direct V3 refuses regional or unproven Fly IPv4 DNS routing before any Mac
   assert.equal(out.ip_failure_class,'GRAPHQL_ALLOCATION_RESULT_UNVERIFIED');
   assert.equal(out.ip_provider_http_status,200);
   assert.equal(out.app_cleanup_http_404_verified,true);
-  assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','POST','DELETE','GET']);
+  assert.deepEqual(fly.calls.map(x=>x.method),['POST','GET','POST','POST','DELETE','GET']);
   assert.ok(!fly.calls.some(x=>x.url.endsWith('/machines')));
   assert.equal(JSON.stringify(out).includes('209.71.93.224'),false);
  }
  const fly=mockFly({globalIPLabel:true}),e=env(fly);
  const start=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
  assert.equal(start.state,'ZEPHYR_V3_FLY_DIRECT_MACHINE_CREATED_API');
- assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','POST','POST']);
+ assert.deepEqual(fly.calls.map(x=>x.method),['POST','GET','POST','POST','POST']);
  const cleaned=await (await handle(post('cleanup'),e,{fetcher:fly.fetcher})).json();
  assert.equal(cleaned.app_deleted_verified,true);
 });
@@ -352,7 +383,7 @@ test('GraphQL app visibility is checked read-only and bounded before ANY paid IP
   assert.equal(out.ip_failure_class,option.expected);
   assert.equal(out.ip_provider_http_status,200);
   assert.equal(out.app_cleanup_http_404_verified,true);
-  assert.equal(fly.calls.length,option.reads+3);
+  assert.equal(fly.calls.length,option.reads+4);
   assert.equal(fly.calls[0].url,'https://api.machines.dev/v1/apps');
   assert.equal(fly.calls.filter(x=>x.data?.query?.includes('query($name: String!)')).length,option.reads);
   assert.equal(fly.calls.some(x=>x.data?.query?.includes('allocateIpAddress')),false);
@@ -369,7 +400,7 @@ test('one transient absent GraphQL app may recover on second READ, never duplica
  assert.equal(fly.calls.filter(x=>x.data?.query?.includes('query($name: String!)')).length,2);
  assert.equal(fly.calls.filter(x=>x.data?.query?.includes('allocateIpAddress')).length,1);
  assert.equal(fly.calls.filter(x=>x.url.endsWith('/machines')).length,1);
- assert.deepEqual(fly.calls.map(x=>x.method),['POST','POST','POST','POST','POST']);
+ assert.deepEqual(fly.calls.map(x=>x.method),['POST','GET','POST','POST','POST','POST']);
  const cleaned=await (await handle(post('cleanup'),e,{fetcher:fly.fetcher})).json();
  assert.equal(cleaned.app_deleted_verified,true);
 });
