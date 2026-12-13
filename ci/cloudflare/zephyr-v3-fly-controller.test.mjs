@@ -60,8 +60,11 @@ function db(){
       }};
     }};
 }
-function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=200,exit=0,appMissing=true,tamperedImage=false,omitServices=false,addPublicService=false,omitAutoDestroy=false,enableAutoDestroy=false,nullAutoDestroy=false,invalidAutoDestroy=false}={}){
+function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=200,exit=0,appMissing=true,tamperedImage=false,omitServices=false,addPublicService=false,omitAutoDestroy=false,enableAutoDestroy=false,nullAutoDestroy=false,invalidAutoDestroy=false,
+    appReadStatus=200,appReadWrongNetwork=false,appReadMissingNetwork=false,appReadWrongName=false,
+    appReadWrongOrg=false,appReadMissingOrg=false}={}){
   const calls=[];
+  let deleted=false;
   const fetcher=async (url,options)=>{
     if(url==='https://token.actions.githubusercontent.com/.well-known/jwks'){
       return json({keys:[jwtKey]});
@@ -85,7 +88,17 @@ function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=2
       return json({id:machineId,name:machinePayload(sha).name,region:'iad',config,
         state:'stopped',events:[{request:{exit_event:{exit_code:exit}}}]},getMachine);
     }
-    if(url.includes('?force=true')&&method==='DELETE')return json({},202);
+    if(url.includes('?force=true')&&method==='DELETE'){deleted=true;return json({},202);}
+    if(method==='GET'&&url.endsWith('/'+appName({run:'123456789'},nonce))){
+      if(deleted)return json({},appMissing?404:200);
+      const network=exactRunPrivateNetwork({sha,run:'123456789',attempt:'1'},nonce);
+      const result={name:appReadWrongName?'unrelated-cortex':appName({run:'123456789'},nonce),
+        network:appReadWrongNetwork?'default':network,
+        organization:{slug:appReadWrongOrg?'unrelated-cortex':'personal'}};
+      if(appReadMissingNetwork)delete result.network;
+      if(appReadMissingOrg)delete result.organization;
+      return json(result,appReadStatus);
+    }
     if(method==='GET')return json({},appMissing?404:200);
     throw Error('unexpected Fly API URL '+url+' '+method);
   };
@@ -274,15 +287,17 @@ test('one API-verified VM, no second paid VM, source-only exit 0 and exact-app 4
   assert.equal(create.state,'ZEPHYR_V3_FLY_MACHINE_CREATED_API');
   assert.equal(create.machine_created_verified,true);
   assert.equal(create.mainnet_authorized,false);
-  assert.equal(mock.calls.length,2);
+  assert.equal(mock.calls.length,3);
   assert.equal(mock.calls[0].method,'POST');
   const network=exactRunPrivateNetwork({sha,run:'123456789',attempt:'1'},nonce);
   assert.deepEqual(mock.calls[0].body,{name:appName({run:'123456789'},nonce),org_slug:'personal',network});
   assert.equal(network,'zephyr-v3-6pn-aaaaaaaaaaaa-123456789-1-9999999999999999');
-  assert.equal(mock.calls[1].body.config.services.length,0);
+  assert.equal(mock.calls[1].method,'GET');
+  assert.equal(mock.calls[1].url,'https://api.machines.dev/v1/apps/'+appName({run:'123456789'},nonce));
+  assert.equal(mock.calls[2].body.config.services.length,0);
   assert.equal((await handle(post('start'),env,{fetcher:mock.fetcher})).status,409);
   assert.equal((await handle(post('start',input({nonce:'8'.repeat(32)})),env,{fetcher:mock.fetcher})).status,409);
-  assert.equal(mock.calls.length,2);
+  assert.equal(mock.calls.length,3);
   const status=await (await handle(post('status'),env,{fetcher:mock.fetcher})).json();
   assert.equal(status.machine_api_verified,true);
   assert.equal(status.source_tests_exit_zero,true);
@@ -309,9 +324,30 @@ test('failed machine POST cleans ONLY app created with prior real HTTP 201',asyn
   const mock=mockFly({machine:503});const env=environment(mock);
   const result=await (await handle(post('start'),env,{fetcher:mock.fetcher})).json();
   assert.equal(result.state,'FLY_V3_APP_ABSENT_404_VERIFIED');
-  assert.equal(mock.calls.length,4);
-  assert.equal(mock.calls[2].method,'DELETE');
-  assert.equal(mock.calls[3].method,'GET');
+  assert.equal(mock.calls.length,5);
+  assert.equal(mock.calls[3].method,'DELETE');
+  assert.equal(mock.calls[4].method,'GET');
+});
+test('wrong provider-saved 6PN, app identity or org denies VM and dedicated IPv4, deletes exact app',async()=>{
+  for(const options of [
+    {appReadStatus:404},{appReadStatus:503},{appReadWrongNetwork:true},
+    {appReadMissingNetwork:true},{appReadWrongName:true},
+    {appReadWrongOrg:true},{appReadMissingOrg:true}
+  ]){
+    const mock=mockFly(options),env=environment(mock);
+    const response=await handle(post('start'),env,{fetcher:mock.fetcher});
+    assert.equal(response.status,503,JSON.stringify(options));
+    const data=await response.json();
+    assert.equal(data.state,'ZEPHYR_V3_FLY_APP_6PN_PROVIDER_READBACK_UNVERIFIED');
+    assert.equal(data.app_cleanup_http_404_verified,true);
+    assert.equal(data.fly_machine_launched,false);
+    assert.equal(data.mainnet_authorized,false);
+    assert.deepEqual(mock.calls.map(c=>c.method),['POST','GET','DELETE','GET']);
+    assert.equal(mock.calls.some(c=>c.url.endsWith('/machines')),false);
+    assert.equal(JSON.stringify(data).includes('cortex'),false);
+    assert.equal(JSON.stringify(data).includes('FlyV1'),false);
+    assert.equal((await handle(post('start'),env,{fetcher:mock.fetcher})).status,409);
+  }
 });
 test('genuine Fly API ID plus exit 0 with changed image MUST NOT prove V3 source',async()=>{
   const mock=mockFly({tamperedImage:true});const env=environment(mock);
