@@ -15,8 +15,7 @@ import (
     "crypto/tls"
     "crypto/x509"
     "crypto/x509/pkix"
-    "encoding/pem"
-    "math/big"
+        "math/big"
     "net"
     "strings"
     "testing"
@@ -83,7 +82,8 @@ func TestV3GHFlyNestedRealOuterAndInnerHybridTLSIndependentExportersAndMLDSA(t *
         "tcp",listener.Addr().String(),outerClient)
     if err!=nil {t.Fatal(err)}
     defer conn.Close()
-    outerExport,err:=conn.ConnectionState().ExportKeyingMaterial("v3/test/outer",nil,32)
+    outerState:=conn.ConnectionState()
+    outerExport,err:=outerState.ExportKeyingMaterial("v3/test/outer",nil,32)
     if err!=nil {t.Fatal(err)}
     inside:=tls.Client(conn,innerClient)
     defer inside.Close()
@@ -164,5 +164,4 @@ func TestV3GHFlyOuterTLSUnpinnedCertificateNeverReplacesInnerTrust(t *testing.T)
     if err==nil {t.Fatal("forged Fly Proxy x509 trusted")}
     _=l.Close();<-done
     if len(goodRoots.Subjects())!=1 {t.Fatal("invalid original edge fixture")}
-    _=pem.EncodeToMemory // test-only fixture imports
 }
