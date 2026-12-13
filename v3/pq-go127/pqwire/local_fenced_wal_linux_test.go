@@ -115,6 +115,111 @@ func TestV3LocalWALRejectsDisconnectedTrustedHeightAncestry(t *testing.T) {
 	}
 }
 
+// A process holding flock on an orphaned journal inode could otherwise
+// continue signing after a renamed/recreated validator.zlw3 acquired a
+// completely independent lock. Test real Linux pathname/inode drift AFTER
+// the original signed WAL has already been opened.
+func TestV3LocalWALRejectsLiveJournalPathAndInodeSubstitution(t *testing.T) {
+	f, _, original, c10, _, p10, p11 := testVerifiedCandidateFixture(t)
+	genesis, err := NewExperimentalSigningJournalGenesis(
+		original.publicKey, f.network, 7, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := testLocalWALPins(p10, p11)
+	tests := []struct {
+		name   string
+		mutate func(t *testing.T, dir, file string)
+	}{
+		{"unlinked WAL", func(t *testing.T, _, file string) {
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"same path replaced by copied valid WAL", func(t *testing.T, _, file string) {
+			raw, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(file, file+".orphan"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"directory inode replaced with copied valid WAL", func(t *testing.T, dir, file string) {
+			raw, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(dir, dir+".orphan"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"WAL path changed to symlink", func(t *testing.T, _, file string) {
+			if err := os.Rename(file, file+".orphan"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(file+".orphan", file); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"live WAL hardlink created", func(t *testing.T, _, file string) {
+			if err := os.Link(file, file+".other"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"live WAL made world readable", func(t *testing.T, _, file string) {
+			if err := os.Chmod(file, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"live directory made world accessible", func(t *testing.T, dir, _ string) {
+			if err := os.Chmod(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "protected")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			wal, err := ProvisionExperimentalLocalWAL(dir, genesis, pins)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer wal.Close()
+			ctx := context.Background()
+			if _, err := wal.Load(ctx, original.publicKey); err != nil {
+				t.Fatalf("original WAL was not usable before attack: %v", err)
+			}
+			signer, err := NewExperimentalVerifiedCandidateSigner(
+				f.validatorA[0], wal, f.network, 7, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(dir, experimentalLocalWALName)
+			tc.mutate(t, dir, file)
+			if _, err := wal.Load(ctx, original.publicKey); !errors.Is(err, ErrExperimentalLocalWAL) {
+				t.Fatalf("orphaned or substituted live path exposed signing history: %v", err)
+			}
+			if _, err := signer.SignVerifiedPrevote(ctx, c10); !errors.Is(err, ErrExperimentalProposalAdmission) {
+				t.Fatalf("original-key signer still signed after live journal substitution: %v", err)
+			}
+		})
+	}
+}
+
 func TestV3LocalWALRealMLDSASignerCrashRestartH10H11(t *testing.T) {
 	f, _, original, c10, c11, p10, p11 := testVerifiedCandidateFixture(t)
 	ctx := context.Background()
