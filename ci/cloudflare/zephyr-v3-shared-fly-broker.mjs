@@ -311,10 +311,19 @@ async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
   // Never publish the assigned address, provider response or token.
   return {status:201,json:null};
 }
-// Fixed provider query: only the personal organization plan boolean.
-// No app inventory, org global/node ID, wireguard peer or token is returned.
-// Fly paidPlan does NOT by itself prove paid-v4 capacity or trial eligibility.
-const V3_6PN_READONLY_QUERY='query { organization(slug: "personal") { slug paidPlan } }';
+// Fixed provider query: the personal org's *GraphQL GLOBAL ID* is required
+// for the published AddWireGuardPeer/RemoveWireGuardPeer schema. It stays
+// private in this broker: return only an allowlisted verified boolean.
+// paidPlan does NOT certify trial eligibility, permissions or capacity.
+const V3_6PN_READONLY_QUERY='query { organization(slug: "personal") { id slug paidPlan } }';
+function flyGlobalOrgID(id){
+  // Match the source-only peer-mutation contract's global-ID admissibility.
+  // Never confuse "personal", a numeric REST ID, or arbitrary CORTEX slug
+  // with the Fly GraphQL node ID required by RemoveWireGuardPeerInput.
+  return typeof id==='string'&&id.length>=4&&id.length<=256&&
+    /^[A-Za-z0-9_+=-]+$/.test(id)&&!/^[0-9]+$/.test(id)&&
+    !['personal','default','cortex'].includes(id);
+}
 async function queryFly6PNOrgReadOnly(token,fetcher){
   let r;
   try{
@@ -330,11 +339,19 @@ async function queryFly6PNOrgReadOnly(token,fetcher){
   try{packet=JSON.parse(await limited(r.body,4096));}
   catch{return {status:503,kind:'ZEPHYR_V3_FLY_6PN_ORG_READ_UNVERIFIED'};}
   if(!packet||typeof packet!=='object'||Array.isArray(packet)||
-     packet.errors!==undefined&&(!Array.isArray(packet.errors)||packet.errors.length!==0)||
-     packet.data?.organization?.slug!=='personal'||
-     typeof packet.data?.organization?.paidPlan!=='boolean')
+     Object.keys(packet).join(',')!=='data'||
+     !packet.data||typeof packet.data!=='object'||Array.isArray(packet.data)||
+     Object.keys(packet.data).join(',')!=='organization'||
+     !packet.data.organization||typeof packet.data.organization!=='object'||
+     Array.isArray(packet.data.organization)||
+     Object.keys(packet.data.organization).sort().join(',')!=='id,paidPlan,slug'||
+     packet.data.organization.slug!=='personal'||
+     typeof packet.data.organization.paidPlan!=='boolean'||
+     !flyGlobalOrgID(packet.data.organization.id))
     return {status:503,kind:'ZEPHYR_V3_FLY_6PN_ORG_READ_UNVERIFIED'};
   return {status:200,kind:'zephyr-v3-fly-6pn-org-readonly-v1',
+    // MUST NEVER leave private broker or be logged in public GH output.
+    private_fly_graphql_org_id:packet.data.organization.id,
     fly_paid_plan_flag:packet.data.organization.paidPlan};
 }
 
@@ -400,8 +417,8 @@ async function queryFly6PNAppInventoryReadOnly(token,fetcher,scope=null,phase=nu
 // A totalCount equal to node length is necessary to reject implicit Fly
 // connection truncation; source CI does not independently attest freshness.
 const V3_6PN_PEER_INVENTORY_QUERY=
-  'query { organization(slug: "personal") { slug wireGuardPeers { totalCount nodes { name network pubkey } } } }';
-async function queryFly6PNPeerInventoryReadOnly(token,fetcher,scope=null){
+  'query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }';
+async function queryFly6PNPeerInventoryReadOnly(token,fetcher,scope=null,expectedOrgID=null){
   const refused={status:503,kind:'ZEPHYR_V3_FLY_6PN_PEER_INVENTORY_UNVERIFIED'};
   let response;
   try{
@@ -422,8 +439,10 @@ async function queryFly6PNPeerInventoryReadOnly(token,fetcher,scope=null){
     return refused;
   const org=packet.data.organization;
   if(!org||typeof org!=='object'||Array.isArray(org)||
-     Object.keys(org).sort().join(',')!=='slug,wireGuardPeers'||
-     org.slug!=='personal')return refused;
+     Object.keys(org).sort().join(',')!=='id,slug,wireGuardPeers'||
+     org.slug!=='personal'||!flyGlobalOrgID(org.id)||
+     !flyGlobalOrgID(expectedOrgID)||org.id!==expectedOrgID)
+    return refused;
   const connection=org.wireGuardPeers;
   if(!connection||typeof connection!=='object'||Array.isArray(connection)||
      Object.keys(connection).sort().join(',')!=='nodes,totalCount'||
@@ -470,7 +489,7 @@ function exact6PNScope(c,nonce){
     app:appName(c,nonce),network,peer:'zephyr-v3-wg-'+scope
   });
 }
-async function inspectExactScopedNetwork(token,fetcher,c,nonce,phase){
+async function inspectExactScopedNetwork(token,fetcher,c,nonce,phase,globalOrgID){
   if(phase!=='before-create'&&phase!=='after-create')
     return {status:503,kind:'ZEPHYR_V3_FLY_6PN_SCOPED_PHASE_REFUSED'};
   let scope;
@@ -478,10 +497,11 @@ async function inspectExactScopedNetwork(token,fetcher,c,nonce,phase){
   catch{return {status:503,kind:'ZEPHYR_V3_FLY_6PN_SCOPED_SOURCE_REFUSED'};}
   const inventory=await queryFly6PNAppInventoryReadOnly(token,fetcher,scope,phase);
   if(inventory.status!==200)return inventory;
-  const peers=await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope);
+  const peers=await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope,globalOrgID);
   if(peers.status!==200)return peers;
   return {status:200,kind:'zephyr-v3-fly-6pn-scoped-membership-readonly-v1',
     phase,exact_owned_app_count:inventory.exact_owned_app_count,
+    fly_6pn_org_global_id_crosscheck_verified:true,
     exact_network_foreign_apps_absent:true,
     exact_network_wireguard_peers_absent:true};
 }
@@ -537,11 +557,13 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
     // Main-only OIDC read-only probe checks both complete provider shapes
     // AND absence of the exact *current GH run's* future custom 6PN.
     const scoped=await inspectExactScopedNetwork(
-      env.FLY_READONLY_TOKEN,fetcher,c,body.nonce,'before-create');
+      env.FLY_READONLY_TOKEN,fetcher,c,body.nonce,'before-create',
+      result.private_fly_graphql_org_id);
     if(scoped.status!==200)return reply(503,scoped.kind);
     return reply(200,result.kind,{
       sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt,
       fly_paid_plan_flag:result.fly_paid_plan_flag,
+      fly_6pn_org_global_id_crosscheck_verified:scoped.fly_6pn_org_global_id_crosscheck_verified,
       fly_6pn_app_inventory_shape_verified:true,
       fly_6pn_peer_inventory_shape_verified:true,
       fly_6pn_original_scope_vacant:true,
@@ -559,13 +581,20 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
     if(Object.keys(body).sort().join(',')!==expected||
        !['before-create','after-create'].includes(body.phase))
       return reply(403,'ZEPHYR_V3_BROKER_SCOPED_INSPECT_REFUSED');
+    // Even manually approved original GH workflows must prove the same
+    // exact *personal* GraphQL global organization ID across TWO independent
+    // fixed provider queries. No ID, org data or token leaves the broker.
+    const org=await queryFly6PNOrgReadOnly(env.FLY_READONLY_TOKEN,fetcher);
+    if(org.status!==200)return reply(503,org.kind);
     const proof=await inspectExactScopedNetwork(
-      env.FLY_READONLY_TOKEN,fetcher,c,body.nonce,body.phase);
+      env.FLY_READONLY_TOKEN,fetcher,c,body.nonce,body.phase,
+      org.private_fly_graphql_org_id);
     if(proof.status!==200)return reply(503,proof.kind);
     return reply(200,proof.kind,{
       sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt,
       phase:proof.phase,
       exact_owned_app_count:proof.exact_owned_app_count,
+      fly_6pn_org_global_id_crosscheck_verified:true,
       exact_network_foreign_apps_absent:true,
       exact_network_wireguard_peers_absent:true
     });
