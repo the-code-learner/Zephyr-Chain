@@ -104,6 +104,11 @@ func TestV3GHFlyDirectActualSeparateTLSExporterAndOriginalMLDSASignatureExchange
 	if !original.ok() {
 		t.Fatal("original GH source improperly rejected")
 	}
+	ghKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	original.PinnedGHKeyHash = sha256.Sum256(ghKey.PublicKey().Bytes())
 	result := make(chan error, 1)
 	go func() {
 		raw, err := listener.Accept()
@@ -128,10 +133,6 @@ func TestV3GHFlyDirectActualSeparateTLSExporterAndOriginalMLDSASignatureExchange
 	exporter, err := hybrid(client, true)
 	if err != nil || exporter == ([32]byte{}) {
 		t.Fatal("no real negotiated hybrid KEM/exporter", err)
-	}
-	ghKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
-	if err != nil {
-		t.Fatal(err)
 	}
 	var nonce [32]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -192,8 +193,18 @@ func TestV3GHFlyDirectRejectsWrongRunTamperedOriginalVoteAndUntrustedTLS(t *test
 		t.Fatal(err)
 	}
 	original := scope{SHA: strings.Repeat("a", 40), Run: "23456", Attempt: "1"}
-	for _, bad := range []string{"wrong-source", "tampered-signature", "wrong-purpose"} {
+	for _, bad := range []string{"wrong-source", "tampered-signature", "wrong-purpose", "unapproved-signer-key"} {
 		t.Run(bad, func(t *testing.T) {
+			admitted := original
+			if bad == "unapproved-signer-key" {
+				// A perfectly valid FIPS 204 signature is NOT authorization:
+				// the original signed-OIDC enrolled GH key must match.
+				expected, err := mldsa.GenerateKey(mldsa.MLDSA65())
+				if err != nil {
+					t.Fatal(err)
+				}
+				admitted.PinnedGHKeyHash = sha256.Sum256(expected.PublicKey().Bytes())
+			}
 			l, err := tls.Listen("tcp", "127.0.0.1:0", sc)
 			if err != nil {
 				t.Fatal(err)
@@ -205,7 +216,7 @@ func TestV3GHFlyDirectRejectsWrongRunTamperedOriginalVoteAndUntrustedTLS(t *test
 					done <- err
 					return
 				}
-				done <- serveOne(raw.(*tls.Conn), original)
+				done <- serveOne(raw.(*tls.Conn), admitted)
 			}()
 			cli, err := tls.DialWithDialer(&net.Dialer{Timeout: 4 * time.Second}, "tcp", l.Addr().String(), cfg)
 			if err != nil {
