@@ -71,26 +71,26 @@ func target(domain string, s scope, nonce, exporter [32]byte, prior []byte) [32]
 }
 
 type message struct {
-	SHA, Run, Attempt   string
-	Nonce               [32]byte
-	Prevote             []byte
-	OriginalRunnerPolka *pqwire.GHRunnerPolkaBundle
+	SHA, Run, Attempt        string
+	Nonce                    [32]byte
+	Prevote                  []byte
+	OriginalRunnerPolka      *pqwire.GHRunnerPolkaBundle
 	OriginalConditionalPolka *pqwire.GHRunnerConditionalPhaseBundle
-	Production          bool
+	Production               bool
 }
 type answer struct {
-	SHA, Run, Attempt                   string
-	Nonce                               [32]byte
-	PrevoteSHA                          [32]byte
-	Witness                             []byte
-	RealHybrid, NoCloudflare, NoMainnet bool
-	OriginalFourRunnerPolkaVerified     bool
-	FourDistinctSignedBootsVerified     bool
-	OriginalRunnerPrevoteQCSHA256       [32]byte
-	OriginalRunnerPrecommitQCSHA256     [32]byte
-	OriginalRunnerRosterRoot            [32]byte
+	SHA, Run, Attempt                    string
+	Nonce                                [32]byte
+	PrevoteSHA                           [32]byte
+	Witness                              []byte
+	RealHybrid, NoCloudflare, NoMainnet  bool
+	OriginalFourRunnerPolkaVerified      bool
+	FourDistinctSignedBootsVerified      bool
+	OriginalRunnerPrevoteQCSHA256        [32]byte
+	OriginalRunnerPrecommitQCSHA256      [32]byte
+	OriginalRunnerRosterRoot             [32]byte
 	OriginalConditionalPrecommitVerified bool
-	OriginalFourPolkaWitnessesVerified  bool
+	OriginalFourPolkaWitnessesVerified   bool
 }
 type report struct {
 	Protocol, SourceSHA, RunID, RunAttempt                                               string
@@ -273,13 +273,13 @@ func serveOne(conn *tls.Conn, s scope) error {
 	}
 	response := answer{SHA: s.SHA, Run: s.Run, Attempt: s.Attempt, Nonce: msg.Nonce,
 		PrevoteSHA: sha256.Sum256(msg.Prevote), Witness: wire, RealHybrid: true, NoCloudflare: true, NoMainnet: true,
-		OriginalFourRunnerPolkaVerified: s.RequireGHRunnerPolka,
-		FourDistinctSignedBootsVerified: s.RequireGHRunnerPolka,
-		OriginalRunnerPrevoteQCSHA256:       proof.prevoteSHA,
-		OriginalRunnerPrecommitQCSHA256:     proof.precommitSHA,
-		OriginalRunnerRosterRoot:            proof.rosterRoot,
+		OriginalFourRunnerPolkaVerified:      s.RequireGHRunnerPolka,
+		FourDistinctSignedBootsVerified:      s.RequireGHRunnerPolka,
+		OriginalRunnerPrevoteQCSHA256:        proof.prevoteSHA,
+		OriginalRunnerPrecommitQCSHA256:      proof.precommitSHA,
+		OriginalRunnerRosterRoot:             proof.rosterRoot,
 		OriginalConditionalPrecommitVerified: proof.conditional,
-		OriginalFourPolkaWitnessesVerified:  proof.conditional}
+		OriginalFourPolkaWitnessesVerified:   proof.conditional}
 	if json.NewEncoder(conn).Encode(response) != nil {
 		return rejected
 	}
@@ -441,6 +441,10 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		verify(fly, s, pqwire.PurposeWitness, target("witness", s, nonce, exporter, append(append([]byte(nil), wire...), proof.bindingBytes()...))) != nil {
 		return report{}, rejected
 	}
+	precommitDigestText := ""
+	if proof.conditional {
+		precommitDigestText = fmt.Sprintf("%x", proof.precommitSHA)
+	}
 	return report{Protocol: "zephyr/v3/gh-fly/nested-end-to-end-hybrid-tls-research", SourceSHA: s.SHA, RunID: s.Run, RunAttempt: s.Attempt,
 		DirectGHFlyTCP: !throughFlyProxy, NegotiatedHybridTLS: true, PinnedGHProvisionedTestCertificate: true,
 		OriginalGHMLDSAPrevoteVerifiedByFly: true, OriginalFlyMLDSAWitnessVerifiedByGH: true,
@@ -454,12 +458,9 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		OriginalRunnerPrevoteQCSHA256:              fmt.Sprintf("%x", proof.prevoteSHA),
 		OriginalRunnerRosterRootSHA256:             fmt.Sprintf("%x", proof.rosterRoot),
 		OriginalConditionalPrecommitVerified:       proof.conditional,
-		OriginalFourPolkaWitnessesVerified:        proof.conditional,
+		OriginalFourPolkaWitnessesVerified:         proof.conditional,
 		ExternalValidatorRosterPinned:              false,
-		OriginalRunnerPrecommitQCSHA256: func() string {
-			if !proof.conditional { return "" }
-			return fmt.Sprintf("%x", proof.precommitSHA)
-		}()}, nil
+		OriginalRunnerPrecommitQCSHA256:              precommitDigestText}, nil
 }
 func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zephyr-v3-gh-fly-direct", flag.ContinueOnError)
