@@ -21,7 +21,13 @@ CREATE TABLE IF NOT EXISTS zephyr_v3_fly_wg_peer_leases (
     AND run_attempt GLOB '[1-9]*' AND run_attempt NOT GLOB '*[^0-9]*'),
   nonce TEXT NOT NULL CHECK(length(nonce)=32
     AND nonce NOT GLOB '*[^0-9a-f]*'),
-  client_pubkey TEXT NOT NULL UNIQUE CHECK(length(client_pubkey)=44),
+  -- SQLite can prefilter exact canonical base64 spelling and nonzero keys,
+  -- but only the authenticated GH/provider verification can prove that
+  -- these 32 bytes are an actual WireGuard client identity.
+  client_pubkey TEXT NOT NULL UNIQUE CHECK(
+    length(client_pubkey)=44 AND substr(client_pubkey,44,1)='=' AND
+    substr(client_pubkey,1,43) NOT GLOB '*[^A-Za-z0-9+/]*' AND
+    client_pubkey!='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='),
   network TEXT NOT NULL,
   peer_name TEXT NOT NULL,
   state TEXT NOT NULL CHECK(state IN
@@ -33,7 +39,11 @@ CREATE TABLE IF NOT EXISTS zephyr_v3_fly_wg_peer_leases (
   active_readback_ms INTEGER,
   removed_readback_ms INTEGER,
   gateway_pubkey TEXT CHECK(gateway_pubkey IS NULL OR
-    (length(gateway_pubkey)=44 AND gateway_pubkey!=client_pubkey)),
+    (length(gateway_pubkey)=44 AND
+      substr(gateway_pubkey,44,1)='=' AND
+      substr(gateway_pubkey,1,43) NOT GLOB '*[^A-Za-z0-9+/]*' AND
+      gateway_pubkey!='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' AND
+      gateway_pubkey!=client_pubkey)),
   CHECK(lease_id=app_job_id),
   CHECK(app_job_id=run_id||'-'||run_attempt||'-'||substr(nonce,1,16)),
   CHECK(network='zephyr-v3-6pn-'||substr(source_sha,1,12)||'-'||
