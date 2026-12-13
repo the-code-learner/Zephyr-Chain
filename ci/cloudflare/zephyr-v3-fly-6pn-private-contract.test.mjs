@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   exactPrivate6PNPlan,exactPrivateAppCreateBody,
   verifyExactPrivate6PNInventory,exactPrivatePeerMutationSpec,
-  verifyPrivatePeerReceipt,verifyIndependentPrivate6PNPeerInventory,verifyIndependentPrivate6PNTeardown,
+  verifyPrivatePeerReceipt,exactPrivatePeerClientWireGuardParameters,
+  verifyIndependentPrivate6PNPeerInventory,verifyIndependentPrivate6PNTeardown,
   exactPrivatePeerRemovalSpec,verifyPrivatePeerRemovalReceipt,
   verifyIndependentPrivate6PNPeerRevocation,
   FIXED_6PN_PEER_MUTATION,FIXED_6PN_PEER_REMOVE_MUTATION
@@ -20,7 +21,7 @@ const noGo=fn=>assert.throws(fn,/V3_6PN_NO_GO_/);
 
 test('derived app, peer, and custom 6PN names are exact source/run/nonce pinned and unrelated to default network',()=>{
   const p=plan(),a=input();
-  assert.equal(p.appName,'zephyr-v3-fly-aaaaaaaaaaaa-987654321-1-ffffffffffffffff');
+  assert.equal(p.appName,'zephyr-v3-fly-987654321-ffffffff');
   assert.equal(p.network,'zephyr-v3-6pn-aaaaaaaaaaaa-987654321-1-ffffffffffffffff');
   assert.equal(p.peerName,'zephyr-v3-wg-aaaaaaaaaaaa-987654321-1-ffffffffffffffff');
   assert.deepEqual(a,{name:p.appName,org_slug:'personal',network:p.network});
@@ -35,7 +36,7 @@ test('derived app, peer, and custom 6PN names are exact source/run/nonce pinned 
   assert.equal(Object.isFrozen(a),true);
   assert.equal(a.network.includes('cortex'),false);
 });
-test('different source revision, GitHub attempt or nonce prefix cannot alias owned Fly 6PN names',()=>{
+test('Fly app name matches original live D1 controller; source revision and attempt still scope 6PN network+peer',()=>{
   const base=plan();
   const cases=[
     {...original,sourceSHA:'b'+original.sourceSHA.slice(1)},
@@ -45,7 +46,11 @@ test('different source revision, GitHub attempt or nonce prefix cannot alias own
   ];
   for(const changed of cases){
     const next=exactPrivate6PNPlan(changed);
-    assert.notEqual(next.appName,base.appName);
+    // The deployed controller's historical app name is intentionally
+    // independent of source SHA/attempt for backwards-compatible cleanup.
+    if(next.runID!==base.runID||next.nonce.slice(0,8)!==base.nonce.slice(0,8))
+      assert.notEqual(next.appName,base.appName);
+    else assert.equal(next.appName,base.appName);
     assert.notEqual(next.network,base.network);
     assert.notEqual(next.peerName,base.peerName);
     assert.ok(next.appName.length<=63);
@@ -156,35 +161,81 @@ test('refuse numeric/missing org IDs and malformed or all-zero WireGuard public 
     noGo(()=>exactPrivatePeerMutationSpec(plan(),'Organization_xyz4',key));
   noGo(()=>exactPrivatePeerMutationSpec({...plan(),network:'default'},'Organization_xyz4',pub));
 });
-test('only exact provider peer network and original GH-generated key are acceptable',()=>{
-  const pub=publicKey();
+test('Fly addWireGuardPeer response.pubkey is the GATEWAY key, never the original GH client key',()=>{
+  const ghClient=publicKey();
+  const flyGateway=Buffer.alloc(32,9).toString('base64');
   const packet={data:{addWireGuardPeer:{
-    network:plan().network,pubkey:pub,peerip:'fdaa:6:7985:a7b:ce2:0:a:402',
+    network:plan().network,pubkey:flyGateway,
+    peerip:'fdaa:6:7985:a7b:ce2:0:a:402',
     endpointip:'iad1.gateway.6pn.dev'
   }}};
-  const receipt=verifyPrivatePeerReceipt(plan(),pub,packet);
-  assert.equal(receipt.exactCustomNetworkVerified,true);
-  assert.equal(receipt.peerKeyMatchesOriginalGH,true);
-  assert.equal(receipt.peerRevokedVerified,false);
-  assert.equal(receipt.actualTunnelVerified,false);
-  assert.equal(receipt.directTLSVerified,false);
-  assert.equal(receipt.mainnetAuthorized,false);
+  const receipt=verifyPrivatePeerReceipt(plan(),ghClient,packet);
+  assert.deepEqual(receipt,{
+    exactCustomNetworkVerified:true,
+    originalGHWireGuardPublicKeyInputValidated:true,
+    gatewayWireGuardPublicKeyShapeVerified:true,
+    gatewayPublicKeyDistinctFromGHClient:true,
+    originEndpointDNSObserved:true,privateIPv6Observed:true,
+    peerReadbackVerified:false,
+    peerRevokedVerified:false,actualTunnelVerified:false,
+    directTLSVerified:false,mainnetAuthorized:false
+  });
+  assert.equal(Object.isFrozen(receipt),true);
+  assert.equal(JSON.stringify(receipt).includes(ghClient),false);
+  assert.equal(JSON.stringify(receipt).includes(flyGateway),false);
   assert.equal(JSON.stringify(receipt).includes('iad1'),false);
   assert.equal(JSON.stringify(receipt).includes('fdaa'),false);
+  const localGH=exactPrivatePeerClientWireGuardParameters(plan(),ghClient,packet);
+  assert.deepEqual(localGH,{
+    clientAssignedIPv6:'fdaa:6:7985:a7b:ce2:0:a:402/120',
+    gatewayWireGuardPublicKey:flyGateway,
+    gatewayEndpoint:'iad1.gateway.6pn.dev:51820',
+    allowedIPs:'fdaa:6:7985::/48',
+    originalGHClientPublicKeyInputValidated:true,
+    serverKeyFromMutationReceiptOnly:true,
+    independentPeerReadbackVerified:false,
+    sourceOnly:true,mainnetAuthorized:false
+  });
+  assert.equal(Object.isFrozen(localGH),true);
+  assert.equal(JSON.stringify(localGH).includes(ghClient),false);
+  assert.equal(JSON.stringify(localGH).includes('PrivateKey'),false);
+  assert.equal(JSON.stringify(localGH).includes('0.0.0.0/0'),false);
+  assert.equal(JSON.stringify(localGH).includes('::/0'),false);
+  assert.notEqual(localGH.gatewayWireGuardPublicKey,ghClient);
+  // A real Fly provider must return its *gateway* key. A reply
+  // echoing the original client's key is a fatal protocol-role error.
   for(const bad of [
+    {...packet,errors:[]},
     {...packet,errors:[{message:'private'}]},
+    {...packet,extensions:{node:'raw secret'}},
     {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,network:'default'}}},
-    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,pubkey:Buffer.alloc(32,1).toString('base64')}}},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,pubkey:ghClient}}},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,pubkey:Buffer.alloc(32).toString('base64')}}},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,pubkey:'A'.repeat(44)}}},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,pubkey:Buffer.alloc(31,2).toString('base64')}}},
     {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,peerip:'2600::bad'}}},
     {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,peerip:'fdaa:::'}}},
     {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,peerip:'fdaa:deadbeef'}}},
     {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,peerip:'fdaa:1:2:3:4:5:6:7:8'}}},
     {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,endpointip:'evil.example.com'}}},
     {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,endpointip:'cortex.gateway.6pn.dev.evil.invalid'}}},
+    {data:{addWireGuardPeer:{...packet.data.addWireGuardPeer,privateKey:'untrusted extra'}}},
     {data:{addWireGuardPeer:null}},
     {errors:[{message:'private'}]},
     null,[],{},'unsafe'
-  ])noGo(()=>verifyPrivatePeerReceipt(plan(),pub,bad));
+  ]) {
+    noGo(()=>verifyPrivatePeerReceipt(plan(),ghClient,bad));
+    noGo(()=>exactPrivatePeerClientWireGuardParameters(plan(),ghClient,bad));
+  }
+  noGo(()=>verifyPrivatePeerReceipt({...plan(),network:'default'},ghClient,packet));
+  noGo(()=>verifyPrivatePeerReceipt(plan(),flyGateway,packet));
+  noGo(()=>verifyPrivatePeerReceipt(plan(),'not-a-key',packet));
+  const compressed={data:{addWireGuardPeer:{
+    ...packet.data.addWireGuardPeer,peerip:'fdaa:6:7985::402'
+  }}};
+  const normalized=exactPrivatePeerClientWireGuardParameters(plan(),ghClient,compressed);
+  assert.equal(normalized.allowedIPs,localGH.allowedIPs);
+  assert.equal(normalized.clientAssignedIPv6,'fdaa:6:7985:0:0:0:0:402/120');
 });
 test('both original app 404 and complete peer-name + public-key absence proof required to finish cleanup',()=>{
   const p=plan(),originalKey=publicKey();
