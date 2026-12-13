@@ -64,6 +64,7 @@ function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=2
     appReadStatus=200,appReadWrongNetwork=false,appReadMissingNetwork=false,appReadWrongName=false,
     appReadWrongOrg=false,appReadMissingOrg=false,
     preForeignApp=false,postForeignApp=false,preForeignPeer=false,postForeignPeer=false,
+    ownedInventoryWrongNetwork=false,
     appInventoryMalformed=false,peerInventoryMalformed=false}={}){
   const calls=[],inspections=[];
   let deleted=false,created=false;
@@ -77,7 +78,8 @@ function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=2
       if(appInventoryMalformed)return json({total_apps:2,apps:[]});
       const network=exactRunPrivateNetwork({sha,run:'123456789',attempt:'1'},nonce);
       const apps=[{name:'unrelated-cortex',network:'default'}];
-      if(created)apps.push({name:appName({run:'123456789'},nonce),network});
+      if(created)apps.push({name:appName({run:'123456789'},nonce),
+        network:ownedInventoryWrongNetwork?'default':network});
       if(created?postForeignApp:preForeignApp)
         apps.push({name:'foreign-cortex',network});
       return json({total_apps:apps.length,apps});
@@ -393,7 +395,7 @@ test('failed machine POST cleans ONLY app created with prior real HTTP 201',asyn
 test('wrong provider-saved 6PN, app identity or org denies VM and dedicated IPv4, deletes exact app',async()=>{
   for(const options of [
     {appReadStatus:404},{appReadStatus:503},{appReadWrongNetwork:true},
-    {appReadMissingNetwork:true},{appReadWrongName:true},
+    {appReadWrongName:true},
     {appReadWrongOrg:true},{appReadMissingOrg:true}
   ]){
     const mock=mockFly(options),env=environment(mock);
@@ -410,6 +412,34 @@ test('wrong provider-saved 6PN, app identity or org denies VM and dedicated IPv4
     assert.equal(JSON.stringify(data).includes('FlyV1'),false);
     assert.equal((await handle(post('start'),env,{fetcher:mock.fetcher})).status,409);
   }
+});
+test('Fly exact-app GET omitted 6PN; independent COMPLETE provider app+peer inventory MUST prove membership before VM',async()=>{
+  const mock=mockFly({appReadMissingNetwork:true}),env=environment(mock);
+  const started=await handle(post('start'),env,{fetcher:mock.fetcher});
+  assert.equal(started.status,200);
+  const data=await started.json();
+  assert.equal(data.machine_created_verified,true);
+  assert.equal(data.state,'ZEPHYR_V3_FLY_MACHINE_CREATED_API');
+  assert.equal(data.executed_bft_finality_verified,false);
+  assert.equal(mock.calls.some(x=>x.url.endsWith('/machines')&&x.method==='POST'),true);
+  assert.ok(mock.inspections.filter(x=>x.url.endsWith('/apps?org_slug=personal')).length>=2,
+    'complete list called independently BEFORE and AFTER app creation');
+  assert.ok(mock.inspections.some(x=>x.url==='https://api.fly.io/graphql'),
+    'complete provider peer inventory required before Machine');
+  const cleaned=await handle(post('cleanup'),env,{fetcher:mock.fetcher});
+  assert.equal(cleaned.status,200);
+  assert.equal((await cleaned.json()).app_deleted_verified,true);
+});
+test('Fly exact-app GET omits 6PN but independent owned app inventory WRONG network: NO Machine',async()=>{
+  const mock=mockFly({appReadMissingNetwork:true,ownedInventoryWrongNetwork:true}),env=environment(mock);
+  const response=await handle(post('start'),env,{fetcher:mock.fetcher});
+  assert.equal(response.status,503);
+  const result=await response.json();
+  assert.equal(result.state,'ZEPHYR_V3_FLY_6PN_SCOPED_POSTCREATE_UNVERIFIED');
+  assert.equal(result.app_cleanup_http_404_verified,true);
+  assert.equal(result.fly_machine_launched,false);
+  assert.equal(mock.calls.some(x=>x.url.endsWith('/machines')),false);
+  assert.equal(result.mainnet_authorized,false);
 });
 test('genuine Fly API ID plus exit 0 with changed image MUST NOT prove V3 source',async()=>{
   const mock=mockFly({tamperedImage:true});const env=environment(mock);
