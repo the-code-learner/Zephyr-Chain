@@ -62,17 +62,41 @@ function db(){
 }
 function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=200,exit=0,appMissing=true,tamperedImage=false,omitServices=false,addPublicService=false,omitAutoDestroy=false,enableAutoDestroy=false,nullAutoDestroy=false,invalidAutoDestroy=false,
     appReadStatus=200,appReadWrongNetwork=false,appReadMissingNetwork=false,appReadWrongName=false,
-    appReadWrongOrg=false,appReadMissingOrg=false}={}){
-  const calls=[];
-  let deleted=false;
+    appReadWrongOrg=false,appReadMissingOrg=false,
+    preForeignApp=false,postForeignApp=false,preForeignPeer=false,postForeignPeer=false,
+    appInventoryMalformed=false,peerInventoryMalformed=false}={}){
+  const calls=[],inspections=[];
+  let deleted=false,created=false;
   const fetcher=async (url,options)=>{
     if(url==='https://token.actions.githubusercontent.com/.well-known/jwks'){
       return json({keys:[jwtKey]});
     }
     const method=options?.method;
+    if(url==='https://api.machines.dev/v1/apps?org_slug=personal'&&method==='GET'){
+      inspections.push({method,url});
+      if(appInventoryMalformed)return json({total_apps:2,apps:[]});
+      const network=exactRunPrivateNetwork({sha,run:'123456789',attempt:'1'},nonce);
+      const apps=[{name:'unrelated-cortex',network:'default'}];
+      if(created)apps.push({name:appName({run:'123456789'},nonce),network});
+      if(created?postForeignApp:preForeignApp)
+        apps.push({name:'foreign-cortex',network});
+      return json({total_apps:apps.length,apps});
+    }
+    if(url==='https://api.fly.io/graphql'&&method==='POST'){
+      inspections.push({method,url,body:JSON.parse(options.body)});
+      if(peerInventoryMalformed)return json({data:{organization:{slug:'personal',
+        wireGuardPeers:{totalCount:2,nodes:[]}}}});
+      const network=exactRunPrivateNetwork({sha,run:'123456789',attempt:'1'},nonce);
+      const peers=(created?postForeignPeer:preForeignPeer)?
+        [{name:'foreign-cortex',network,pubkey:Buffer.alloc(32,3).toString('base64')}]:[];
+      return json({data:{organization:{slug:'personal',
+        wireGuardPeers:{totalCount:peers.length,nodes:peers}}}});
+    }
     calls.push({url,method,body:options?.body?JSON.parse(options.body):null});
-    if(url==='https://api.machines.dev/v1/apps'&&method==='POST')
+    if(url==='https://api.machines.dev/v1/apps'&&method==='POST'){
+      created=create===201;
       return json({},create);
+    }
     if(url.endsWith('/machines')&&method==='POST')
       return json({id:machineId},machine);
     if(url.includes('/machines/')&&method==='GET')
@@ -102,7 +126,7 @@ function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=2
     if(method==='GET')return json({},appMissing?404:200);
     throw Error('unexpected Fly API URL '+url+' '+method);
   };
-  return {fetcher,calls};
+  return {fetcher,calls,inspections};
 }
 const token='FlyV1 fm2_'+'X'.repeat(60);
 function environment(mock=mockFly()){
@@ -132,6 +156,33 @@ test('isolated 6PN per-run network derivation refuses malformed, forged and alia
  assert.ok(n.length<=63);
  assert.notEqual(n,'default');
  assert.equal(n.includes('cortex'),false);
+});
+test('original signed protected source cannot create a paid app when provider 6PN inventory is occupied or malformed',async()=>{
+  for(const opts of [{preForeignApp:true},{preForeignPeer:true},
+    {appInventoryMalformed:true},{peerInventoryMalformed:true}]){
+    const fly=mockFly(opts),environmentV3=environment(fly);
+    const response=await handle(post('start'),environmentV3,{fetcher:fly.fetcher});
+    assert.equal(response.status,503,JSON.stringify(opts));
+    const result=await response.json();
+    assert.equal(result.mainnet_authorized,false);
+    assert.equal(JSON.stringify(result).includes('foreign-cortex'),false);
+    assert.equal(fly.calls.length,0,'no Fly mutation, app GET or D1 write on pre-create failure');
+    assert.equal(environmentV3.FLY_V3_DB.records.size,0);
+    assert.ok(fly.inspections.length>0);
+  }
+});
+test('post-create complete provider inventory rejects foreign app/peer and deletes only owned app before Machine',async()=>{
+  for(const opts of [{postForeignApp:true},{postForeignPeer:true}]){
+    const fly=mockFly(opts),environmentV3=environment(fly);
+    const response=await handle(post('start'),environmentV3,{fetcher:fly.fetcher});
+    assert.equal(response.status,503,JSON.stringify(opts));
+    const result=await response.json();
+    assert.equal(result.state,'ZEPHYR_V3_FLY_6PN_SCOPED_POSTCREATE_UNVERIFIED');
+    assert.equal(result.app_cleanup_http_404_verified,true);
+    assert.deepEqual(fly.calls.map(x=>x.method),['POST','GET','DELETE','GET']);
+    assert.equal(fly.calls.some(x=>x.url.endsWith('/machines')),false);
+    assert.ok(fly.inspections.length>=3);
+  }
 });
 test('health and arbitrary routes reveal no CORTEX or Fly control',async()=>{
   let h=await (await handle(new Request(base+'health'))).json();
