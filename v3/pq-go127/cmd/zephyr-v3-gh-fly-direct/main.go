@@ -506,7 +506,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "PASS: Fly directly authenticated GH ML-DSA PREVOTE over source-bound hybrid TLS (NO BFT FINALITY)")
 		return 0
 	}
-	if (*mode != "probe" && *mode != "probe-proxy") || *out != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "v3-gh-fly-direct-report.json") ||
+	if *mode == "verify-conditional" {
+		// Check the public original-host packet BEFORE incurring ANY Fly
+		// resources. This mode never exports a private key or contacts Fly.
+		if !originalGHRunner(s) || *addr != "" || *certFile != "" || *out != "" ||
+			*polkaFile != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "public", "conditional-gh-fly-polka.json") {
+			return 2
+		}
+		if _, err := readOriginalConditionalFile(s, *polkaFile); err != nil {
+			return 2
+		}
+		fmt.Fprintln(stdout, "PASS: exact source-run four original GH keys, 3/4 PREVOTE, four polka witnesses and 3/4 PRECOMMIT verified before Fly; no executable state, custody or mainnet.")
+		return 0
+	}
+	if (*mode != "probe" && *mode != "probe-proxy" && *mode != "probe-proxy-conditional") || *out != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "v3-gh-fly-direct-report.json") ||
 		*certFile != filepath.Join(os.Getenv("RUNNER_TEMP"), "zephyr-v3-gh-fly-direct-cert.pem") {
 		return 2
 	}
@@ -522,31 +535,51 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return 2
 	}
-	// The private token/keys are never copied. Only the public original
-	// GH matrix proof is downloaded from an exact-run checked artifact.
-	if *polkaFile != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "public", "gh-fly-polka.json") {
-		return 2
-	}
-	stat, err = os.Lstat(*polkaFile)
-	if err != nil || !stat.Mode().IsRegular() || stat.Size() <= 0 || stat.Size() > 80000 {
-		return 2
-	}
-	bundleRaw, err := os.ReadFile(*polkaFile)
-	if err != nil {
-		return 2
-	}
-	var runnerPolka pqwire.GHRunnerPolkaBundle
-	decoder := json.NewDecoder(bytes.NewReader(bundleRaw))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&runnerPolka) != nil || decoder.Decode(new(any)) != io.EOF {
-		return 2
-	}
-	if _, _, err := pqwire.VerifyOriginalGHRunnerPolka(runnerPolka, s.SHA, s.Run, s.Attempt); err != nil {
-		return 2
+	// The OIDC/Fly credential, GH transport key, and original validator
+	// private seeds are NEVER part of this public artifact. The new
+	// conditional mode accepts only the stronger same-original-key bundle,
+	// and cannot silently fall back to the PREVOTE-only packet.
+	conditionalMode := *mode == "probe-proxy-conditional"
+	var runnerPolka *pqwire.GHRunnerPolkaBundle
+	var conditional *pqwire.GHRunnerConditionalPhaseBundle
+	if conditionalMode {
+		if *polkaFile != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "public", "conditional-gh-fly-polka.json") {
+			return 2
+		}
+		conditional, err = readOriginalConditionalFile(s, *polkaFile)
+		if err != nil {
+			return 2
+		}
+	} else {
+		if *polkaFile != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "public", "gh-fly-polka.json") {
+			return 2
+		}
+		stat, err = os.Lstat(*polkaFile)
+		if err != nil || !stat.Mode().IsRegular() || stat.Size() <= 0 || stat.Size() > 80000 {
+			return 2
+		}
+		bundleRaw, err := os.ReadFile(*polkaFile)
+		if err != nil {
+			return 2
+		}
+		var original pqwire.GHRunnerPolkaBundle
+		decoder := json.NewDecoder(bytes.NewReader(bundleRaw))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&original) != nil || decoder.Decode(new(any)) != io.EOF {
+			return 2
+		}
+		if _, _, err := pqwire.VerifyOriginalGHRunnerPolka(original, s.SHA, s.Run, s.Attempt); err != nil {
+			return 2
+		}
+		runnerPolka = &original
 	}
 	var verified report
 	for i := 0; i < 18; i++ {
-		verified, err = probe(context.Background(), s, certPEM, *addr, *mode == "probe-proxy", ghKey, &runnerPolka)
+		if conditionalMode {
+			verified, err = probeConditional(context.Background(), s, certPEM, *addr, true, ghKey, conditional)
+		} else {
+			verified, err = probe(context.Background(), s, certPEM, *addr, *mode == "probe-proxy", ghKey, runnerPolka)
+		}
 		if err == nil {
 			break
 		}
@@ -568,7 +601,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if _, err := file.Write(append(data, '\n')); err != nil || file.Sync() != nil {
 		return 1
 	}
-	if *mode == "probe-proxy" {
+	if conditionalMode {
+		fmt.Fprintln(stdout, "PASS: GH-to-Fly application inner hybrid TLS authenticated all four original GH polka witnesses and genuine 3/4 ML-DSA PREVOTE+PRECOMMIT; separately enrolled GH transport signer endorsed exact packet on this channel. No executed state, trusted genesis, HSM or mainnet.")
+	} else if *mode == "probe-proxy" {
 		fmt.Fprintln(stdout, "PASS: REAL GH-to-Fly two-provider application TCP over Fly shared IPv4 OUTER hybrid TLS and separate INNER pinned end-to-end TLS1.3/X25519MLKEM768, original GH ML-DSA PREVOTE and Fly ML-DSA WITNESS bound to INNER exporter. Fly Proxy used, Cloudflare admin-only, NO BFT.")
 	} else {
 		fmt.Fprintln(stdout, "PASS: REAL GH-to-Fly DIRECT raw TCP hybrid TLS and bilateral ML-DSA. Cloudflare admin-only, NO BFT.")
