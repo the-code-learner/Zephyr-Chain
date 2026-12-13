@@ -134,6 +134,27 @@ func clientConfig(certPEM []byte) (*tls.Config, error) {
 			return nil
 		}}, nil
 }
+// flyOuterTLSConfig verifies ONLY the publicly routed Fly Proxy outer
+// transport. End-to-end trust requires the entirely separate pinned
+// hybrid TLS session negotiated with original Fly Go inside this tunnel.
+// No caller-controlled CA bypass, P-256 leaf override or classical KEM.
+func flyOuterTLSConfig(host string) (*tls.Config, error) {
+	if !validFlyAddr.MatchString(host + ":443") {
+		return nil, rejected
+	}
+	return &tls.Config{
+		ServerName: host, MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if cs.Version != tls.VersionTLS13 || cs.CurveID != tls.X25519MLKEM768 ||
+				cs.DidResume || len(cs.VerifiedChains) == 0 || len(cs.PeerCertificates) == 0 {
+				return rejected
+			}
+			return cs.PeerCertificates[0].VerifyHostname(host)
+		},
+	}, nil
+}
+
 func hybrid(conn *tls.Conn, client bool) ([32]byte, error) {
 	cs := conn.ConnectionState()
 	if !cs.HandshakeComplete || cs.Version != tls.VersionTLS13 || cs.CurveID != tls.X25519MLKEM768 ||
@@ -265,17 +286,8 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 		// This edge WebPKI authentication is NOT post-quantum signatures
 		// and MUST NOT be a substitute for inner pinned ML-DSA/TLS proof.
 		host := strings.TrimSuffix(address, ":443")
-		outerConfig := &tls.Config{
-			ServerName: host, MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
-			CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
-			VerifyConnection: func(cs tls.ConnectionState) error {
-				if cs.Version != tls.VersionTLS13 || cs.CurveID != tls.X25519MLKEM768 ||
-					cs.DidResume || len(cs.VerifiedChains) == 0 || len(cs.PeerCertificates) == 0 {
-					return rejected
-				}
-				return cs.PeerCertificates[0].VerifyHostname(host)
-			},
-		}
+		outerConfig, err := flyOuterTLSConfig(host)
+		if err != nil { return report{}, rejected }
 		outerRaw, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 7 * time.Second},
 			Config: outerConfig}).DialContext(ctx, "tcp", address)
 		if err != nil { return report{}, rejected }
