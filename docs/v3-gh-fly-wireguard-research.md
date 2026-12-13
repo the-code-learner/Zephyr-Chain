@@ -670,3 +670,56 @@ nonrollbackable ML-DSA signing custody, partition recovery for a real BFT
 state machine, independent operators/providers, verified genesis, finality,
 public PQ TLS server authentication or production readiness. See #327,
 #290, #284, #292, #298 and #42. **MAINNET NO-GO; future production V3 only.**
+
+## Original hybrid TLS + bilateral ML-DSA inside the real kernel WireGuard tunnel (13 December 2026)
+
+This research-only extension reuses the already validated **same original
+WireGuard keys** after the GitHub-hosted-runner two-network-namespace
+underlay-partition/recovery test. The next step is not a mocked PQ vote or
+plain TCP request: the PR compiles an actual Go 1.27.4 V3 source test
+executable and runs **two different original Linux OS processes**, one in
+each isolated network namespace.
+
+- Namespace B opens a fixed **private IPv6** TCP listener on
+  `[fdaa:4321:0:1::2]:31454`. Inside B it generates a short-lived
+  **test-only Ed25519 x509** TLS certificate and private key, publishing
+  only the **public** certificate to a runner-local, exclusive 0600
+  file. That local file is the out-of-band single-host certificate pin;
+  it is **not** a trusted public-Internet or quantum-safe x509 PKI.
+- Namespace A verifies the exact pinned certificate and negotiates
+  **TLS 1.3, X25519MLKEM768 exclusively**, the original pinned ALPN
+  and a real TLS-session exporter. The Linux route for this address
+  must point to the existing namespace A `wg0`, with no default route.
+- The clients use the actual `serveOne`, `serverConfig`,
+  `clientConfig`, `hybrid` and FIPS 204 `pqwire` primitives from
+  `cmd/zephyr-v3-gh-fly-direct`. A creates its own independent
+  ML-DSA-65 key and signs a PREVOTE-shaped ZPQ3 challenge bound to the
+  source SHA, GitHub run/attempt, fresh nonce and **live TLS exporter**;
+  B verifies this exact signed request against its own exporter.
+  B generates an independent fresh ML-DSA-65 software key, signs the
+  corresponding `PurposeWitness` bound to the original PREVOTE,
+  and A verifies it. **Neither process forwards an ML-DSA private key.**
+- The shell gate requires both original OS test processes to finish
+  successfully, B's authenticated peer receipt to be present in the
+  original runner-local log, and **new positive encrypted transmit and
+  receive byte increments in both original kernel WG peers after the
+  previous link-fault recovery test**. No second WireGuard peer, tunnel,
+  routing shortcut or silent TLS downgrade is accepted.
+- The exact original namespaces, ephemeral WG root-only key copies,
+  public TLS pin and logs are removed at exit. No Fly token, API, app,
+  public IPv4, private peer mutation, Cloudflare or Postmaster/CORTEX
+  binding is touched. A `go test -c` test-only binary is required:
+  there is **no new production CLI mode** for bypassing original
+  GH↔Fly source, destination, OIDC or certificate restrictions.
+
+**Limits:** These are two isolated processes/network namespaces on
+**ONE** GitHub VM. The local certificate pin is from the same
+administrator/coordinator; B's ephemeral software key is not HSM-sealed,
+independently administered or nonrollbackable. The signed PREVOTE and
+WITNESS are a channel-bound peer proof, not committee votes establishing
+a 3/4 PRECOMMIT QC or execution-verified BFT finality. The experiment
+cannot establish GH↔Fly public/6PN reachability, distinct provider
+fault domains, independence of identity pins, public-edge post-quantum
+WebPKI, a trusted production genesis or a mainnet GO. The exact CI
+run must complete green before claiming this test was executed.
+Targets: #327, #290, #284, #292, #298, #42. **V3 only; MAINNET NO-GO.**
