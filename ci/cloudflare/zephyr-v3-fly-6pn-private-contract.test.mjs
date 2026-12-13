@@ -189,7 +189,7 @@ test('both original app 404 and complete peer-name + public-key absence proof re
   const otherKey=Buffer.alloc(32,2).toString('base64');
   const unrelated={name:'other-service',pubkey:otherKey};
   const proof={app_http_status:404,peers_http_status:200,
-    total_peers:1,peers:[unrelated]};
+    next_cursor:null,total_peers:1,peers:[unrelated]};
   const done=verifyIndependentPrivate6PNTeardown(p,originalKey,proof);
   assert.deepEqual(done,{exactAppAbsentHTTP404:true,
     originalPeerAbsentInCompleteList:true,networkNameMayPersist:true,
@@ -199,6 +199,13 @@ test('both original app 404 and complete peer-name + public-key absence proof re
     {...proof,app_http_status:202},
     {...proof,app_http_status:null},
     {...proof,peers_http_status:503},
+    {...proof,next_cursor:'page-2'},
+    {...proof,next_cursor:undefined},
+    {...proof,peers:[{...unrelated,pubkey:Buffer.alloc(32).toString('base64')}]},
+    {...proof,peers:[{...unrelated,extra:'unknown'}]},
+    {...proof,peers:[{name:'bad\\nname',pubkey:otherKey}]},
+    {...proof,peers:[{name:'',pubkey:otherKey}]},
+    {...proof,peers:[unrelated,{name:'another-name',pubkey:otherKey}],total_peers:2},
     {...proof,total_peers:2},
     {...proof,peers:[{name:p.peerName,pubkey:otherKey}]},
     // A provider rename of the original key is NOT revocation.
