@@ -88,7 +88,7 @@ type report struct {
 	CloudflareDataRelayUsed, IndependentOperatorsVerified, ExecutedBFTFinalityVerified bool
 	GloballyNonrollbackableSignerCustody, MainnetAuthorized                            bool
 	FlyProxyOuterTLSUsed, FlySharedIPv4Used, OuterTLS13HybridWebPKIVerified            bool
-	OriginalGHMLDSAKeyPinnedBeforeFlyStart                                            bool
+	OriginalGHMLDSAKeyPinnedBeforeFlyStart                                             bool
 	InnerEndToEndHybridTLSVerified, RealCrossProviderApplicationExchange               bool
 }
 
