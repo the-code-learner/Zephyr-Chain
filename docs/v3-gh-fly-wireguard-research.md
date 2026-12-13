@@ -315,3 +315,36 @@ provider BEFORE/AFTER inventory, original GitHub WireGuard peer and key
 revocation proofs, real V3 PQ peer handshake and BFT consensus are still
 mandatory. PR #366's read-only REST snapshot is not the same as a
 synchronized mutating-run inventory. MAINNET NO-GO.
+
+### 13 December 2026 — provider exact-app 6PN read-back gate before resources
+
+A provider accepting `POST /v1/apps` with an explicit `network` string does
+**not** by itself prove it actually assigned the app to that private
+network. To avoid a false positive, the controller now requires one
+authenticated, exact owned-app `GET /v1/apps/<owned-app>` **immediately
+after** API 201, before any Machine or GraphQL dedicated-IP operation.
+The private Postmaster broker emits only a bounded `name`, `network`,
+and organization slug (never the raw app, foreign inventory, token,
+IP or provider text). The controller requires exact app name and
+original source/run/attempt/nonce 6PN name, plus the expected personal
+organization slug; any non-200, omitted, malformed, contradictory or
+unrecognized organization response deletes the original owned app and
+requires independent HTTP404 cleanup. A cleanup failure remains NO-GO;
+the original run may not be retried under uncertain state.
+
+**Provider documentation conflict:** the newer Fly Machines API
+OpenAPI `CreateAppRequest` lists `name`; some older narrative guides
+still show `app_name`. The app creation in this source therefore
+continues the previously live-verified REST `name` request and never
+performs a paid automatic fallback mutation. Relevant sources:
+- https://machines-api-spec.fly.dev/models
+- https://fly.io/docs/machines/api/apps-resource/
+- https://fly.io/changelog/machines-api-pagination/ (opt-in pagination,
+  not requested by the fixed org read-only inventory)
+- https://fly.io/docs/networking/custom-private-networks/
+
+The `personal` alias might be normalized to a canonical organization
+slug in real REST GET responses; if this happens the current gate
+**fails closed and cleans the test app**, pending explicit source-bound
+provider ownership verification. Source CI and mock receipts do not
+prove provider admission, a real WireGuard tunnel or mainnet finality.
