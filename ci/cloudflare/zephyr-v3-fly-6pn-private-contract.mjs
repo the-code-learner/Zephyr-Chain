@@ -61,10 +61,12 @@ function isPlan(p) {
 }
 export function exactPrivateAppCreateBody(plan) {
   if(!isPlan(plan))reject('BAD_PLAN');
-  // Machines REST POST /v1/apps documents "app_name" in the create body.
-  // Inventory GET uses "name", which is NOT the create request key.
-  // Explicit "network" is mandatory: implicit default could expose CORTEX.
-  return Object.freeze({app_name:plan.appName,org_slug:EXACT_ORG,network:plan.network});
+  // Official custom-private-networks docs POST /v1/apps use "name",
+  // "org_slug" and "network" (NOT "app_name"). The existing live
+  // Zephyr private broker also creates apps with "name"; it does not
+  // authorize the extra "network" key until separately reviewed.
+  // Explicit network is mandatory: implicit default could expose CORTEX.
+  return Object.freeze({name:plan.appName,org_slug:EXACT_ORG,network:plan.network});
 }
 export function verifyExactPrivate6PNInventory(plan,inventory,phase) {
   if(!isPlan(plan))reject('BAD_PLAN');

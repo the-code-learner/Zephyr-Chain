@@ -199,8 +199,13 @@ adversarial test file and protected CI workflow check:
   deterministically bind the Fly app name, `zephyr-v3-6pn-...` custom
   network name and one WireGuard peer name. An implicit/missing/default
   network is impossible in the constructed app creation request. The
-  constructed REST `POST /v1/apps` JSON uses the documented **`app_name`**
-  field, not the inventory/GET **`name`** field. Resource names include
+  constructed REST `POST /v1/apps` JSON uses the documented **`name`**
+  field together with `org_slug` and **explicit `network`**; `app_name`
+  is not the field in Fly's official custom-private-network example.
+  This corrects the erroneous assumption in merged PR #364; the existing
+  live Zephyr REST broker had already used `name` for app creation and
+  is **unmodified**. The source-only constructor is still **not wired**
+  into either live Worker or a mutating workflow. Resource names include
   a 12-hex source-SHA prefix, the bounded run ID, attempt and a 16-hex
   nonce prefix (64 bits), rather than reusing names across GH attempts;
   full SHA/nonce equality is still checked in the immutable scope and
@@ -244,7 +249,7 @@ adversarial test file and protected CI workflow check:
   confirmation of what the real Fly account currently contains.
 
 Provider API references:
-[Fly official Machines REST custom-network app creation](https://fly.io/docs/networking/custom-private-networks/),
+[Fly official Machines REST custom-network app creation (`name`, `org_slug`, `network`)](https://fly.io/docs/networking/custom-private-networks/),
 [Fly official GraphQL AddWireGuardPeerInput schema](https://github.com/superfly/fly-go/blob/main/schema.graphql),
 [private networking](https://fly.io/docs/networking/private-networking/),
 [peer removal CLI](https://fly.io/docs/flyctl/wireguard-remove/).
