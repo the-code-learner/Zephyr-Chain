@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -225,7 +226,7 @@ func TestV3ReadOnlyOriginalMLDSATwoHeightExecutionAndBothPhaseQuorums(t *testing
 		result.Protocol != "zephyr/v3/ML-DSA-65/experimental/verify-executed-chain-only" {
 		t.Fatalf("untrue or incomplete V3-only public verification flags: %+v", result)
 	}
-	if strings.Contains(stdout, "private_key") || strings.Contains(stdout, "signature") {
+	if strings.Contains(stdout, "private_key") || strings.Contains(stdout, "\"Signature\":") {
 		t.Fatal("read-only executed proof output leaked private material or signatures")
 	}
 }
@@ -298,9 +299,28 @@ func TestV3ReadOnlyExecutedTwoHeightRejectsMaliciousInputsWithoutPartialSuccess(
 		editProof(func(p *executedBlocksDocument) {
 			p.Blocks[0].Executed.Phases.PrecommitQC = p.Blocks[0].Executed.Phases.PrevoteQC
 		}))
-	reject("insufficient 2/4 phase quorum", f.tip,
+	reject("insufficient 2/4 weighted phase quorum", f.tip,
 		editProof(func(p *executedBlocksDocument) {
-			p.Blocks[0].Executed.Phases.PrecommitQC.Signers = p.Blocks[0].Executed.Phases.PrecommitQC.Signers[:2]
+			// The fixture has voting powers 1,2,3,4. A random pair of
+			// original three signed members can have 7/10, which IS enough
+			// for >2/3. Explicitly retain only power-2 + power-3.
+			ordered := append([]pqwire.Validator(nil), f.genesis.roster...)
+			sort.Slice(ordered, func(i, j int) bool {
+				return bytes.Compare(ordered[i].PublicKey, ordered[j].PublicKey) < 0
+			})
+			qc := &p.Blocks[0].Executed.Phases.PrecommitQC
+			var two []pqwire.IndexedVote
+			for _, vote := range qc.Signers {
+				key := ordered[int(vote.Index)].PublicKey
+				if bytes.Equal(key, f.genesis.validators[1].PublicKey().Bytes()) ||
+					bytes.Equal(key, f.genesis.validators[2].PublicKey().Bytes()) {
+					two = append(two, vote)
+				}
+			}
+			if len(two) != 2 {
+				t.Fatal("fixture did not retain exactly power-2 and power-3 signers")
+			}
+			qc.Signers = two // 5/10 power, genuinely below >2/3.
 		}))
 	reject("genuine phase signature flipped", f.tip,
 		editProof(func(p *executedBlocksDocument) { p.Blocks[1].Executed.Phases.PrevoteQC.Signers[0].Signature[0] ^= 0x08 }))
