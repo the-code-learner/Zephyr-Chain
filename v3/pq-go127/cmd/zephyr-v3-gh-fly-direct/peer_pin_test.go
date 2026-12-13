@@ -38,9 +38,9 @@ func pinnedCertificateFixture(t *testing.T, uris ...string) []byte {
 		SerialNumber: big.NewInt(9127), Subject: pkix.Name{CommonName: peerName},
 		DNSNames: []string{peerName}, URIs: names,
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IsCA: true, BasicConstraintsValid: true,
+		IsCA:        true, BasicConstraintsValid: true,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, pub, key)
 	if err != nil {
@@ -69,13 +69,13 @@ func TestV3GHFlyPinnedRequesterCertificateStrictSingleSANAndKeyCommitment(t *tes
 		t.Fatal("unrelated signer was treated as the original GH-owned key")
 	}
 	cases := map[string][]byte{
-		"no prior enrolled GH key": pinnedCertificateFixture(t),
-		"second ambiguous URI pin": pinnedCertificateFixture(t, validURI, validURI),
-		"wrong protocol domain": pinnedCertificateFixture(t, "urn:cortex:v3:gh-mldsa65:"+hex.EncodeToString(digest[:])),
+		"no prior enrolled GH key":   pinnedCertificateFixture(t),
+		"second ambiguous URI pin":   pinnedCertificateFixture(t, validURI, validURI),
+		"wrong protocol domain":      pinnedCertificateFixture(t, "urn:cortex:v3:gh-mldsa65:"+hex.EncodeToString(digest[:])),
 		"uppercase noncanonical hex": pinnedCertificateFixture(t, ghKeyPinURI+strings.ToUpper(hex.EncodeToString(digest[:]))),
-		"short public key hash": pinnedCertificateFixture(t, ghKeyPinURI+"1234"),
-		"zero hash": pinnedCertificateFixture(t, ghKeyPinURI+strings.Repeat("0",64)),
-		"trailing extra PEM": append(append([]byte(nil),raw...),raw...),
+		"short public key hash":      pinnedCertificateFixture(t, ghKeyPinURI+"1234"),
+		"zero hash":                  pinnedCertificateFixture(t, ghKeyPinURI+strings.Repeat("0", 64)),
+		"trailing extra PEM":         append(append([]byte(nil), raw...), raw...),
 	}
 	for name, payload := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -98,8 +98,8 @@ func TestV3GHFlyOriginalRunIssuesOnceOnlyRunnerLocalMLDSASeed(t *testing.T) {
 	t.Setenv("GITHUB_RUN_ID", scope.Run)
 	t.Setenv("GITHUB_RUN_ATTEMPT", scope.Attempt)
 	path := pinnedGHKeyFile()
-	args := []string{"-mode=issue-key", "-sha="+scope.SHA, "-run="+scope.Run,
-		"-attempt="+scope.Attempt, "-out="+path}
+	args := []string{"-mode=issue-key", "-sha=" + scope.SHA, "-run=" + scope.Run,
+		"-attempt=" + scope.Attempt, "-out=" + path}
 	var out, errOut bytes.Buffer
 	if code := run(args, &out, &errOut); code != 0 {
 		t.Fatalf("original protected runner could not create GH-only signer: %d %q", code, errOut.String())
