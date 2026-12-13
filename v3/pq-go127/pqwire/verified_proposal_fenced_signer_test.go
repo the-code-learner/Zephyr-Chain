@@ -360,8 +360,15 @@ func TestV3VerifiedProposalSignerCASFailureLostAckAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := restarted.SignVerifiedPrevote(ctx, good); err != nil {
-		t.Fatalf("same-target fresh CAS recovery after ambiguous acknowledgement rejected: %v", err)
+	// A lost CAS acknowledgement burns the *entire* original round.
+	// Re-signing the same target after restart would mint a second
+	// genuine ML-DSA signature for a previously reserved intent.
+	if _, err := restarted.SignVerifiedPrevote(ctx, good); !errors.Is(err, ErrExperimentalProposalAdmission) {
+		t.Fatalf("same-target replay after ambiguous CAS returned a second signature: %v", err)
+	}
+	entry, err = j.Load(ctx, s.publicKey)
+	if err != nil || entry.Revision != 2 {
+		t.Fatal("same-round restart replay changed the reserved CAS revision")
 	}
 	// Same-round different target still forbidden after restart, even
 	// if the scheduled proposer genuinely signs a different valid block.

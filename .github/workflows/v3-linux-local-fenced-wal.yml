@@ -1,0 +1,68 @@
+name: V3 Linux crash WAL proof-aware H1-H2 fencing and cross-process CAS (NO remote)
+
+on:
+  pull_request:
+    paths:
+      - 'v3/pq-go127/pqwire/local_fenced_wal_linux*.go'
+      - 'v3/pq-go127/pqwire/verified_proposal_fenced_signer*.go'
+      - '.github/workflows/v3-linux-local-fenced-wal.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'v3/pq-go127/pqwire/local_fenced_wal_linux*.go'
+      - 'v3/pq-go127/pqwire/verified_proposal_fenced_signer*.go'
+      - '.github/workflows/v3-linux-local-fenced-wal.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-linux-local-crash-wal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-only-linux-durable-wal:
+    name: Linux 0700 0600 append-only fsync flock WAL, signed H10 H11 H12, two independent OS-process CAS
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Require canonical Linux local WAL and verifier Go source
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l ./pqwire/local_fenced_wal_linux.go ./pqwire/local_fenced_wal_linux_test.go ./pqwire/verified_proposal_fenced_signer.go ./pqwire/verified_proposal_fenced_signer_test.go)"
+      - name: Two real independent Linux OS subprocesses race the SAME full original-key CAS; exactly one succeeds
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go test -race -v -count=3 ./pqwire -run '^TestV3LocalWALTwoIndependentOSProcessesRaceSingleOriginalKey$' -timeout=6m
+      - name: Original-key real ML-DSA-65 H10 to H11 to H12 survives close reopen and rejects stale duplicated signing
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go test -race -v -count=2 ./pqwire -run '^TestV3LocalWALRealMLDSASignerCrashRestartH10H11$' -timeout=6m
+      - name: Reject destroyed journal, pin substitution, foreign permissions, symlink, partial crash write and reset
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go test -race -v -count=2 ./pqwire -run '^TestV3LocalWALRefusesPinSwapTruncationSymlinksAndReset$' -timeout=6m
+      - name: Lost acknowledgment burns same round and refuses retransmitted genuine ML-DSA vote
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go test -race -count=2 ./pqwire -run '^TestV3VerifiedProposalSignerCASFailureLostAckAndRestart$' -timeout=4m
+      - run: |
+          echo 'SOURCE-ONLY local OS persistence proof, not remote nonrollbackable CAS or HSM.'
+          echo 'Linux flock does NOT coordinate hosts and fsync does NOT prevent VM snapshot rollback.'
+          echo 'No production BFT finality, independent external pins, or mainnet GO authorization.'
+          echo 'No Fly Machine, DNS, Cloudflare Worker, private secret or CORTEX operation.'

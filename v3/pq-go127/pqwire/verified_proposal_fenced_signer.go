@@ -196,13 +196,14 @@ func (s *ExperimentalVerifiedCandidateSigner) signVerifiedPhase(
 		current.State.Height != s.height {
 		return Evidence{}, ErrExperimentalProposalAdmission
 	}
-	// A second request for the SAME or an older already-protected
-	// PRECOMMIT round must never mint another signature, even if it
-	// repeats the same candidate target. Load must be linearizable and
-	// the following CAS remains atomic for concurrent first requests.
-	// Legitimate later rounds still require a separately reserved PREVOTE.
-	if phase == PurposePrecommit && current.State.HasPrecommit &&
-		current.State.LastPrecommitRound >= candidate.Proposal.Round {
+	// A reserved PREVOTE or PRECOMMIT must not mint another genuine
+	// signature for the same/older round after restart or concurrent CAS.
+	// A later-round PREVOTE remains subject to conservative lock safety.
+	// A protected provider must independently enforce this condition too.
+	if phase == PurposePrevote && current.State.HasPrevote &&
+		current.State.LastPrevoteRound >= candidate.Proposal.Round ||
+		phase == PurposePrecommit && current.State.HasPrecommit &&
+			current.State.LastPrecommitRound >= candidate.Proposal.Round {
 		return Evidence{}, ErrExperimentalProposalAdmission
 	}
 	var nextState ExperimentalConservativeLock
