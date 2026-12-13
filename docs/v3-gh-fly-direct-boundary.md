@@ -235,3 +235,39 @@ requires separate staged Worker module verification before any real
 test. No additional automatic paid Fly dispatcher is installed.
 
 **V3 future-only; MAINNET NO-GO.**
+
+
+## 13 December 2026 — Live Fly manual-dispatch fail-closed fence (ahead of 6PN Worker rollout)
+
+The **currently deployed** isolated Zephyr controller v14 and shared
+Postmaster/CORTEX broker v242 have not yet been replaced by the guarded
+6PN contract from draft PRs #366, #367 and #368. The legacy Fly create
+path may join the personal organization's **default** private 6PN.
+Consequently, a user selecting `launch_fly=true` is **not** by itself
+sufficient authorization to run an experiment on that version.
+
+Both protected-main manual workflows (`v3-fly-machine-source.yml` and
+`v3-gh-fly-direct.yml`) and their original GitHub OIDC controller
+scripts now require the exact boolean
+`fly_6pn_source_contract_v1_ready===true` in the
+`backend-capability` result **before any app-create, paid IPv4 or
+Machine step**. Missing, null, false or unrecognized values fail
+closed. In addition, the direct workflow independently rechecks the
+capability JSON between its OIDC preflight and its first paid action.
+
+The older live controller does **not** report this capability and thus
+cannot pass the new guarded workflows. This is a deliberately
+non-bypassable preproduction guard, not evidence that private 6PN or
+WireGuard works. The flag must **never** be added based only on budget,
+source CI, token existence, or user selection. Future rollout must
+provide it only after the actual Postmaster broker independently
+advertises its immutable original-run isolated 6PN allowlist and the
+isolated controller validates that same response. The live provider
+read-back of exact saved network and independent cleanup (draft #368)
+must still guard every actual run, and the original shared Worker
+sources and all CORTEX bindings must be preserved.
+
+All source-only CI and non-Fly GitHub test jobs remain enabled.
+This fence makes no secret available on GitHub, causes no new Cloudflare
+deploy, creates no Fly resource and does not change current mainnet
+NO-GO.
