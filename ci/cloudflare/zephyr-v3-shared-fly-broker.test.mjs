@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
-import {appName,machinePayload} from './zephyr-v3-fly-controller.mjs';
+import {appName,machinePayload,exactRunPrivateNetwork} from './zephyr-v3-fly-controller.mjs';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const pair=generateKeyPairSync('rsa',{modulusLength:2048});
 const pub=pair.publicKey.export({format:'jwk'});
@@ -28,7 +28,7 @@ function request(path,obj=context,auth=jwt()){
  return new Request(base+path,{method:'POST',
   headers:{authorization:'Bearer '+auth,'content-type':'application/json'},body:JSON.stringify(obj)});
 }
-function backend(){
+function backend({readApp=false,wrongNetwork=false,wrongOrg=false}={}){
  const calls=[];
  const fetcher=async(url,init)=>{
   if(url==='https://token.actions.githubusercontent.com/.well-known/jwks')return reply({keys:[key]});
@@ -44,6 +44,14 @@ function backend(){
     exposedFlyInternalSecret:'must-not-cross-worker'},200);
   }
   if(url.endsWith('?force=true')&&init.method==='DELETE')return reply({},202);
+  if(readApp&&init.method==='GET'&&url.endsWith('/'+appName({run:c.run_id},nonce))){
+    return reply({name:appName({run:c.run_id},nonce),
+      network:wrongNetwork?'default':
+        exactRunPrivateNetwork({sha,run:c.run_id,attempt:c.run_attempt},nonce),
+      organization:{slug:wrongOrg?'unrelated-cortex':'personal'},
+      rawCortexInventory:'sensitive-foreign-organization-data',
+      private_ip:'fdaa:xxxx:do-not-leak',tokens:{fly:'secret'}},200);
+  }
   return reply({},404);
  };
  return {fetcher,calls};
@@ -84,6 +92,7 @@ test('existing secret stays only in Postmaster; V3 capability is run-bound',asyn
  assert.equal(result.runID,'4567891');
  assert.equal(result.v3_source_smoke,true);
  assert.equal(result.fly_api_proxy_ready,true);
+ assert.equal(result.fly_6pn_source_contract_v1_ready,true);
  assert.equal(result.mainnetAuthorized,false);
  assert.equal(JSON.stringify(result).includes(token),false);
  assert.equal(b.calls.length,0);
@@ -93,7 +102,8 @@ test('existing secret stays only in Postmaster; V3 capability is run-bound',asyn
 });
 test('exact source-only V3 Fly actions forward to existing credential without leaking token',async()=>{
  const b=backend(),env={FLY_READONLY_TOKEN:token},name=appName({run:c.run_id},nonce);
- const command={...context,method:'POST',path:'',body:{name,org_slug:'personal'}};
+ const network=exactRunPrivateNetwork({sha,run:c.run_id,attempt:c.run_attempt},nonce);
+ const command={...context,method:'POST',path:'',body:{name,org_slug:'personal',network}};
  const a=await handleZephyrV3FlyBroker(request('execute',command),env,{fetcher:b.fetcher});
  assert.equal(a.status,200);
  let p=await a.json();
@@ -120,11 +130,39 @@ test('exact source-only V3 Fly actions forward to existing credential without le
  assert.equal((await absent.json()).fly_http_status,404);
  assert.equal(b.calls.length,5);
  assert.equal(b.calls[0].headers.Authorization,token);
+ assert.deepEqual(b.calls[0].data,{name,org_slug:'personal',network});
+ assert.notEqual(b.calls[0].data.network,'default');
+});
+test('private Fly broker reads EXACT original app network and returns only bounded evidence, never CORTEX fields',async()=>{
+ const name=appName({run:c.run_id},nonce),expected=
+   exactRunPrivateNetwork({sha,run:c.run_id,attempt:c.run_attempt},nonce);
+ for(const opts of [{},{wrongNetwork:true},{wrongOrg:true}]){
+   const b=backend({...opts,readApp:true}),env={FLY_READONLY_TOKEN:token};
+   const result=await handleZephyrV3FlyBroker(request('execute',{
+     ...context,method:'GET',path:'/'+name,body:null
+   }),env,{fetcher:b.fetcher});
+   assert.equal(result.status,200);
+   const p=await result.json();
+   assert.equal(p.fly_http_status,200);
+   assert.deepEqual(p.fly_result,{name,network:opts.wrongNetwork?'default':expected,
+     organization_slug:opts.wrongOrg?null:'personal'});
+   for(const forbidden of ['sensitive-foreign','private_ip','fdaa:','tokens','secret']){
+     assert.equal(JSON.stringify(p).includes(forbidden),false);
+   }
+   assert.deepEqual(b.calls.map(q=>q.method),['GET']);
+   assert.equal(b.calls[0].headers.Authorization,token);
+ }
 });
 test('forged app, V2 app, arbitrary API, changed VM image/command/public service all fail closed',async()=>{
  const b=backend(),env={FLY_READONLY_TOKEN:token},name=appName({run:c.run_id},nonce);
  const vm=machinePayload(sha);
+ const isolated=exactRunPrivateNetwork({sha,run:c.run_id,attempt:c.run_attempt},nonce);
  const forbidden=[
+  {...context,method:'POST',path:'',body:{name,org_slug:'personal'}},
+  {...context,method:'POST',path:'',body:{name,org_slug:'personal',network:'default'}},
+  {...context,method:'POST',path:'',body:{name,org_slug:'personal',network:'cortex-production'}},
+  {...context,method:'POST',path:'',body:{name,org_slug:'personal',network:isolated+'-wrong'}},
+  {...context,method:'POST',path:'',body:{name,org_slug:'personal',network:isolated,extra:'x'}},
   {...context,method:'POST',path:'',body:{name:'cortex-production',org_slug:'personal'}},
   {...context,method:'POST',path:'',body:{name:'zephyr-v2-mixed-123456',org_slug:'personal'}},
   {...context,method:'DELETE',path:'/cortex-app?force=true',body:null},

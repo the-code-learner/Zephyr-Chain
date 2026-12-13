@@ -4,7 +4,7 @@
 // GH OIDC RS256 is checked independently of the public Zephyr V3 Worker.
 // ONLY the immutable Zephyr V3 source-only crypto smoke API calls are allowed.
 // No production V3, BFT/QC signer, P-256, mainnet, CORTEX route or database writes.
-import {machinePayload,directMachinePayload,appName,claimsAllowed} from './zephyr-v3-fly-controller.mjs';
+import {machinePayload,directMachinePayload,appName,claimsAllowed,exactRunPrivateNetwork} from './zephyr-v3-fly-controller.mjs';
 
 const PREFIX='/_zephyr/v3/fly/v1/';
 const AUDIENCE='zephyr-v3-fly-source-smoke-v1';
@@ -82,8 +82,9 @@ function allowedCommand(x,c){
   if(x.method==='POST'&&x.path===''){
     const b=x.body;
     return !!b&&typeof b==='object'&&!Array.isArray(b)&&
-      Object.keys(b).sort().join(',')==='name,org_slug'&&
-      b.name===base.slice(1)&&b.org_slug==='personal';
+      Object.keys(b).sort().join(',')==='name,network,org_slug'&&
+      b.name===base.slice(1)&&b.org_slug==='personal'&&
+      b.network===exactRunPrivateNetwork(c,x.nonce);
   }
   if(x.method==='POST'&&x.path===base+'/ip_assignments'){
     return c.direct===true&&x.body&&Object.keys(x.body).join(',')==='type'&&x.body.type==='v4';
@@ -98,7 +99,37 @@ function allowedCommand(x,c){
     return x.body===null;
   return false;
 }
+// Independently demonstrate the compiled private broker only authorizes the
+// exact original-run custom 6PN create body and exposes a scrubbed exact-app
+// provider membership readback. This is CODE CONTRACT attestation, NOT proof
+// of Fly permission, real 6PN membership, or independent host custody.
+function originalRun6PNSourceContractReady(c,nonce){
+  try{
+    if(c.networkReadOnly===true||!NONCE.test(nonce))return false;
+    const name=appName(c,nonce), network=exactRunPrivateNetwork(c,nonce);
+    const command={nonce,method:'POST',path:'',
+      body:{name,org_slug:'personal',network}};
+    const allowed=allowedCommand(command,c);
+    const defaultDenied=!allowedCommand({...command,
+      body:{name,org_slug:'personal'}},c)&&
+      !allowedCommand({...command,body:{name,org_slug:'personal',network:'default'}},c);
+    const read=safeResult('GET','/'+name,{name,network,
+      organization:{slug:'personal'},foreign_sensitive:'DO_NOT_LEAK'});
+    return allowed&&defaultDenied&&read?.name===name&&
+      read?.network===network&&read?.organization_slug==='personal'&&
+      Object.keys(read).sort().join(',')==='name,network,organization_slug'&&
+      !JSON.stringify(read).includes('DO_NOT_LEAK');
+  }catch{return false;}
+}
 function safeResult(method,path,raw){
+  // The broker already OIDC-allowlisted GET on the exact owned app; expose
+  // only bounded membership proof, never the provider app object or CORTEX.
+  if(method==='GET'&&/^\/zephyr-v3-fly-[0-9]{1,10}-[a-f0-9]{8}$/.test(path)){
+    const name=typeof raw?.name==='string'&&raw.name.length<=63?raw.name:null;
+    const network=typeof raw?.network==='string'&&raw.network.length<=63?raw.network:null;
+    const organization_slug=raw?.organization?.slug==='personal'?'personal':null;
+    return {name,network,organization_slug};
+  }
   if(method==='POST'&&path.endsWith('/machines'))
     return {id:typeof raw?.id==='string'&&MID.test(raw.id)?raw.id:null};
   if(method==='GET'&&path.includes('/machines/')){
@@ -307,6 +338,48 @@ async function queryFly6PNOrgReadOnly(token,fetcher){
     fly_paid_plan_flag:packet.data.organization.paidPlan};
 }
 
+// Also obtain a strictly bounded, read-only snapshot of the personal org's
+// Machines REST app list. This does NOT prove that creating a new network,
+// adding a peer or scheduling a Machine is authorized. Names, networks and
+// raw provider bodies never leave this private Postmaster broker.
+const V3_6PN_APP_INVENTORY_URL=API+'?org_slug=personal';
+async function queryFly6PNAppInventoryReadOnly(token,fetcher){
+  let r;
+  try {
+    r=await fetcher(V3_6PN_APP_INVENTORY_URL,{
+      method:'GET',redirect:'manual',signal:AbortSignal.timeout(6000),
+      headers:{Authorization:token,Accept:'application/json'}
+    });
+  }catch{return {status:503,kind:'ZEPHYR_V3_FLY_6PN_APP_INVENTORY_UNVERIFIED'};}
+  if(r.redirected||r.status!==200)
+    return {status:503,kind:'ZEPHYR_V3_FLY_6PN_APP_INVENTORY_UNVERIFIED'};
+  let packet;
+  try {packet=JSON.parse(await limited(r.body,65536));}
+  catch{return {status:503,kind:'ZEPHYR_V3_FLY_6PN_APP_INVENTORY_UNVERIFIED'};}
+  if(!packet||typeof packet!=='object'||Array.isArray(packet)||
+     Object.keys(packet).sort().join(',')!=='apps,total_apps'||
+     !Number.isSafeInteger(packet.total_apps)||packet.total_apps<0||
+     packet.total_apps>200||!Array.isArray(packet.apps)||
+     packet.apps.length!==packet.total_apps)
+    return {status:503,kind:'ZEPHYR_V3_FLY_6PN_APP_INVENTORY_UNVERIFIED'};
+  const names=new Set();
+  for(const a of packet.apps) {
+    // All entries, including unrelated CORTEX apps, must report network
+    // membership. Unknown foreign network MUST NOT be interpreted as
+    // proof that an isolated Zephyr-only custom 6PN is available.
+    if(!a||typeof a!=='object'||Array.isArray(a)||
+       typeof a.name!=='string'||a.name.length<2||a.name.length>150||
+       !/^[a-z0-9][a-z0-9-]*$/.test(a.name)||names.has(a.name)||
+       typeof a.network!=='string'||a.network.length<1||
+       a.network.length>63||!/^[a-z][a-z0-9-]*$/.test(a.network))
+      return {status:503,kind:'ZEPHYR_V3_FLY_6PN_APP_INVENTORY_UNVERIFIED'};
+    names.add(a.name);
+  }
+  // Snapshot *shape* only. No app counts, identifiers, private IPv6,
+  // network names, keys or provider error messages are returned.
+  return {status:200,kind:'zephyr-v3-fly-6pn-app-inventory-shape-readonly-v1',
+    fly_6pn_app_inventory_shape_verified:true};
+}
 async function fly(token,fetcher,method,path,body){
   if(method==='POST'&&path.endsWith('/ip_assignments'))
     return allocateExactDirectFlyIPv4(token,fetcher,method,path,body);
@@ -350,9 +423,13 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
       return reply(403,'ZEPHYR_V3_BROKER_READ_ONLY_CONTEXT_REFUSED');
     const result=await queryFly6PNOrgReadOnly(env.FLY_READONLY_TOKEN,fetcher);
     if(result.status!==200)return reply(503,result.kind);
+    const inventory=await queryFly6PNAppInventoryReadOnly(env.FLY_READONLY_TOKEN,fetcher);
+    if(inventory.status!==200)return reply(503,inventory.kind);
     return reply(200,result.kind,{
       sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt,
-      fly_paid_plan_flag:result.fly_paid_plan_flag,fly_resources_created:false
+      fly_paid_plan_flag:result.fly_paid_plan_flag,
+      fly_6pn_app_inventory_shape_verified:inventory.fly_6pn_app_inventory_shape_verified,
+      fly_resources_created:false
     });
   }
   if(action==='network-readonly')return reply(403,'ZEPHYR_V3_BROKER_READ_ONLY_ACTION_REFUSED');
@@ -362,6 +439,7 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
       return reply(400,'ZEPHYR_V3_BROKER_BAD_CAPABILITY_PAYLOAD');
     return reply(200,'zephyr-v3-fly-existing-token-broker-v1',{
       v3_source_smoke:true,v3_direct_tcp_lab:c.direct===true,fly_api_proxy_ready:true,
+      fly_6pn_source_contract_v1_ready:originalRun6PNSourceContractReady(c,body.nonce),
       sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt
     });
   }
