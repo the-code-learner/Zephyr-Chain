@@ -256,7 +256,6 @@ func TestV3LiveUntrustedGHActionsHostNeverSigns(t *testing.T) {
 	}
 }
 
-
 func TestV3LiveOriginalFourVMExportPublicQCForActualFlyVerifier(t *testing.T) {
 	c, _, receipts, _, qc, _, _ := testLiveConditional(t)
 	directory := t.TempDir()
