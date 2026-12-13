@@ -1,4 +1,4 @@
-name: V3 four original GH VMs execute signed block H1 before conditional ML-DSA PRECOMMIT
+name: V3 four original GH VMs execute H1 then H2 using same ML-DSA keys
 
 on:
   pull_request:
@@ -19,14 +19,14 @@ permissions:
   actions: read
 
 concurrency:
-  group: v3-original-executed-h1-${{ github.ref }}
+  group: v3-original-executed-h1-h2-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   original-validator-vms:
-    name: Original GH Linux VM ${{ matrix.slot }} reexecutes transfer, votes original PREVOTE/polka/PRECOMMIT
+    name: Original GH Linux VM ${{ matrix.slot }} executes H1 and H2 with retained original ML-DSA key
     runs-on: ubuntu-latest
-    timeout-minutes: 26
+    timeout-minutes: 42
     strategy:
       fail-fast: false
       matrix:
@@ -197,17 +197,156 @@ jobs:
             public/exec-witness-${{ matrix.slot }}.zpq3
           if-no-files-found: error
           retention-days: 7
+
+      - name: Await H2 only after all four original H1 PRECOMMITs were verified
+        id: wait-h2-unsigned
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {owner,repo}=context.repo;
+            const source=context.payload.pull_request?.head?.sha??process.env.GITHUB_SHA;
+            for(let i=0;i<130;i++){
+              const {data}=await github.rest.actions.listWorkflowRunArtifacts({owner,repo,run_id:context.runId,per_page:100});
+              const found=data.artifacts.filter(a=>a.name==='v3-gh-h2-unsigned-candidate'&&!a.expired&&
+                a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
+              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length>1)throw Error('duplicate same-run H2 v3-gh-h2-unsigned-candidate');
+              await new Promise(resolve=>setTimeout(resolve,5000));
+            }
+            throw Error('missing source-pinned H2 v3-gh-h2-unsigned-candidate');
+      - uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ steps.wait-h2-unsigned.outputs.id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          path: public
+
+      - name: Identify scheduled ORIGINAL H2 proposer (same first-height private key)
+        id: selector-h2
+        run: |
+          set -euo pipefail
+          selected="$(jq -er '.H2.ProposerSlot' public/h2-unsigned-candidate.json)"
+          case "$selected" in 0|1|2|3) ;; *) exit 1 ;; esac
+          if test "$selected" = "$GH_SLOT"; then echo 'selected=true' >> "$GITHUB_OUTPUT"; else echo 'selected=false' >> "$GITHUB_OUTPUT"; fi
+      - name: Only scheduled original GH VM signs executed H2 PROPOSAL using retained H1 key
+        if: steps.selector-h2.outputs.selected == 'true'
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence exec-h2-propose \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -slot "$GH_SLOT" -candidate "$GITHUB_WORKSPACE/public/h2-unsigned-candidate.json" \
+            -out "$GITHUB_WORKSPACE/public/h2-signed-candidate.json"
+      - name: Publish only original selected H2 proposer signature
+        if: steps.selector-h2.outputs.selected == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-h2-signed-proposal
+          path: public/h2-signed-candidate.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Require original scheduled signer H2 signed executed candidate
+        id: wait-h2-signed
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {owner,repo}=context.repo;
+            const source=context.payload.pull_request?.head?.sha??process.env.GITHUB_SHA;
+            for(let i=0;i<130;i++){
+              const {data}=await github.rest.actions.listWorkflowRunArtifacts({owner,repo,run_id:context.runId,per_page:100});
+              const found=data.artifacts.filter(a=>a.name==='v3-gh-h2-signed-proposal'&&!a.expired&&
+                a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
+              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length>1)throw Error('duplicate same-run H2 v3-gh-h2-signed-proposal');
+              await new Promise(resolve=>setTimeout(resolve,5000));
+            }
+            throw Error('missing source-pinned H2 v3-gh-h2-signed-proposal');
+      - uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ steps.wait-h2-signed.outputs.id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          path: public
+
+      - name: Reexecute signed H1 plus exact H2 parent state before original H2 PREVOTE; reserve locally
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence exec-h2-prevote \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -slot "$GH_SLOT" -candidate "$GITHUB_WORKSPACE/public/h2-signed-candidate.json" \
+            -out "$GITHUB_WORKSPACE/public/exec-h2-prevote-$GH_SLOT.zpq3"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-h2-prevote-${{ matrix.slot }}
+          path: public/exec-h2-prevote-${{ matrix.slot }}.zpq3
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Await fifth original-independent GH VM canonical H2 3/4 polka
+        id: wait-h2-polka
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {owner,repo}=context.repo;
+            const source=context.payload.pull_request?.head?.sha??process.env.GITHUB_SHA;
+            for(let i=0;i<130;i++){
+              const {data}=await github.rest.actions.listWorkflowRunArtifacts({owner,repo,run_id:context.runId,per_page:100});
+              const found=data.artifacts.filter(a=>a.name==='v3-gh-h2-polka'&&!a.expired&&
+                a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
+              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length>1)throw Error('duplicate same-run H2 v3-gh-h2-polka');
+              await new Promise(resolve=>setTimeout(resolve,5000));
+            }
+            throw Error('missing source-pinned H2 v3-gh-h2-polka');
+      - uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ steps.wait-h2-polka.outputs.id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          path: public
+
+      - name: Fetch four original H2 PREVOTEs to recompute their exact canonical quorum
+        uses: actions/download-artifact@v6
+        with:
+          pattern: v3-gh-h2-prevote-*
+          merge-multiple: true
+          path: public
+      - name: Require retained H1 key and own H2 prevote reservation, then verify H2 polka and PRECOMMIT
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence exec-h2-precommit \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -slot "$GH_SLOT" -candidate "$GITHUB_WORKSPACE/public/h2-signed-candidate.json" \
+            -dir "$GITHUB_WORKSPACE/public" -qc "$GITHUB_WORKSPACE/public/executed-h2-polka.zpc3" \
+            -witness "$GITHUB_WORKSPACE/public/exec-h2-witness-$GH_SLOT.zpq3" \
+            -out "$GITHUB_WORKSPACE/public/exec-h2-precommit-$GH_SLOT.zpq3"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-h2-precommit-${{ matrix.slot }}
+          path: |
+            public/exec-h2-precommit-${{ matrix.slot }}.zpq3
+            public/exec-h2-witness-${{ matrix.slot }}.zpq3
+          if-no-files-found: error
+          retention-days: 7
       - name: Destroy original runner-only disposable seed and local signing reservations, never publish secrets
         if: always()
         run: |
           rm -f -- "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key" \
             "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key.exec-prevote-reserved" \
-            "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key.exec-precommit-reserved"
+            "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key.exec-precommit-reserved" \
+            "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key.exec-h2-prevote-reserved" \
+            "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key.exec-h2-precommit-reserved"
 
   independent-execution-polka-coordinator:
-    name: Fifth GH Linux VM assembles public funding/genesis fixture and canonical executed-block PREVOTE QC
+    name: Fifth GH VM builds executed H1 and verified same-roster H2, separate 3/4 polka per height
     runs-on: ubuntu-latest
-    timeout-minutes: 26
+    timeout-minutes: 42
     env:
       GOTOOLCHAIN: local
     steps:
@@ -311,8 +450,110 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+
+      - name: Wait for four ORIGINAL same-key executed H1 PRECOMMIT signatures before advancing height
+        id: h1-commits
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {owner,repo}=context.repo;
+            const source=context.payload.pull_request?.head?.sha??process.env.GITHUB_SHA;
+            const names=[0,1,2,3].map(i=>'v3-gh-exec-precommit-'+i);
+            for(let i=0;i<160;i++){
+              const {data}=await github.rest.actions.listWorkflowRunArtifacts({owner,repo,run_id:context.runId,per_page:100});
+              const ids=[];
+              for(const name of names){
+                const found=data.artifacts.filter(a=>a.name===name&&!a.expired&&
+                  a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
+                if(found.length>1)throw Error('duplicate '+name);
+                if(found.length!==1)break;
+                ids.push(found[0].id);
+              }
+              if(ids.length===4){core.setOutput('ids',ids.join(','));return;}
+              await new Promise(resolve=>setTimeout(resolve,5000));
+            }
+            throw Error('four same-run original key v3-gh-exec-precommit artifacts missing');
+      - uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ steps.h1-commits.outputs.ids }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          merge-multiple: true
+          path: public
+
+      - name: Fifth GH VM verify full original H1 proposer/PREVOTE/PRECOMMIT before generating H2
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence exec-finalize \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -candidate "$GITHUB_WORKSPACE/public/signed-candidate.json" \
+            -dir "$GITHUB_WORKSPACE/public" -qc "$GITHUB_WORKSPACE/public/executed-polka.zpc3" \
+            -out "$GITHUB_WORKSPACE/public/exec-h1-report.json"
+          go run ./cmd/zephyr-v3-runner-evidence exec-h2-candidate \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -dir "$GITHUB_WORKSPACE/public" -out "$GITHUB_WORKSPACE/public/h2-unsigned-candidate.json"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-h2-unsigned-candidate
+          path: public/h2-unsigned-candidate.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Wait for original four different GH VM signed H2 PREVOTEs
+        id: h2-prevotes
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {owner,repo}=context.repo;
+            const source=context.payload.pull_request?.head?.sha??process.env.GITHUB_SHA;
+            const names=[0,1,2,3].map(i=>'v3-gh-h2-prevote-'+i);
+            for(let i=0;i<170;i++){
+              const {data}=await github.rest.actions.listWorkflowRunArtifacts({owner,repo,run_id:context.runId,per_page:100});
+              const ids=[];
+              for(const name of names){
+                const found=data.artifacts.filter(a=>a.name===name&&!a.expired&&
+                  a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
+                if(found.length>1)throw Error('duplicate '+name);
+                if(found.length!==1)break;
+                ids.push(found[0].id);
+              }
+              if(ids.length===4){core.setOutput('ids',ids.join(','));return;}
+              await new Promise(resolve=>setTimeout(resolve,5000));
+            }
+            throw Error('four same-run original key v3-gh-h2-prevote artifacts missing');
+      - uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ steps.h2-prevotes.outputs.ids }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          merge-multiple: true
+          path: public
+
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: v3-gh-h2-signed-proposal
+          merge-multiple: true
+          path: public
+      - name: Independently reverify both executed H1 and original H2 signed proposer and four PREVOTEs
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence exec-h2-polka \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -candidate "$GITHUB_WORKSPACE/public/h2-signed-candidate.json" \
+            -dir "$GITHUB_WORKSPACE/public" -out "$GITHUB_WORKSPACE/public/executed-h2-polka.zpc3"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-h2-polka
+          path: public/executed-h2-polka.zpc3
+          if-no-files-found: error
+          retention-days: 7
+
   independently-verify-executed-phases:
-    name: Sixth GH VM checks original H1 executed body, scheduled proposer and canonical PREVOTE/PRECOMMIT QCs
+    name: Sixth GH VM checks H1->H2 with same original signers, both proposers, state continuity and phase QCs
     needs: [original-validator-vms, independent-execution-polka-coordinator]
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -356,6 +597,44 @@ jobs:
             .mainnet_authorized == false and
             (.public_bundle.Candidate.Transfers | length) == 1
           ' "$GITHUB_WORKSPACE/report/original-gh-executed-h1-two-phase-proof.json"
+
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: v3-gh-h2-*
+          merge-multiple: true
+          path: public
+      - name: Sixth independent GH VM authenticates same FOUR original H1/H2 signer keys, executed-state continuity and both phase QCs
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence exec-h2-finalize \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -candidate "$GITHUB_WORKSPACE/public/h2-signed-candidate.json" \
+            -dir "$GITHUB_WORKSPACE/public" -qc "$GITHUB_WORKSPACE/public/executed-h2-polka.zpc3" \
+            -out "$GITHUB_WORKSPACE/report/original-gh-executed-h1-h2-source-proof.json"
+          jq -e '
+            .verified_h1==1 and .verified_h2==2 and
+            .same_four_original_validator_keys==true and
+            .same_original_github_vm_jobs==true and
+            .h1_signed_transfer_reexecuted==true and
+            .h2_empty_body_and_state_continuity_verified==true and
+            .h2_original_scheduled_proposer_verified==true and
+            .both_heights_3of4_phase_qcs_verified==true and
+            .h2_four_original_polka_witnesses_verified==true and
+            .independent_genesis_and_roster_provenance_verified==false and
+            .independent_operator_custody_verified==false and
+            .physical_cross_provider_transport_verified==false and
+            .executed_bft_finality_verified==false and .mainnet_authorized==false and
+            (.h1.Candidate.Transfers|length)==1 and (.h2.Transfers|length)==0 and
+            (.verified_h1_hash_hex|test("^[0-9a-f]{64}$")) and
+            (.verified_h2_hash_hex|test("^[0-9a-f]{64}$"))
+          ' "$GITHUB_WORKSPACE/report/original-gh-executed-h1-h2-source-proof.json"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v3-original-four-GH-executed-H1-H2-same-key-public-proof
+          path: report/original-gh-executed-h1-h2-source-proof.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Re-run adversarial original-host executed block proof and local-only key custody regressions
         working-directory: v3/pq-go127
         run: go test -race -count=2 ./cmd/zephyr-v3-runner-evidence ./pqwire -run 'TestOriginalGHRunnerExecuted|TestExecutedLive' -timeout=5m
@@ -370,4 +649,4 @@ jobs:
           echo 'The deterministic scheduled proposer was selected from their ORIGINAL keys, not coordinator-owned.'
           echo 'Four original keys signed actual EXECUTED BLOCK HASH PREVOTE and post-polka PRECOMMIT.'
           echo 'This uses GitHub artifact relay and a self-assembled synthetic CI genesis, not external operator trust.'
-          echo 'No physical Fly transport, H2 consensus, global nonrollbackable custody or mainnet GO in this workflow.'
+          echo 'No physical Fly transport or trusted H2 BFT finality, global nonrollbackable custody or mainnet GO in this workflow.'
