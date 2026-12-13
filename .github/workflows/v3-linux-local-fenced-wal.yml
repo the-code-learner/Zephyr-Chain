@@ -60,17 +60,7 @@ jobs:
         working-directory: v3/pq-go127
         run: |
           set -euo pipefail
-          go test -race -v -count=2 ./pqwire -run '^TestV3LocalWALRejectsDisconnectedTrustedHeightAncestry
-        working-directory: v3/pq-go127
-        run: |
-          set -euo pipefail
-          go test -race -count=2 ./pqwire -run '^TestV3VerifiedProposalSignerCASFailureLostAckAndRestart$' -timeout=4m
-      - run: |
-          echo 'SOURCE-ONLY local OS persistence proof, not remote nonrollbackable CAS or HSM.'
-          echo 'Linux flock does NOT coordinate hosts and fsync does NOT prevent VM snapshot rollback.'
-          echo 'No production BFT finality, independent external pins, or mainnet GO authorization.'
-          echo 'No Fly Machine, DNS, Cloudflare Worker, private secret or CORTEX operation.'
- -timeout=4m
+          go test -race -v -count=2 ./pqwire -run '^TestV3LocalWALRejectsDisconnectedTrustedHeightAncestry$' -timeout=4m
       - name: Lost acknowledgment burns same round and refuses retransmitted genuine ML-DSA vote
         working-directory: v3/pq-go127
         run: |
