@@ -76,7 +76,7 @@ jobs:
 
   one-shot-original-four-runner-fly-dispatch:
     name: ONE-SHOT protected-main original 4-GH-runner to Fly physical WAN trial (public audit tag)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'test(v3): original four GitHub runner polka Fly physical proof (#395)')
+    if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'test(v3): original four GitHub runner polka Fly physical proof (#395)')"
     needs: security-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 5
