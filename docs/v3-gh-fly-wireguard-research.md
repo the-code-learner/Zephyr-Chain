@@ -723,3 +723,44 @@ fault domains, independence of identity pins, public-edge post-quantum
 WebPKI, a trusted production genesis or a mainnet GO. The exact CI
 run must complete green before claiming this test was executed.
 Targets: #327, #290, #284, #292, #298, #42. **V3 only; MAINNET NO-GO.**
+
+## Adversarial LIVE TLS and ML-DSA checks over original kernel WireGuard (13 December 2026)
+
+The same-host two-Linux-namespace research proof now extends its **actual
+TLS application execution** beyond a successful handshake. Both original
+OS processes retain the **same recovered kernel WireGuard peers** and a
+private IPv6 /128 route throughout SIX independent TCP/TLS sessions.
+The original V3 direct Fly candidate's strict Go serveOne responder verifies:
+
+1. Client trusts a *different* locally generated CA bearing the same test
+   DNS hostname: strict client x509 verification rejects the server.
+2. Client trusts the correct test certificate but attempts a
+   **classical-only X25519** TLS 1.3 group: the hybrid-only server refuses
+   the connection; fallback is forbidden.
+3. Original client signs a fresh exporter-bound ML-DSA-65 PREVOTE-shaped
+   request; server accepts and returns a newly signed independent WITNESS.
+4. Client copies the **original complete signed request from (3)** into
+   a **different, fresh X25519MLKEM768 TLS session**. The different real TLS
+   exporter makes the old signature target wrong: B refuses it.
+5. Client signs a *fresh, exporter-correct* ML-DSA-65 request, then changes
+   one canonical signature byte in flight: B refuses it.
+6. Both peers complete a second independent signed hybrid TLS session,
+   with fresh client and server-side ML-DSA keys, returning a distinct
+   second B WITNESS public key.
+
+The exact GitHub workflow fails unless the **original B process** logs
+admission/refusal results for every scheduled case (not merely a client
+connection failure), the A client confirms both full cryptographic
+successes, original WireGuard key fingerprints stay identical, new kernel
+WG RX and TX traffic increases in both directions, and all exact-owned
+namespaces/interfaces/key files/public certificate/logs are removed.
+All adversarial classical/downgrade code remains in a Go _test.go file;
+the existing V3 non-test AST sourceguard stays unchanged.
+
+**Boundary:** A malicious holder of the GH runner's same-host test
+certificate provisioning authority or copyable software ML-DSA signer
+is outside this lab threat model. The replay is **across new TLS exporter
+sessions**; it does not prove a global nonrollbackable request replay
+reservation, independent operator trust, long-lived peer identities,
+public PQ WebPKI, GH-Fly WAN, or real PRECOMMIT-backed BFT finality.
+MAINNET stays NO-GO; production remains V3-only.

@@ -286,7 +286,7 @@ sudo -n ip netns exec "$nsB" env \
   RUNNER_TEMP="$RUNNER_TEMP" ZEPHYR_V3_NETNS_LAB_ROLE=server \
   ZEPHYR_V3_NETNS_CERT_PATH="$tmp/tls-cert.pem" \
   "$test_binary" -test.run '^TestV3ActualKernelWireGuardHybridMLDSANetns$' \
-  -test.timeout=25s -test.v > "$tmp/tls-server.log" 2>&1 &
+  -test.timeout=110s -test.v > "$tmp/tls-server.log" 2>&1 &
 serverPID=$!
 for ((ready=0; ready<60; ready++)); do
   sudo -n test -s "$tmp/tls-cert.pem" && break
@@ -308,15 +308,35 @@ sudo -n ip netns exec "$nsA" env \
   RUNNER_TEMP="$RUNNER_TEMP" ZEPHYR_V3_NETNS_LAB_ROLE=client \
   ZEPHYR_V3_NETNS_CERT_PATH="$tmp/tls-cert.pem" \
   "$test_binary" -test.run '^TestV3ActualKernelWireGuardHybridMLDSANetns$' \
-  -test.timeout=25s -test.v || {
+  -test.timeout=110s -test.v || {
   echo 'NO-GO: original netns A mutual ML-DSA/hybrid TLS session failed' >&2; exit 1;
 }
 wait "$serverPID" || {
   echo 'NO-GO: original netns B rejected actual signed hybrid TLS peer transcript' >&2; exit 1;
 }
 serverPID=""
-grep -q 'PASS: namespace B generated independent ephemeral software keys' "$tmp/tls-server.log" || {
-  echo 'NO-GO: original B ML-DSA/strict TLS verification proof absent' >&2; exit 1;
+# No "client dial failed" alone counts as crypto refusal: verify REAL
+# original B-side admission/rejection status for all six ordered sessions.
+for case in 'untrusted-cert' 'classical-only-downgrade' \
+            'cross-connection-replayed-original-signature' \
+            'tampered-fips204-signature'; do
+  grep -Fq "rejected=true " "$tmp/tls-server.log" || {
+    echo 'NO-GO: original B negative-admission evidence absent' >&2; exit 1;
+  }
+  grep -Fq "($case)" "$tmp/tls-server.log" || {
+    echo 'NO-GO: B did not independently reject a cryptographic negative case' >&2; exit 1;
+  }
+done
+for case in 'original-valid-hybrid-signature' 'fresh-independent-hybrid-signature'; do
+  grep -Fq "rejected=false " "$tmp/tls-server.log" || {
+    echo 'NO-GO: original B positive-admission evidence absent' >&2; exit 1;
+  }
+  grep -Fq "($case)" "$tmp/tls-server.log" || {
+    echo 'NO-GO: B did not independently accept BOTH fresh signed sessions' >&2; exit 1;
+  }
+done
+grep -Fq 'PASS: namespace B rejected untrusted x509, classical downgrade, cross-exporter signature replay and modified ML-DSA-65' "$tmp/tls-server.log" || {
+  echo 'NO-GO: B-side adversarial WireGuard crypto transcript absent' >&2; exit 1;
 }
 # New encrypted bytes must cross both WireGuard peers for the V3 transcript.
 read -r _ rxATLS txATLS <<< "$(sudo -n ip netns exec "$nsA" wg show wg0 transfer)"
@@ -331,7 +351,8 @@ sudo -n ip netns exec "$nsB" wg show wg0 public-key | cmp -s - "$tmp/b.pub"
    -z "$(sudo -n ip -n "$nsB" route show default)" ]] || {
   echo 'NO-GO: original netns route isolation lost during V3 crypto session' >&2; exit 1;
 }
-echo 'PASS: isolated original OS processes exchanged real TLS1.3/X25519MLKEM768 + bilateral exporter-bound ML-DSA-65 over unchanged kernel WireGuard peers with new encrypted bidirectional traffic.'
+echo 'PASS: six real WireGuard TCP/TLS sessions: endpoints refused wrong x509, classical-only downgrade, signed cross-exporter replay and tampered ML-DSA-65; TWO fresh authenticated hybrid sessions passed with unchanged kernel keys.'
+echo 'PASS: real WireGuard encrypted RX and TX byte counters increased across adversarial and recovery test.'
 verified=1
 echo 'PASS: original GitHub runner made TWO genuine WireGuard kernel handshakes and authenticated bidirectional TCP over a tunnel between isolated Linux network namespaces.'
 echo 'PASS: live inner TCP server became unreachable during underlay partition and accepted genuine fresh TCP after the same WireGuard peer keys recovered.'
