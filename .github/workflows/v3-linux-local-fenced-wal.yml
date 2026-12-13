@@ -56,6 +56,11 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -v -count=2 ./pqwire -run '^TestV3LocalWALRefusesPinSwapTruncationSymlinksAndReset$' -timeout=6m
+      - name: Reject forked H11 parent hashes, state roots, epochs, roster and gapped local trust profiles
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go test -race -v -count=2 ./pqwire -run '^TestV3LocalWALRejectsDisconnectedTrustedHeightAncestry$' -timeout=4m
       - name: Lost acknowledgment burns same round and refuses retransmitted genuine ML-DSA vote
         working-directory: v3/pq-go127
         run: |
