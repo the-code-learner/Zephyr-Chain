@@ -27,7 +27,10 @@ The strictly increasing irreversible sequence is:
 When provider add results are ambiguous, the alternate mandatory path is
 `ADD_UNCERTAIN → REVOKE_PENDING → REVOKED`. D1 triggers enforce
 single-revision transitions, immutable original-run identity and short
-deadlines. Both `CLEANUP_PENDING` and `CLEANED` on the parent Fly app
+**admission** deadlines. Even after an admission lease expires, it MUST
+remain possible to transition to `REVOKE_PENDING` and `REVOKED` after
+an arbitrarily delayed provider recovery: expiry never abandons a peer
+or falsely allows a new paid run. Both `CLEANUP_PENDING` and `CLEANED` on the parent Fly app
 job are denied while ANY non-revoked peer lease survives. This prevents
 an administrative cleanup path from marking an app safely deleted
 while a 6PN client credential may still exist. Exact provider readback
