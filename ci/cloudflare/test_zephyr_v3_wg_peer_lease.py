@@ -127,10 +127,14 @@ class OriginalRunPeerLeaseTest(unittest.TestCase):
             "DELETE FROM zephyr_v3_fly_wg_peer_leases WHERE lease_id=?",
             (row["lease_id"],),
         ))
-        self.assertEqual(self.move(row, "REVOKED", 5, "RESERVED", 1_000_180), 0)
+        self.expect_refused(lambda: self.move(row, "REVOKED", 5, "RESERVED", 1_000_180))
 
     def test_ambiguous_add_or_failed_remove_blocks_every_other_peer(self):
         a, b = identity(), identity("702")
+        # Fault injection: remove the OLD app-only one-live-job constraint to
+        # prove this NEW WG peer fence independently rejects cross-run races.
+        # The real production schema has BOTH layers enabled.
+        self.db.execute("DROP INDEX zephyr_v3_one_active")
         self.parent(a)
         self.parent(b)
         self.reserve(a)
@@ -151,12 +155,16 @@ class OriginalRunPeerLeaseTest(unittest.TestCase):
     def test_replay_client_public_key_refused_even_after_revoke(self):
         a, b = identity(), identity("702")
         self.parent(a)
-        self.parent(b)
         self.reserve(a)
         self.move(a, "RESERVED", 1, "ADD_UNCERTAIN", 1_000_120)
         self.move(a, "ADD_UNCERTAIN", 2, "REVOKE_PENDING", 1_000_130)
         self.move(a, "REVOKE_PENDING", 3, "REVOKED", 1_000_140,
                   removed_readback_ms=1_000_150)
+        self.db.execute(
+            "UPDATE zephyr_v3_fly_jobs SET state='CLEANED' WHERE id=?",
+            (a["app_job_id"],),
+        )
+        self.parent(b)
         b["client_pubkey"] = a["client_pubkey"]
         self.expect_refused(lambda: self.reserve(b))
 
