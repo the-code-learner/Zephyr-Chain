@@ -73,10 +73,10 @@ func buildExecutedGHUnderquorumProof(
 		return executedGHUnderquorumProof{}, errRunnerEvidence
 	}
 	return executedGHUnderquorumProof{
-		Protocol: executedUnderquorumProtocol,
+		Protocol:  executedUnderquorumProtocol,
 		SourceSHA: c.Commit, RunID: c.RunID, Attempt: c.Attempt,
 		CandidateHash: target, ActiveRosterRoot: root,
-		OriginalSlots: []int{0, 1},
+		OriginalSlots:       []int{0, 1},
 		OriginalSignedBoots: []pqwire.GHRunnerSignedBoot{candidate.Boots[0], candidate.Boots[1]},
 		OriginalSignedVotes: wires, InsufficientTwoOfFour: true,
 		IndependentGenesisVerified: false, IndependentCustodyVerified: false,
