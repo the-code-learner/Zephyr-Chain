@@ -37,7 +37,8 @@ cleanup() {
   if [[ "$haveRootA" == 1 ]]; then sudo -n rm -f -- "$keyA" || result=1; fi
   if [[ "$haveRootB" == 1 ]]; then sudo -n rm -f -- "$keyB" || result=1; fi
   rm -f -- "$tmp"/a.key "$tmp"/b.key "$tmp"/a.pub "$tmp"/b.pub \
-    "$tmp"/server.py "$tmp"/client.py "$tmp"/server.log || result=1
+    "$tmp"/server.py "$tmp"/client.py "$tmp"/offline.py \
+    "$tmp"/server.ready "$tmp"/server.log || result=1
   rmdir -- "$tmp" || result=1
   local nsAfter=""
   if ! nsAfter="$(sudo -n ip netns list)"; then
@@ -117,11 +118,14 @@ sudo -n ip -n "$nsB" route add fdaa:4321:0:1::1/128 dev wg0
 cat > "$tmp/server.py" <<'PY'
 import hashlib
 import socket
+import sys
+from pathlib import Path
 with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as listener:
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("fdaa:4321:0:1::2", 31453, 0, 0))
     listener.listen(1)
-    listener.settimeout(20)
+    listener.settimeout(40)
+    Path(sys.argv[1]).touch()  # Listener really bound before the client probes.
     conn, _ = listener.accept()
     with conn:
         conn.settimeout(5)
@@ -157,8 +161,29 @@ for attempt in range(16):
 else:
     raise RuntimeError("no tunnel")
 PY
-sudo -n ip netns exec "$nsB" python3 "$tmp/server.py" > "$tmp/server.log" 2>&1 &
+cat > "$tmp/offline.py" <<'PY'
+import socket
+# This negative control runs WHILE a real TCP server is listening inside B.
+# With B's ONLY underlay veth down, no IPv6 TCP session may reach B over wg0.
+try:
+    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as client:
+        client.settimeout(2.5)
+        client.connect(("fdaa:4321:0:1::2", 31453, 0, 0))
+except (OSError, TimeoutError):
+    pass
+else:
+    raise SystemExit("NO-GO: partitioned WireGuard underlay still accepted TCP")
+PY
+sudo -n ip netns exec "$nsB" python3 "$tmp/server.py" "$tmp/server.ready" > "$tmp/server.log" 2>&1 &
 serverPID=$!
+for ((ready=0; ready<60; ready++)); do
+  [[ -f "$tmp/server.ready" ]] && break
+  sleep 0.1
+done
+[[ -f "$tmp/server.ready" ]] || {
+  echo 'NO-GO: initial inner TCP listener was not ready' >&2; exit 1;
+}
+# The first connection must succeed BEFORE any injected network partition.
 sudo -n ip netns exec "$nsA" python3 "$tmp/client.py" || {
   echo 'NO-GO: local WireGuard inner TCP transcript not verified' >&2; exit 1;
 }
@@ -181,8 +206,66 @@ for ns in "$nsA" "$nsB"; do
     echo 'NO-GO: bidirectional encrypted tunnel bytes absent' >&2; exit 1;
   }
 done
+# Record both directions before the link fault: the recovered flow must
+# transfer NEW real encrypted bytes, not replay cached handshake metadata.
+read -r _ rxABefore txABefore <<< "$(sudo -n ip netns exec "$nsA" wg show wg0 transfer)"
+read -r _ rxBBefore txBBefore <<< "$(sudo -n ip netns exec "$nsB" wg show wg0 transfer)"
+for count in "$rxABefore" "$txABefore" "$rxBBefore" "$txBBefore"; do
+  [[ "$count" =~ ^[0-9]+$ ]] || {
+    echo 'NO-GO: invalid baseline WireGuard transfer counter' >&2; exit 1;
+  }
+done
+# Prove the original local tunnel identity exists before and after the
+# failure. Do NOT generate a replacement peer or import an unrelated key.
+sudo -n ip netns exec "$nsA" wg show wg0 public-key | cmp -s - "$tmp/a.pub"
+sudo -n ip netns exec "$nsB" wg show wg0 public-key | cmp -s - "$tmp/b.pub"
+rm -f -- "$tmp/server.ready"
+sudo -n ip netns exec "$nsB" python3 "$tmp/server.py" "$tmp/server.ready" > "$tmp/server.log" 2>&1 &
+serverPID=$!
+for ((ready=0; ready<60; ready++)); do
+  [[ -f "$tmp/server.ready" ]] && break
+  sleep 0.1
+done
+[[ -f "$tmp/server.ready" ]] || {
+  echo 'NO-GO: partition negative control had no real listener' >&2; exit 1;
+}
+# Sever B's ONLY underlay, not the inner wg0. This forces an actual
+# failed encrypted route while a real remote listener is still alive.
+sudo -n ip -n "$nsB" link set dev "$vethB" down
+sudo -n ip netns exec "$nsA" python3 "$tmp/offline.py" || {
+  echo 'NO-GO: underlay partition did not refuse inner TCP' >&2; exit 1;
+}
+sudo -n ip -n "$nsB" link set dev "$vethB" up
+sudo -n ip netns exec "$nsA" python3 "$tmp/client.py" || {
+  echo 'NO-GO: same-key WireGuard route failed to recover after underlay restoration' >&2; exit 1;
+}
+wait "$serverPID" || {
+  echo 'NO-GO: original-key recovered server rejected inner TCP' >&2; exit 1;
+}
+serverPID=""
+read -r _ rxAAfter txAAfter <<< "$(sudo -n ip netns exec "$nsA" wg show wg0 transfer)"
+read -r _ rxBAfter txBAfter <<< "$(sudo -n ip netns exec "$nsB" wg show wg0 transfer)"
+for count in "$rxAAfter" "$txAAfter" "$rxBAfter" "$txBAfter"; do
+  [[ "$count" =~ ^[0-9]+$ ]] || {
+    echo 'NO-GO: invalid recovered WireGuard transfer counter' >&2; exit 1;
+  }
+done
+(( rxAAfter > rxABefore && txAAfter > txABefore &&
+   rxBAfter > rxBBefore && txBAfter > txBBefore )) || {
+  echo 'NO-GO: recovered original peers did not exchange new encrypted traffic both ways' >&2; exit 1;
+}
+sudo -n ip netns exec "$nsA" wg show wg0 public-key | cmp -s - "$tmp/a.pub"
+sudo -n ip netns exec "$nsB" wg show wg0 public-key | cmp -s - "$tmp/b.pub"
+[[ "$(stat -c '%a' "$tmp/a.key")" == 600 &&
+   "$(stat -c '%a' "$tmp/b.key")" == 600 &&
+   -z "$(sudo -n ip -n "$nsA" route show default)" &&
+   -z "$(sudo -n ip -n "$nsB" route show default)" ]] || {
+  echo 'NO-GO: original local private keys or isolated routing changed on recovery' >&2; exit 1;
+}
 verified=1
 echo 'PASS: original GitHub runner made TWO genuine WireGuard kernel handshakes and authenticated bidirectional TCP over a tunnel between isolated Linux network namespaces.'
+echo 'PASS: live inner TCP server became unreachable during underlay partition and accepted genuine fresh TCP after the same WireGuard peer keys recovered.'
+echo 'PASS: both original WireGuard kernel peer keys persisted and four encrypted RX/TX counters strictly increased across recovery.'
 echo 'PASS: keys stayed distinct and runner-local; all UDP sockets and test addresses/routes were confined to isolated network namespaces.'
-echo 'UNPROVEN: physical independent hosts, Fly peer permission/creation/teardown, GH-Fly UDP, hybrid TLS and ML-DSA-65 signer identity, any BFT finality.'
+echo 'UNPROVEN: cross-host partition/restart, Fly peer permission/creation/teardown, GH-Fly UDP, globally fenced signer custody, hybrid TLS, ML-DSA-65 signer identity or BFT finality.'
 echo 'MAINNET: NO-GO'
