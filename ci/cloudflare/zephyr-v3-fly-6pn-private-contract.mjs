@@ -170,6 +170,60 @@ export function verifyPrivatePeerReceipt(plan,publicKey,packet) {
     directTLSVerified:false,mainnetAuthorized:false
   });
 }
+
+/**
+ * SOURCE-ONLY second-readback prerequisite for any future 6PN peer admission.
+ * The addWireGuardPeer response by itself is NOT proof that the provider
+ * persisted the original name, network and GH-generated key. The caller must
+ * obtain a separately authenticated COMPLETE peer inventory from Fly and
+ * normalize every item to {name,network,pubkey}; next_cursor must be null.
+ * Do not derive the alleged inventory or the count from the mutation reply.
+ *
+ * This checks consistency of caller-supplied evidence only: it does NOT make
+ * a provider request, prove response freshness/independence, authorize peer
+ * creation, establish a tunnel or grant mainnet access.
+ */
+export function verifyIndependentPrivate6PNPeerInventory(plan,originalPublicKey,proof) {
+  if(!isPlan(plan))reject('BAD_PLAN');
+  decodePublicKey(originalPublicKey);
+  if(!keysAre(proof,['peers_http_status','total_peers','next_cursor','peers'])||
+     proof.peers_http_status!==200||proof.next_cursor!==null||
+     !Number.isSafeInteger(proof.total_peers)||
+     proof.total_peers<0||proof.total_peers>200||
+     !Array.isArray(proof.peers)||proof.peers.length!==proof.total_peers)
+    reject('PEER_READBACK_INCOMPLETE');
+  let originalCount=0;
+  const names=new Set(),keys=new Set();
+  for(const peer of proof.peers){
+    if(!keysAre(peer,['name','network','pubkey'])||
+       typeof peer.name!=='string'||peer.name.length<1||peer.name.length>150||
+       !/^[a-zA-Z0-9_.-]+$/.test(peer.name)||
+       typeof peer.network!=='string'||peer.network.length<1||
+       peer.network.length>63||!/^[a-z][a-z0-9-]*$/.test(peer.network)||
+       names.has(peer.name)||keys.has(peer.pubkey))
+      reject('PEER_READBACK_MALFORMED');
+    decodePublicKey(peer.pubkey);
+    names.add(peer.name);
+    keys.add(peer.pubkey);
+    if(peer.name===plan.peerName||peer.network===plan.network||
+       peer.pubkey===originalPublicKey){
+      if(peer.name!==plan.peerName||peer.network!==plan.network||
+         peer.pubkey!==originalPublicKey)
+        reject('PEER_READBACK_FOREIGN_OR_RENAMED');
+      originalCount++;
+    }
+  }
+  if(originalCount!==1)reject('PEER_READBACK_ORIGINAL_ABSENT');
+  return Object.freeze({
+    exactNamedPeerInCompleteInventory:true,
+    solePeerInExactCustomNetwork:true,
+    originalGHWireGuardPublicKeyMatches:true,
+    independentReadbackAuthenticationExternal:true,
+    actualTunnelVerified:false,executedBFTFinalityVerified:false,
+    mainnetAuthorized:false
+  });
+}
+
 export function verifyIndependentPrivate6PNTeardown(plan,originalPublicKey,proof) {
   if(!isPlan(plan))reject('BAD_PLAN');
   decodePublicKey(originalPublicKey);
