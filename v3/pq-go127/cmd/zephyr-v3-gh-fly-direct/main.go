@@ -214,7 +214,8 @@ func read(conn *tls.Conn, v any) error {
 	// original vote wires per phase, two indexed QCs and four witnesses.
 	// Still reject overlong frames before decoding/cryptographic work.
 	line, err := bufio.NewReader(io.LimitReader(conn, 300001)).ReadBytes('\n')
-	if err != nil || len(line) > 300000 || len(line) < 20 {
+	if err != nil || len(line) > 300000 || len(line) < 20 ||
+		rejectAmbiguousBridgeJSON(line) != nil {
 		return rejected
 	}
 	d := json.NewDecoder(bytes.NewReader(line))
