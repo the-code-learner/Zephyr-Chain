@@ -27,6 +27,9 @@ type originalBridgeProof struct {
 	rosterRoot   [32]byte
 	binding      [32]byte
 	conditional  bool
+	executed     bool
+	executedHash [32]byte
+	executedRoot [32]byte
 }
 
 func (p originalBridgeProof) bindingBytes() []byte {
