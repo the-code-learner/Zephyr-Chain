@@ -203,6 +203,135 @@ func TestExecutedLiveFourOriginalKeysReexecuteBeforeBlockPREVOTEAndConditionalPR
 	) == nil {
 		t.Fatal("two of four original PRECOMMIT QC accepted")
 	}
+
+	// Continue the SAME original private keys through H1 -> H2, rechecking
+	// the entire first-height proof before any H2 proposer or phase signing.
+	// This local test simulates the six separately scheduled CI runners;
+	// the workflow below is the physical multi-VM evidence, not this fixture.
+	firstRaw, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1Proof := filepath.Join(dir, "exec-h1-report.json")
+	if err := os.WriteFile(h1Proof, firstRaw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	h2Unsigned := filepath.Join(dir, "exec-h2-unsigned.json")
+	executedMustRun(t, c, "exec-h2-candidate", "-dir", dir, "-out", h2Unsigned)
+	var h2Manifest executedH2Manifest
+	if readExecutedJSON(h2Unsigned, maxExecutedH2ManifestBytes, &h2Manifest) != nil ||
+		len(h2Manifest.H2.Candidate.Transfers) != 0 ||
+		h2Manifest.H2.Candidate.Header.Height != 2 ||
+		h2Manifest.H2.Candidate.Header.StateRoot != report.PublicBundle.Candidate.Header.StateRoot {
+		t.Fatal("original H1 executed QC did not derive contiguous H2 empty-body block")
+	}
+	if err := os.Setenv("GH_SLOT", strconv.Itoa(h2Manifest.H2.ProposerSlot)); err != nil {
+		t.Fatal(err)
+	}
+	h2Signed := filepath.Join(dir, "exec-h2-signed.json")
+	executedMustRun(t, c, "exec-h2-propose",
+		"-slot", strconv.Itoa(h2Manifest.H2.ProposerSlot), "-candidate", h2Unsigned, "-out", h2Signed)
+	for i := 0; i < 4; i++ {
+		if err := os.Setenv("GH_SLOT", strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+		executedMustRun(t, c, "exec-h2-prevote",
+			"-slot", strconv.Itoa(i), "-candidate", h2Signed,
+			"-out", filepath.Join(dir, "exec-h2-prevote-"+strconv.Itoa(i)+".zpq3"))
+		executedMustRefuse(t, c, "exec-h2-prevote",
+			"-slot", strconv.Itoa(i), "-candidate", h2Signed,
+			"-out", filepath.Join(dir, "exec-h2-duplicate-prevote-"+strconv.Itoa(i)+".zpq3"))
+	}
+	h2Polka := filepath.Join(dir, "executed-h2-polka.zpc3")
+	executedMustRun(t, c, "exec-h2-polka",
+		"-candidate", h2Signed, "-dir", dir, "-out", h2Polka)
+	for i := 0; i < 4; i++ {
+		if err := os.Setenv("GH_SLOT", strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+		executedMustRun(t, c, "exec-h2-precommit",
+			"-slot", strconv.Itoa(i), "-candidate", h2Signed,
+			"-dir", dir, "-qc", h2Polka,
+			"-witness", filepath.Join(dir, "exec-h2-witness-"+strconv.Itoa(i)+".zpq3"),
+			"-out", filepath.Join(dir, "exec-h2-precommit-"+strconv.Itoa(i)+".zpq3"))
+		executedMustRefuse(t, c, "exec-h2-precommit",
+			"-slot", strconv.Itoa(i), "-candidate", h2Signed,
+			"-dir", dir, "-qc", h2Polka,
+			"-witness", filepath.Join(dir, "exec-h2-duplicate-witness-"+strconv.Itoa(i)+".zpq3"),
+			"-out", filepath.Join(dir, "exec-h2-duplicate-precommit-"+strconv.Itoa(i)+".zpq3"))
+	}
+	h2ReportPath := filepath.Join(dir, "exec-h2-complete-public-proof.json")
+	executedMustRun(t, c, "exec-h2-finalize",
+		"-candidate", h2Signed, "-dir", dir, "-qc", h2Polka, "-out", h2ReportPath)
+	var h2Report executedH2PublicProof
+	if readExecutedJSON(h2ReportPath, 1024<<10, &h2Report) != nil ||
+		h2Report.Height1 != 1 || h2Report.Height2 != 2 ||
+		!h2Report.SameFourOriginalValidatorKeys ||
+		!h2Report.SameOriginalLinuxVMProcesses ||
+		!h2Report.H1SignedTransferReexecuted ||
+		!h2Report.H2EmptyBlockStateContinuity ||
+		!h2Report.H2ScheduledOriginalProposer ||
+		!h2Report.H1H2ThreeOfFourPhaseQCs ||
+		!h2Report.H2FourOriginalPolkaWitnesses ||
+		h2Report.ExternalGenesisTrustVerified ||
+		h2Report.IndependentOperatorsVerified ||
+		h2Report.RealWANTransportVerified ||
+		h2Report.ExecutedBFTFinalityVerified ||
+		h2Report.MainnetAuthorized {
+		t.Fatal("source-only H1->H2 verified public evidence invalid")
+	}
+	signedRaw, err := os.ReadFile(h2Signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate := func(name string, edit func(*executedH2Manifest)) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			var candidate executedH2Manifest
+			if err := json.Unmarshal(signedRaw, &candidate); err != nil {
+				t.Fatal(err)
+			}
+			edit(&candidate)
+			if _, err := checkExecutedH2(c, candidate, true); err == nil {
+				t.Fatal("accepted forged H1->H2 signed execution lineage")
+			}
+		})
+	}
+	mutate("foreign H1 hash", func(m *executedH2Manifest) {
+		m.H2.Candidate.Parent.BlockHash[0] ^= 1
+	})
+	mutate("wrong H2 poststate", func(m *executedH2Manifest) {
+		m.H2.Candidate.Header.StateRoot[0] ^= 1
+	})
+	mutate("H2 sender injection", func(m *executedH2Manifest) {
+		m.H2.Candidate.ParentAccounts[0].Balance++
+	})
+	mutate("foreign original H1 precommit", func(m *executedH2Manifest) {
+		m.H1.Precommits[0][30] ^= 1
+	})
+	mutate("H2 unscheduled proposer", func(m *executedH2Manifest) {
+		m.H2.ProposerSlot = (m.H2.ProposerSlot + 1) % 4
+	})
+	mutate("H2 opportunistic extra transaction", func(m *executedH2Manifest) {
+		m.H2.Candidate.Transfers = m.H1.Candidate.Transfers
+	})
+	qc2, err := pqwire.ParseExperimentalPhaseCertificate(h2Report.H2PrecommitQC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qc2.Signers = qc2.Signers[:2]
+	if pqwire.VerifyPinnedExperimentalPhaseCertificate(
+		qc2, pqwire.PurposePrecommit, c.network(), 0, 2, 0,
+		h2Report.H2.Proposal.Target, h2Report.H2.Header.RosterRoot,
+		h2Manifest.H2.Candidate.ActiveRoster,
+	) == nil {
+		t.Fatal("accepted two-of-four H2 PRECOMMIT without >2/3 original keys")
+	}
+	publicRaw, err := os.ReadFile(h2ReportPath)
+	if err != nil || strings.Contains(string(publicRaw), "private_seed") ||
+		strings.Contains(string(publicRaw), "PrivateKey") {
+		t.Fatal("H1->H2 public proof contains secret keys")
+	}
 }
 
 func TestExecutedLiveRejectsFalseExecutionDuplicateJSONAndProposerSubstitution(t *testing.T) {
