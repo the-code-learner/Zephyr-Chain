@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/**'
+      - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
+      - 'v3/pq-go127/pqwire/gh_runner_wan_polka.go'
       - 'ci/cloudflare/zephyr-v3-fly-controller.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/zephyr-v3-fly-controller.test.mjs'
@@ -15,6 +17,8 @@ on:
     branches: [main]
     paths:
       - 'v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/**'
+      - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
+      - 'v3/pq-go127/pqwire/gh_runner_wan_polka.go'
       - 'ci/cloudflare/zephyr-v3-fly-controller.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'scripts/v3-gh-fly-direct-controller.sh'
@@ -70,10 +74,102 @@ jobs:
           grep -Fq "ports:[{port:443,handlers:['tls']}]" ci/cloudflare/zephyr-v3-fly-controller.mjs
           grep -q "type:'shared_v4'" ci/cloudflare/zephyr-v3-shared-fly-broker.mjs
 
+  original-gh-prevote-signers:
+    name: Original GH-hosted Linux VM ${{ matrix.slot }} emits a real ML-DSA PREVOTE
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true
+    needs: security-preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [0, 1, 2, 3]
+    env:
+      GOTOOLCHAIN: local
+      GH_SLOT: ${{ matrix.slot }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Require immutable main source and original run identity
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == 'the-code-learner/Zephyr-Chain' &&
+             "$GITHUB_REF" == 'refs/heads/main' &&
+             "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+             "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+      - name: Create exclusive original-local 0600 ML-DSA key and real PREVOTE/boot witness
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/public"
+          go run ./cmd/zephyr-v3-runner-evidence live-emit \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -slot "$GH_SLOT" -out "$GITHUB_WORKSPACE/public/validator-$GH_SLOT.json"
+          test "$(stat -c '%a' "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key")" = 600
+      - name: Publish only this GH VM's original ML-DSA public signature
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-fly-prevote-${{ matrix.slot }}
+          path: public/validator-${{ matrix.slot }}.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Always scrub runner-local private seed
+        if: always()
+        run: |
+          rm -f -- "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key" \
+            "$RUNNER_TEMP/zephyr-v3-live-conditional-slot-$GH_SLOT.key.precommit-reserved"
+
+  original-gh-polka-coordinator:
+    name: Fifth GH VM verifies original four signed boot IDs and builds 3/4 ZPC3 QC
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true
+    needs: [security-preflight, original-gh-prevote-signers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: v3-gh-fly-prevote-*
+          merge-multiple: true
+          path: public
+      - name: Authenticate original run's four signed Linux boot/PREVOTE receipts and reject 2/4
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          go run ./cmd/zephyr-v3-runner-evidence live-polka \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -dir "$GITHUB_WORKSPACE/public" -out "$GITHUB_WORKSPACE/public/polka.zpc3"
+          go run ./cmd/zephyr-v3-runner-evidence live-export-gh-fly \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -dir "$GITHUB_WORKSPACE/public" -qc "$GITHUB_WORKSPACE/public/polka.zpc3" \
+            -out "$GITHUB_WORKSPACE/public/gh-fly-polka.json"
+          test -s "$GITHUB_WORKSPACE/public/gh-fly-polka.json"
+      - name: Publish PUBLIC original four-runner proof for original Fly Go verification
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-fly-original-four-runner-polka
+          path: public/gh-fly-polka.json
+          retention-days: 7
+          if-no-files-found: error
+
   actual-direct-GH-fly:
     name: Real GH Linux VM -> Fly shared IPv4 outer TLS -> original Fly Go inner hybrid TLS bilateral ML-DSA; deletes app
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true
-    needs: security-preflight
+    needs: [security-preflight, original-gh-prevote-signers, original-gh-polka-coordinator]
     runs-on: ubuntu-latest
     timeout-minutes: 24
     permissions:
