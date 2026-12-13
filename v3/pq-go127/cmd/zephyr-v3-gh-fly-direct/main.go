@@ -134,6 +134,7 @@ func clientConfig(certPEM []byte) (*tls.Config, error) {
 			return nil
 		}}, nil
 }
+
 // flyOuterTLSConfig verifies ONLY the publicly routed Fly Proxy outer
 // transport. End-to-end trust requires the entirely separate pinned
 // hybrid TLS session negotiated with original Fly Go inside this tunnel.
@@ -287,12 +288,19 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 		// and MUST NOT be a substitute for inner pinned ML-DSA/TLS proof.
 		host := strings.TrimSuffix(address, ":443")
 		outerConfig, err := flyOuterTLSConfig(host)
-		if err != nil { return report{}, rejected }
+		if err != nil {
+			return report{}, rejected
+		}
 		outerRaw, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 7 * time.Second},
 			Config: outerConfig}).DialContext(ctx, "tcp", address)
-		if err != nil { return report{}, rejected }
+		if err != nil {
+			return report{}, rejected
+		}
 		outer, ok := outerRaw.(*tls.Conn)
-		if !ok { _ = outerRaw.Close(); return report{}, rejected }
+		if !ok {
+			_ = outerRaw.Close()
+			return report{}, rejected
+		}
 		defer outer.Close()
 		// Fly's single TLS handler sends the decrypted opaque payload to
 		// port 8080 without HTTP parsing. The INNER TLS handshake goes
@@ -300,14 +308,21 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 		// ephemeral pinned GH-provisioned research-only certificate.
 		conn = tls.Client(outer, cfg)
 		_ = conn.SetDeadline(time.Now().Add(14 * time.Second))
-		if conn.HandshakeContext(ctx) != nil { return report{}, rejected }
+		if conn.HandshakeContext(ctx) != nil {
+			return report{}, rejected
+		}
 	} else {
 		raw, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 7 * time.Second},
 			Config: cfg}).DialContext(ctx, "tcp", address)
-		if err != nil { return report{}, rejected }
+		if err != nil {
+			return report{}, rejected
+		}
 		var ok bool
 		conn, ok = raw.(*tls.Conn)
-		if !ok { _ = raw.Close(); return report{}, rejected }
+		if !ok {
+			_ = raw.Close()
+			return report{}, rejected
+		}
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(14 * time.Second))
