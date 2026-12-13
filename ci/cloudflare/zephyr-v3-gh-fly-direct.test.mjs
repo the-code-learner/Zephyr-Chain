@@ -65,16 +65,39 @@ function db() {
 
 function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=false,missingIPRegion=false,globalIPLabel=false,appInvisible=false,appInitiallyInvisible=false,appWrongName=false,appReadMalformed=false,appReadErrorMessage=null,graphqlErrorMessage=null,graphqlBadBody=false,graphqlBadHTTP=false,tamperService=false,wrongImage=false,missingApp=true,
  appSavedStatus=200,appSavedWrongNetwork=false,appSavedMissingNetwork=false,
- appSavedWrongName=false,appSavedWrongOrg=false,appSavedMissingOrg=false}={}){
- const calls=[];
- let deleted=false;
+ appSavedWrongName=false,appSavedWrongOrg=false,appSavedMissingOrg=false,
+ preForeignApp=false,postForeignApp=false,preForeignPeer=false,postForeignPeer=false,
+ malformedAppInventory=false,malformedPeerInventory=false}={}){
+ const calls=[],inspections=[];
+ let deleted=false,created=false;
  let visibilityReads=0;
  const name='zephyr-v3-fly-987654321-'+nonce.slice(0,8);
  const fetcher=async(url,opt)=>{
   if(url==='https://token.actions.githubusercontent.com/.well-known/jwks')return respond({keys:[pub]});
   const data=opt.body?JSON.parse(opt.body):null;
+  const network=exactRunPrivateNetwork({sha,run:'987654321',attempt:'1'},nonce);
+  if(url==='https://api.machines.dev/v1/apps?org_slug=personal'&&opt.method==='GET'){
+    inspections.push({url,method:opt.method});
+    if(malformedAppInventory)return respond({total_apps:2,apps:[]});
+    const apps=[{name:'unrelated-cortex',network:'default'}];
+    if(created)apps.push({name,network});
+    if(created?postForeignApp:preForeignApp)apps.push({name:'foreign-cortex',network});
+    return respond({total_apps:apps.length,apps});
+  }
+  if(url==='https://api.fly.io/graphql'&&opt.method==='POST'&&
+     data?.query?.includes('wireGuardPeers')){
+    inspections.push({url,method:opt.method,data});
+    if(malformedPeerInventory)return respond({errors:[{message:'unverified'}]});
+    const peers=(created?postForeignPeer:preForeignPeer)?
+      [{name:'foreign-cortex',network,pubkey:Buffer.alloc(32,3).toString('base64')}]:[];
+    return respond({data:{organization:{slug:'personal',
+      wireGuardPeers:{totalCount:peers.length,nodes:peers}}}});
+  }
   calls.push({url,method:opt.method,data});
-  if(url==='https://api.machines.dev/v1/apps'&&opt.method==='POST')return respond({},201);
+  if(url==='https://api.machines.dev/v1/apps'&&opt.method==='POST'){
+    created=true;
+    return respond({},201);
+  }
   if(url==='https://api.fly.io/graphql'&&opt.method==='POST'){
    if(data.query==='query($name: String!) { app(name: $name) { name } }'){
     assert.equal(opt.headers.Authorization,token);
@@ -132,13 +155,37 @@ function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=fals
   }
   throw Error('unexpected Fly API '+url);
  };
- return {fetcher,calls,name};
+ return {fetcher,calls,name,inspections};
 }
 const token='FlyV1 fm2_'+'K'.repeat(70);
 function env(fly=mockFly()){
  return {FLY_V3_DB:db(),FLY_SHARED_INTERNAL:{fetch:async r=>
   await handleZephyrV3FlyBroker(r,{FLY_READONLY_TOKEN:token},{fetcher:fly.fetcher})}};
 }
+test('direct original-run admission refuses provider app/peer collision before a paid Fly write',async()=>{
+ for(const bad of [{preForeignApp:true},{preForeignPeer:true},
+   {malformedAppInventory:true},{malformedPeerInventory:true}]){
+   const f=mockFly(bad),e=env(f);
+   const response=await handle(post('start'),e,{fetcher:f.fetcher});
+   assert.equal(response.status,503,JSON.stringify(bad));
+   assert.equal(f.calls.length,0,'no paid Fly allocation or D1 row before source-scoped readback');
+   assert.equal(e.FLY_V3_DB.records.size,0);
+   assert.ok(f.inspections.length>0);
+ }
+});
+test('direct saved app fails foreign-network readback and deletes app BEFORE public IPv4 or VM',async()=>{
+ for(const bad of [{postForeignApp:true},{postForeignPeer:true}]){
+   const f=mockFly(bad),e=env(f);
+   const response=await handle(post('start'),e,{fetcher:f.fetcher});
+   assert.equal(response.status,503,JSON.stringify(bad));
+   const output=await response.json();
+   assert.equal(output.state,'ZEPHYR_V3_FLY_6PN_SCOPED_POSTCREATE_UNVERIFIED');
+   assert.equal(output.app_cleanup_http_404_verified,true);
+   assert.deepEqual(f.calls.map(x=>x.method),['POST','GET','DELETE','GET']);
+   assert.equal(f.calls.some(x=>x.url==='https://api.fly.io/graphql'),false,
+     'dedicated paid v4 allocation not attempted after scoped collision');
+ }
+});
 test('real original source-only Fly smoke is unchanged: no public TCP or env and exact original workflow',()=>{
  const old=machinePayload(sha);
  assert.deepEqual(old.config.services,[]);assert.equal(old.skip_service_registration,true);
