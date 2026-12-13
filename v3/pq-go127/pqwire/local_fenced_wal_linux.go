@@ -44,6 +44,11 @@ type ExperimentalLocalHeightPins struct {
 type ExperimentalLocalWAL struct {
 	mu         sync.Mutex
 	file       *os.File
+	dir        string
+	dirDevice  uint64
+	dirInode   uint64
+	walDevice  uint64
+	walInode   uint64
 	genesis    ExperimentalSigningJournalEntry
 	pins       map[uint64]ExperimentalLocalHeightPins
 	pinsDigest [32]byte
@@ -193,6 +198,76 @@ func experimentalCopyLocalPins(src map[uint64]ExperimentalLocalHeightPins) map[u
 	return dst
 }
 
+// experimentalNewLocalWAL remembers the exact directory and journal inode
+// opened at provisioning. This is only an in-process, same-host protection:
+// VM snapshots or a privileged actor with the raw software key remain outside
+// this local journal's trust boundary.
+func experimentalNewLocalWAL(
+	dir string, dirfd int, file *os.File,
+	genesis ExperimentalSigningJournalEntry,
+	pins map[uint64]ExperimentalLocalHeightPins, digest [32]byte,
+) (*ExperimentalLocalWAL, error) {
+	var dirStat, walStat syscall.Stat_t
+	if file == nil || syscall.Fstat(dirfd, &dirStat) != nil ||
+		syscall.Fstat(int(file.Fd()), &walStat) != nil {
+		return nil, ErrExperimentalLocalWAL
+	}
+	return &ExperimentalLocalWAL{
+		file: file, dir: dir,
+		dirDevice: uint64(dirStat.Dev), dirInode: dirStat.Ino,
+		walDevice: uint64(walStat.Dev), walInode: walStat.Ino,
+		genesis: genesis, pins: experimentalCopyLocalPins(pins), pinsDigest: digest,
+	}, nil
+}
+
+// verifyLivePathLocked fails closed if the WAL's name or protected directory
+// now refers to a different inode, if the file was unlinked, or if its
+// owner/mode/link count changed AFTER opening. Checking only the existing
+// file descriptor is insufficient: flock on an orphaned inode does not
+// serialize another process opening a recreated validator.zlw3.
+//
+// This check does not create an unforgeable lock against a privileged
+// filesystem adversary. An authorized host owner can still race a pathname
+// check or restore an entire snapshot; remote monotonic custody is required.
+func (w *ExperimentalLocalWAL) verifyLivePathLocked() error {
+	if w == nil || w.file == nil {
+		return ErrExperimentalLocalWAL
+	}
+	dirfd, err := experimentalLocalDirectory(w.dir)
+	if err != nil {
+		return ErrExperimentalLocalWAL
+	}
+	defer syscall.Close(dirfd)
+	var dirStat syscall.Stat_t
+	if syscall.Fstat(dirfd, &dirStat) != nil ||
+		uint64(dirStat.Dev) != w.dirDevice || dirStat.Ino != w.dirInode {
+		return ErrExperimentalLocalWAL
+	}
+	// O_NONBLOCK prevents blocking on a replaced FIFO while we inspect it.
+	fd, err := syscall.Openat(dirfd, experimentalLocalWALName,
+		syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return ErrExperimentalLocalWAL
+	}
+	defer syscall.Close(fd)
+	var pathStat, heldStat syscall.Stat_t
+	if syscall.Fstat(fd, &pathStat) != nil ||
+		syscall.Fstat(int(w.file.Fd()), &heldStat) != nil {
+		return ErrExperimentalLocalWAL
+	}
+	valid := func(st syscall.Stat_t) bool {
+		return st.Mode&syscall.S_IFMT == syscall.S_IFREG &&
+			st.Mode&0777 == 0600 && st.Uid == uint32(syscall.Getuid()) &&
+			st.Nlink == 1 && uint64(st.Dev) == w.walDevice &&
+			st.Ino == w.walInode
+	}
+	if !valid(pathStat) || !valid(heldStat) ||
+		pathStat.Dev != heldStat.Dev || pathStat.Ino != heldStat.Ino {
+		return ErrExperimentalLocalWAL
+	}
+	return nil
+}
+
 // ProvisionExperimentalLocalWAL requires an existing owner-only 0700
 // directory and uses O_EXCL|O_NOFOLLOW. It refuses to erase or reset a
 // previously provisioned signing history, including after a crash.
@@ -239,8 +314,16 @@ func ProvisionExperimentalLocalWAL(
 		file.Close()
 		return nil, fmt.Errorf("%w: WAL directory fsync: %v", ErrExperimentalLocalWAL, err)
 	}
-	return &ExperimentalLocalWAL{file: file, genesis: genesis,
-		pins: experimentalCopyLocalPins(pins), pinsDigest: digest}, nil
+	w, err := experimentalNewLocalWAL(dir, dirfd, file, genesis, pins, digest)
+	if err != nil {
+		file.Close()
+		return nil, ErrExperimentalLocalWAL
+	}
+	if w.verifyLivePathLocked() != nil {
+		file.Close()
+		return nil, ErrExperimentalLocalWAL
+	}
+	return w, nil
 }
 
 // OpenExperimentalLocalWAL refuses missing, symlink, owner-foreign,
@@ -268,8 +351,11 @@ func OpenExperimentalLocalWAL(
 	if err != nil {
 		return nil, err
 	}
-	w := &ExperimentalLocalWAL{file: file, genesis: genesis,
-		pins: experimentalCopyLocalPins(pins), pinsDigest: digest}
+	w, err := experimentalNewLocalWAL(dir, dirfd, file, genesis, pins, digest)
+	if err != nil {
+		file.Close()
+		return nil, ErrExperimentalLocalWAL
+	}
 	w.mu.Lock()
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
 		w.mu.Unlock()
@@ -295,7 +381,7 @@ func (w *ExperimentalLocalWAL) lock(ctx context.Context) (func(), error) {
 		w.mu.Unlock()
 		return nil, ErrExperimentalLocalWAL
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || w.verifyLivePathLocked() != nil {
 		syscall.Flock(int(w.file.Fd()), syscall.LOCK_UN)
 		w.mu.Unlock()
 		return nil, ErrExperimentalLocalWAL
@@ -310,7 +396,7 @@ func (w *ExperimentalLocalWAL) lock(ctx context.Context) (func(), error) {
 // a corrupt or spliced older record. Partial trailing writes are fatal;
 // repair must be independently authorized and never automatic.
 func (w *ExperimentalLocalWAL) loadLocked() (ExperimentalSigningJournalEntry, error) {
-	if w.file == nil {
+	if w.verifyLivePathLocked() != nil {
 		return ExperimentalSigningJournalEntry{}, ErrExperimentalLocalWAL
 	}
 	fi, err := w.file.Stat()
@@ -360,6 +446,9 @@ func (w *ExperimentalLocalWAL) loadLocked() (ExperimentalSigningJournalEntry, er
 			}
 		}
 		last = entry
+	}
+	if w.verifyLivePathLocked() != nil {
+		return ExperimentalSigningJournalEntry{}, ErrExperimentalLocalWAL
 	}
 	return last, nil
 }
