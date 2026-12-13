@@ -53,11 +53,13 @@ jq -e '.state=="ZEPHYR_V3_FLY_6PN_ORG_READ_ONLY_VERIFIED" and
  .fly_resources_created==false and
  .fly_6pn_app_inventory_shape_verified==true and
  .fly_6pn_peer_inventory_shape_verified==true and
+ .fly_6pn_original_scope_vacant==true and
  (.fly_paid_plan_flag|type=="boolean")' "$dir/response.json" >/dev/null || {
   echo 'NO-GO: unauthenticated Fly 6PN capability response or unsafe claim' >&2
   exit 1
 }
 plan="$(jq -r '.fly_paid_plan_flag' "$dir/response.json")"
 echo "PASS: signed GH OIDC Fly GraphQL personal-org paidPlan=$plan and fixed Machines REST app + GraphQL WireGuard peer inventory shapes (read-only, private broker)."
-echo 'UNPROVEN: exact custom 6PN permission, complete independent runtime membership attestation, Fly peer/VM writes, direct network, PQ identity and BFT.'
+echo 'PASS: exact source/run/attempt/nonce custom 6PN app name, network and WireGuard peer name absent in complete read-only Fly inventories at snapshot time.'
+echo 'UNPROVEN: future paid create permission, atomic membership isolation, original peer/VM writes, direct tunnel, PQ TLS identity and BFT.'
 echo 'MAINNET: NO-GO'

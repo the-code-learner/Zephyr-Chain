@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
-import {handle as controller,claimsAllowed} from './zephyr-v3-fly-controller.mjs';
+import {handle as controller,claimsAllowed,exactRunPrivateNetwork,appName} from './zephyr-v3-fly-controller.mjs';
 import {handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 
@@ -40,7 +40,8 @@ function post(path,body=context(),auth=jwt()){
 const json=(o,status=200)=>new Response(JSON.stringify(o),{status,headers:{'content-type':'application/json'}});
 function mock({paidPlan=true,providerResponse=null,providerStatus=200,
   inventoryResponse=undefined,inventoryStatus=200,
-  peerResponse=undefined,peerStatus=200,tokenPresent=true}={}){
+  peerResponse=undefined,peerStatus=200,tokenPresent=true,
+  scopeAppCollision=false,scopePeerCollision=false}={}){
   const calls=[];
   const fly=async(url,opt)=>{
     if(url===jwks)return json({keys:[pub]});
@@ -51,18 +52,26 @@ function mock({paidPlan=true,providerResponse=null,providerStatus=200,
       assert.equal(opt.method,'GET');
       assert.equal(opt.body,undefined);
       assert.equal(opt.headers['Content-Type'],undefined);
-      const body=inventoryResponse===undefined?{total_apps:2,apps:[
+      const collision=scopeAppCollision?[
+        {name:'foreign-cortex',network:exactRunPrivateNetwork(
+          {sha,run:'987654321',attempt:'1'},nonce)}]:[];
+      const standard=[
         {name:'unrelated-cortex',network:'default'},
-        {name:'unrelated-service',network:'old-other-network'}
-      ]}:inventoryResponse;
+        {name:'unrelated-service',network:'old-other-network'},...collision];
+      const body=inventoryResponse===undefined?{
+        total_apps:standard.length,apps:standard}:inventoryResponse;
       return typeof body==='string'?new Response(body,{status:inventoryStatus}):json(body,inventoryStatus);
     }
     assert.equal(url,provider);
     assert.equal(opt.method,'POST');
     assert.equal(opt.headers['Content-Type'],'application/json');
     if(opt.body===JSON.stringify({query:peerQuery})){
+      const peer=scopePeerCollision?[{
+        name:'foreign-cortex',network:exactRunPrivateNetwork(
+          {sha,run:'987654321',attempt:'1'},nonce),
+        pubkey:Buffer.alloc(32,3).toString('base64')}]:[];
       const body=peerResponse===undefined?{data:{organization:{slug:'personal',
-        wireGuardPeers:{totalCount:0,nodes:[]}}}}:peerResponse;
+        wireGuardPeers:{totalCount:peer.length,nodes:peer}}}}:peerResponse;
       return typeof body==='string'?new Response(body,{status:peerStatus}):json(body,peerStatus);
     }
     assert.equal(opt.body,JSON.stringify({query}));
@@ -90,6 +99,7 @@ test('exact signed protected main push can read ONLY Fly personal paidPlan, neve
     assert.equal(out.fly_account_is_in_trial_verified,false);
     assert.equal(out.fly_6pn_app_inventory_shape_verified,true);
     assert.equal(out.fly_6pn_peer_inventory_shape_verified,true);
+    assert.equal(out.fly_6pn_original_scope_vacant,true);
     assert.equal(out.fly_dedicated_ipv4_permission_verified,false);
     assert.equal(out.custom_6pn_permission_verified,false);
     assert.equal(out.fly_resources_created,false);
@@ -114,7 +124,7 @@ test('read-only OIDC identity cannot be upgraded to create/status/cleanup/capabi
     assert.equal(r.status,403,action);
     const p=await r.json();assert.equal(p.mainnet_authorized,false);
   }
-  for(const action of ['execute','capabilities']){
+  for(const action of ['execute','capabilities','network-inspect']){
     const r=await x.broker(action);
     assert.equal(r.status,403,action);
   }
@@ -229,6 +239,28 @@ test('Fly REST app inventory shape must be exact and complete before sanctioned 
   const result=await x.run(post('network-readonly'));
   assert.equal(result.status,200);
   assert.equal((await result.json()).fly_6pn_app_inventory_shape_verified,true);
+});
+test('live read-only source/run nonce vacancy proof rejects foreign app or WireGuard peer and leaks nothing',async()=>{
+ for(const bad of [{scopeAppCollision:true},{scopePeerCollision:true}]){
+   const x=mock(bad);
+   const response=await x.run(post('network-readonly'));
+   assert.equal(response.status,503,JSON.stringify(bad));
+   const obj=JSON.stringify(await response.json());
+   for(const secret of ['foreign-cortex','fdaa:', 'FlyV1','wireGuardPeers',
+     'zephyr-v3-6pn-','pubkey','unrelated-cortex'])
+     assert.equal(obj.includes(secret),false,secret);
+   assert.equal(x.calls.filter(c=>c.method!=='GET'&&c.method!=='POST').length,0);
+   assert.deepEqual(x.calls.map(c=>c.method),
+     bad.scopeAppCollision?['POST','GET']:['POST','GET','POST']);
+ }
+});
+test('original main-push read-only identity cannot become paid 6PN before/after-create guard',async()=>{
+ const x=mock();
+ for(const phase of ['before-create','after-create']){
+   const response=await x.broker('network-inspect',{...context(),phase});
+   assert.equal(response.status,403);
+ }
+ assert.equal(x.calls.length,0);
 });
 test('missing private Fly binding/credential cannot probe provider or return inferred paid flag',async()=>{
   const x=mock({tokenPresent:false});

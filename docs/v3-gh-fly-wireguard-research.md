@@ -474,3 +474,64 @@ Do not merge the source into main ahead of source-preserving live
 deployment if the protected main-push read-only test would otherwise hit
 the old Worker. There are no new GitHub tokens, Fly credentials or
 billable mutations. **Future production V3 only, MAINNET NO-GO.**
+
+
+### Original-run before/after 6PN admission guard (13 December 2026)
+
+The original protected-main-push network-readonly proof now goes beyond
+complete *shape*: inside the private Postmaster broker it derives the exact
+network from the **original GitHub OIDC claims** (sha, run_id, run_attempt)
+and the OIDC-context-bound random **128-bit nonce**.
+It must observe **zero** apps on that custom network, zero apps reusing the
+original short app name on any network, zero peers on that custom network and
+zero peers reusing the source/run-scoped zephyr-v3-wg-* name elsewhere.
+This proof is sanitized to fly_6pn_original_scope_vacant=true. The original
+main-push script now requires that boolean and still performs no mutations.
+
+Separately, the original manually approved workflow_dispatch-only V3
+source smoke or direct-TCP experiment can call a *fixed*
+network-inspect private broker operation at two phases:
+
+1. **before-create**: all exact-run app and peer collisions refused before
+   any controller D1 job claim or provider app/IP/VM write. Every unrelated
+   CORTEX app in its own network is allowed but every item must have strict,
+   unique and complete name/network/public-key shape.
+2. **after-create**: after the original REST POST app succeeds and the
+   independent exact-app provider GET confirms its assigned non-default
+   network, reread **both complete provider inventories**. Exactly one
+   original-run Zephyr app must be on that network, and **no other app or
+   WireGuard peer** may be in it; any name/network collision fails closed.
+   On failure the controller attempts to delete **only its exact-owned
+   Zephyr app**, verifies provider HTTP 404, and must not allocate a public
+   IPv4, create a Machine or claim successful execution.
+
+Both private broker operations independently verify the signed GitHub
+OIDC workflow, source/run/attempt/nonce, fixed personal organization,
+fixed REST/GraphQL query shape, no GraphQL errors, no redirects and bounded
+complete results. No caller-supplied network, app, peer, arbitrary GraphQL,
+provider response body or WireGuard private key is accepted. Even when
+private broker queries a mixed CORTEX/Zephyr organization, only small
+allowlisted boolean counts and non-sensitive state labels leave it.
+
+**Concurrency and trust boundary:** these are sequential provider snapshots,
+not a transactional/linearizable Fly organizational lock. Other principals
+with Fly org privileges could change membership *between* snapshots or
+immediately afterward. The original D1 one-active-job guard only fences
+Zephyr's own controller. This gate therefore prevents known collisions and
+ambiguous inventories; it **does not certify immutable network isolation**,
+remove a malicious peer, establish GitHub-Fly WireGuard, validate actual
+host tunnel routing, attest a WireGuard key to ML-DSA signer custody, or
+make V3 BFT finality safe. Future network setup requires independently
+authenticated **post-peer-create** provider readback with original GH public
+key matching the persisted record, actual WireGuard handshake/inner TLS1.3
+hybrid ML-KEM+ML-DSA-65 identity, and **after-cleanup** complete peer-list
+absence proof. An ambiguous app creation or partial cleanup remains NO-GO.
+
+All changes to the shared Worker are **additive to the isolated Zephyr V3
+router only** and must retain byte-identical CORTEX source modules and all
+existing binding/DO identity. The bounded, read-only original-main job
+can establish no-cost provider evidence without starting Fly Machines.
+The only Fly resource-creating jobs remain explicit protected-main
+workflow_dispatch launch_fly=true; do **not** substitute a main push,
+cron, PR, or source-only assertion for this operator authorization.
+**Production V3 only, mainnet NO-GO.**
