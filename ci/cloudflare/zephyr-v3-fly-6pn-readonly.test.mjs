@@ -208,7 +208,12 @@ test('two actual fixed provider GraphQL queries MUST agree on original personal 
     const result=await x.run(post('network-readonly'));
     assert.equal(result.status,503,JSON.stringify({id}));
     const output=JSON.stringify(await result.json());
-    assert.equal(output.includes(String(id)),false,'no invalid provider ID leak');
+    // Do not match one-letter malformed IDs against ordinary JSON field
+    // names (e.g. "x" in "executed"); require that NO provider-specific
+    // global identity, raw Fly token or error text crosses the broker.
+    assert.equal(output.includes('Organization_'),false);
+    assert.equal(output.includes('FlyV1'),false);
+    assert.equal(output.includes(orgGlobalID),false);
     assert.deepEqual(x.calls.map(v=>v.method),['POST']);
   }
   for(const id of [null,'','1234','personal','default','cortex',
