@@ -41,7 +41,7 @@ jobs:
           ! grep -Eiq 'FLY_API_TOKEN|FLY_READONLY_TOKEN|https?://|wrangler d1 execute|cloudflare.request|flyctl' \
             ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql \
             ci/cloudflare/test_zephyr_v3_wg_peer_lease.py
-          grep -q 'zephyr_v3_fly_wg_revoke_before_app_cleaned' \
+          grep -q 'zephyr_v3_fly_wg_revoke_before_app_cleanup' \
             ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql
           grep -q 'zephyr_v3_fly_wg_one_nonrevoked' \
             ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql
