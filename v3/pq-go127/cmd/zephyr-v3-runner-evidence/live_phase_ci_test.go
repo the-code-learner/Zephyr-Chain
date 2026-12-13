@@ -255,3 +255,53 @@ func TestV3LiveUntrustedGHActionsHostNeverSigns(t *testing.T) {
 		t.Fatal("untrusted GitHub runner wrote public vote")
 	}
 }
+
+func TestV3LiveOriginalFourVMExportPublicQCForActualFlyVerifier(t *testing.T) {
+	c, _, receipts, _, qc, _, _ := testLiveConditional(t)
+	directory := t.TempDir()
+	for slot, receipt := range receipts {
+		if err := writeJSON(filepath.Join(directory, fmt.Sprintf("validator-%d.json", slot)), receipt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	qcPath := filepath.Join(directory, "polka.zpc3")
+	if err := writeLiveBytes(qcPath, qc); err != nil {
+		t.Fatal(err)
+	}
+	outPath := filepath.Join(directory, "gh-fly-polka.json")
+	t.Setenv("GITHUB_ACTIONS", "true")
+	t.Setenv("RUNNER_OS", "Linux")
+	t.Setenv("GITHUB_REPOSITORY", "the-code-learner/Zephyr-Chain")
+	t.Setenv("GITHUB_SHA", c.Commit)
+	t.Setenv("GITHUB_RUN_ID", c.RunID)
+	t.Setenv("GITHUB_RUN_ATTEMPT", c.Attempt)
+	args := []string{"live-export-gh-fly",
+		"-sha", c.Commit, "-run", c.RunID, "-attempt", c.Attempt,
+		"-dir", directory, "-qc", qcPath, "-out", outPath}
+	var logs bytes.Buffer
+	if code := run(args, &logs, &logs); code != 0 {
+		t.Fatalf("real original four-runner public QC could not be exported for Fly: %s", logs.String())
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil || len(raw) >= 80000 {
+		t.Fatalf("original four-runner Fly bundle missing or oversized: %v", err)
+	}
+	var bundle pqwire.GHRunnerPolkaBundle
+	if err := json.Unmarshal(raw, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(qc, bundle.PrevoteQC) {
+		t.Fatal("original GH coordinator changed the canonical signed 3/4 QC")
+	}
+	if _, _, err := pqwire.VerifyOriginalGHRunnerPolka(bundle, c.Commit, c.RunID, c.Attempt); err != nil {
+		t.Fatalf("original GH public bundle rejected by actual Fly verifier: %v", err)
+	}
+	if code := run(args, &logs, &logs); code == 0 {
+		t.Fatal("second original source-run export overwrote publicly published immutable QC")
+	}
+	wrong := append([]string(nil), args...)
+	wrong[4] = "123456790"
+	if code := run(wrong, &logs, &logs); code == 0 {
+		t.Fatal("wrong original GitHub run was allowed to export old signed 3/4 QC")
+	}
+}

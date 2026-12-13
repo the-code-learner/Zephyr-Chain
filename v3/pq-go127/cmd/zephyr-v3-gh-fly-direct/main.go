@@ -45,6 +45,9 @@ type scope struct {
 	// Enrolled out of band in the original GH runner's short-lived research
 	// x509 test certificate by the OIDC-authenticated Fly control plane.
 	PinnedGHKeyHash [32]byte
+	// The actual Fly server must require an original four-GH-runner
+	// signature bundle, endorsed by the separately pinned GH sender.
+	RequireGHRunnerPolka bool
 }
 
 func (s scope) ok() bool {
@@ -68,10 +71,11 @@ func target(domain string, s scope, nonce, exporter [32]byte, prior []byte) [32]
 }
 
 type message struct {
-	SHA, Run, Attempt string
-	Nonce             [32]byte
-	Prevote           []byte
-	Production        bool
+	SHA, Run, Attempt   string
+	Nonce               [32]byte
+	Prevote             []byte
+	OriginalRunnerPolka *pqwire.GHRunnerPolkaBundle
+	Production          bool
 }
 type answer struct {
 	SHA, Run, Attempt                   string
@@ -79,17 +83,24 @@ type answer struct {
 	PrevoteSHA                          [32]byte
 	Witness                             []byte
 	RealHybrid, NoCloudflare, NoMainnet bool
+	OriginalFourRunnerPolkaVerified     bool
+	FourDistinctSignedBootsVerified     bool
+	OriginalRunnerPrevoteQCSHA256       [32]byte
+	OriginalRunnerRosterRoot            [32]byte
 }
 type report struct {
-	Protocol, SourceSHA, RunID, RunAttempt                                             string
-	DirectGHFlyTCP, NegotiatedHybridTLS, PinnedGHProvisionedTestCertificate            bool
-	OriginalGHMLDSAPrevoteVerifiedByFly, OriginalFlyMLDSAWitnessVerifiedByGH           bool
-	TLSSessionExporterBound, FlyGeneratedIndependentEphemeralKey                       bool
-	CloudflareDataRelayUsed, IndependentOperatorsVerified, ExecutedBFTFinalityVerified bool
-	GloballyNonrollbackableSignerCustody, MainnetAuthorized                            bool
-	FlyProxyOuterTLSUsed, FlySharedIPv4Used, OuterTLS13HybridWebPKIVerified            bool
-	OriginalGHMLDSAKeyPinnedBeforeFlyStart                                             bool
-	InnerEndToEndHybridTLSVerified, RealCrossProviderApplicationExchange               bool
+	Protocol, SourceSHA, RunID, RunAttempt                                               string
+	DirectGHFlyTCP, NegotiatedHybridTLS, PinnedGHProvisionedTestCertificate              bool
+	OriginalGHMLDSAPrevoteVerifiedByFly, OriginalFlyMLDSAWitnessVerifiedByGH             bool
+	TLSSessionExporterBound, FlyGeneratedIndependentEphemeralKey                         bool
+	CloudflareDataRelayUsed, IndependentOperatorsVerified, ExecutedBFTFinalityVerified   bool
+	GloballyNonrollbackableSignerCustody, MainnetAuthorized                              bool
+	FlyProxyOuterTLSUsed, FlySharedIPv4Used, OuterTLS13HybridWebPKIVerified              bool
+	OriginalGHMLDSAKeyPinnedBeforeFlyStart                                               bool
+	InnerEndToEndHybridTLSVerified, RealCrossProviderApplicationExchange                 bool
+	OriginalFourRunnerPrevoteQCVerifiedOnFly, FourOriginalRunnerSignedBootsVerifiedOnFly bool
+	OriginalRunnerPrevoteQCSHA256, OriginalRunnerRosterRootSHA256                        string
+	ExternalValidatorRosterPinned                                                        bool
 }
 
 // GitHub creates a fresh short-lived self-signed TEST certificate + private
@@ -177,8 +188,8 @@ func hybrid(conn *tls.Conn, client bool) ([32]byte, error) {
 	return out, nil
 }
 func read(conn *tls.Conn, v any) error {
-	line, err := bufio.NewReader(io.LimitReader(conn, 30001)).ReadBytes('\n')
-	if err != nil || len(line) > 30000 || len(line) < 20 {
+	line, err := bufio.NewReader(io.LimitReader(conn, 100001)).ReadBytes('\n')
+	if err != nil || len(line) > 100000 || len(line) < 20 {
 		return rejected
 	}
 	d := json.NewDecoder(bytes.NewReader(line))
@@ -214,18 +225,46 @@ func serveOne(conn *tls.Conn, s scope) error {
 		msg.Nonce == ([32]byte{}) || len(msg.Prevote) != pqwire.WireSize {
 		return rejected
 	}
+	// The four validators were real distinct original GH-hosted signing jobs;
+	// the source-bound roster is SELF-ASSEMBLED, NOT independently governed.
+	// It is authorized for this disposable Fly experiment ONLY by the
+	// original GH requester key pinned before Fly started, which signs the
+	// complete bundle hash within this exact end-to-end TLS exporter.
+	var runnerPolkaHash, runnerRosterRoot [32]byte
+	var proofBinding []byte
+	if s.RequireGHRunnerPolka {
+		if msg.OriginalRunnerPolka == nil {
+			return rejected
+		}
+		qcHash, root, err := pqwire.VerifyOriginalGHRunnerPolka(
+			*msg.OriginalRunnerPolka, s.SHA, s.Run, s.Attempt,
+		)
+		if err != nil {
+			return rejected
+		}
+		canonical, err := json.Marshal(msg.OriginalRunnerPolka)
+		if err != nil || len(canonical) == 0 || len(canonical) > 80000 {
+			return rejected
+		}
+		digest := sha256.Sum256(canonical)
+		proofBinding = digest[:]
+		runnerPolkaHash, runnerRosterRoot = qcHash, root
+	} else if msg.OriginalRunnerPolka != nil {
+		return rejected
+	}
 	prevote, err := pqwire.ParseBinary(msg.Prevote)
 	if err != nil || (s.PinnedGHKeyHash != ([32]byte{}) &&
 		sha256.Sum256(prevote.PublicKey) != s.PinnedGHKeyHash) ||
-		verify(prevote, s, pqwire.PurposePrevote, target("prevote", s, msg.Nonce, exporter, nil)) != nil {
+		verify(prevote, s, pqwire.PurposePrevote, target("prevote", s, msg.Nonce, exporter, proofBinding)) != nil {
 		return rejected
 	}
 	flyKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil || bytes.Equal(flyKey.PublicKey().Bytes(), prevote.PublicKey) {
 		return rejected
 	}
+	witnessBinding := append(append([]byte(nil), msg.Prevote...), proofBinding...)
 	witness, err := pqwire.SignExperimental(flyKey, pqwire.PurposeWitness, s.network(), 0, 1, 0,
-		target("witness", s, msg.Nonce, exporter, msg.Prevote))
+		target("witness", s, msg.Nonce, exporter, witnessBinding))
 	if err != nil {
 		return rejected
 	}
@@ -234,7 +273,11 @@ func serveOne(conn *tls.Conn, s scope) error {
 		return rejected
 	}
 	response := answer{SHA: s.SHA, Run: s.Run, Attempt: s.Attempt, Nonce: msg.Nonce,
-		PrevoteSHA: sha256.Sum256(msg.Prevote), Witness: wire, RealHybrid: true, NoCloudflare: true, NoMainnet: true}
+		PrevoteSHA: sha256.Sum256(msg.Prevote), Witness: wire, RealHybrid: true, NoCloudflare: true, NoMainnet: true,
+		OriginalFourRunnerPolkaVerified: s.RequireGHRunnerPolka,
+		FourDistinctSignedBootsVerified: s.RequireGHRunnerPolka,
+		OriginalRunnerPrevoteQCSHA256:   runnerPolkaHash,
+		OriginalRunnerRosterRoot:        runnerRosterRoot}
 	if json.NewEncoder(conn).Encode(response) != nil {
 		return rejected
 	}
@@ -256,6 +299,7 @@ func runServer(s scope, certB64, keyB64, bind string) error {
 		return rejected
 	}
 	s.PinnedGHKeyHash = pin
+	s.RequireGHRunnerPolka = true
 	base, err := net.Listen("tcp", bind)
 	if err != nil {
 		return rejected
@@ -286,7 +330,7 @@ func runServer(s scope, certB64, keyB64, bind string) error {
 	}
 	return rejected
 }
-func probe(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey) (report, error) {
+func probe(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, runnerPolka *pqwire.GHRunnerPolkaBundle) (report, error) {
 	if !originalGHRunner(s) || !validFlyAddr.MatchString(address) || ghKey == nil {
 		return report{}, rejected
 	}
@@ -296,6 +340,20 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 	if err != nil || pin != sha256.Sum256(ghKey.PublicKey().Bytes()) {
 		return report{}, rejected
 	}
+	if runnerPolka == nil || !throughFlyProxy {
+		return report{}, rejected
+	}
+	qcHash, rosterRoot, err := pqwire.VerifyOriginalGHRunnerPolka(
+		*runnerPolka, s.SHA, s.Run, s.Attempt,
+	)
+	if err != nil {
+		return report{}, rejected
+	}
+	canonical, err := json.Marshal(runnerPolka)
+	if err != nil || len(canonical) == 0 || len(canonical) > 80000 {
+		return report{}, rejected
+	}
+	polkaDigest := sha256.Sum256(canonical)
 	cfg, err := clientConfig(certPEM)
 	if err != nil {
 		return report{}, rejected
@@ -354,7 +412,7 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 	if _, err := rand.Read(nonce[:]); err != nil || nonce == ([32]byte{}) {
 		return report{}, rejected
 	}
-	prevote, err := pqwire.SignExperimental(ghKey, pqwire.PurposePrevote, s.network(), 0, 1, 0, target("prevote", s, nonce, exporter, nil))
+	prevote, err := pqwire.SignExperimental(ghKey, pqwire.PurposePrevote, s.network(), 0, 1, 0, target("prevote", s, nonce, exporter, polkaDigest[:]))
 	if err != nil {
 		return report{}, rejected
 	}
@@ -362,18 +420,20 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 	if err != nil {
 		return report{}, rejected
 	}
-	if json.NewEncoder(conn).Encode(message{SHA: s.SHA, Run: s.Run, Attempt: s.Attempt, Nonce: nonce, Prevote: wire}) != nil {
+	if json.NewEncoder(conn).Encode(message{SHA: s.SHA, Run: s.Run, Attempt: s.Attempt, Nonce: nonce, Prevote: wire, OriginalRunnerPolka: runnerPolka}) != nil {
 		return report{}, rejected
 	}
 	var ans answer
 	if read(conn, &ans) != nil || ans.SHA != s.SHA || ans.Run != s.Run || ans.Attempt != s.Attempt || ans.Nonce != nonce ||
 		ans.PrevoteSHA != sha256.Sum256(wire) || !ans.RealHybrid || !ans.NoCloudflare || !ans.NoMainnet ||
-		len(ans.Witness) != pqwire.WireSize {
+		len(ans.Witness) != pqwire.WireSize ||
+		!ans.OriginalFourRunnerPolkaVerified || !ans.FourDistinctSignedBootsVerified ||
+		ans.OriginalRunnerPrevoteQCSHA256 != qcHash || ans.OriginalRunnerRosterRoot != rosterRoot {
 		return report{}, rejected
 	}
 	fly, err := pqwire.ParseBinary(ans.Witness)
 	if err != nil || bytes.Equal(fly.PublicKey, ghKey.PublicKey().Bytes()) ||
-		verify(fly, s, pqwire.PurposeWitness, target("witness", s, nonce, exporter, wire)) != nil {
+		verify(fly, s, pqwire.PurposeWitness, target("witness", s, nonce, exporter, append(append([]byte(nil), wire...), polkaDigest[:]...))) != nil {
 		return report{}, rejected
 	}
 	return report{Protocol: "zephyr/v3/gh-fly/nested-end-to-end-hybrid-tls-research", SourceSHA: s.SHA, RunID: s.Run, RunAttempt: s.Attempt,
@@ -383,7 +443,12 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 		FlyProxyOuterTLSUsed: throughFlyProxy, FlySharedIPv4Used: throughFlyProxy,
 		OuterTLS13HybridWebPKIVerified: throughFlyProxy,
 		InnerEndToEndHybridTLSVerified: true, RealCrossProviderApplicationExchange: throughFlyProxy,
-		OriginalGHMLDSAKeyPinnedBeforeFlyStart: true}, nil
+		OriginalGHMLDSAKeyPinnedBeforeFlyStart:     true,
+		OriginalFourRunnerPrevoteQCVerifiedOnFly:   true,
+		FourOriginalRunnerSignedBootsVerifiedOnFly: true,
+		OriginalRunnerPrevoteQCSHA256:              fmt.Sprintf("%x", qcHash),
+		OriginalRunnerRosterRootSHA256:             fmt.Sprintf("%x", rosterRoot),
+		ExternalValidatorRosterPinned:              false}, nil
 }
 func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zephyr-v3-gh-fly-direct", flag.ContinueOnError)
@@ -394,6 +459,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	attempt := f.String("attempt", "", "")
 	addr := f.String("addr", "", "")
 	certFile := f.String("cert-file", "", "")
+	polkaFile := f.String("polka-file", "", "authenticated four-original-GH-runner public polka bundle")
 	out := f.String("out", "", "")
 	if f.Parse(args) != nil || f.NArg() != 0 {
 		return 2
@@ -404,7 +470,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if *mode == "issue-key" {
 		if !originalGHRunner(s) || *addr != "" || *certFile != "" ||
-			*out != pinnedGHKeyFile() {
+			*out != pinnedGHKeyFile() || *polkaFile != "" {
 			return 2
 		}
 		publicDigest, err := issuePinnedGHKey(*out)
@@ -419,7 +485,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		keyB64 := os.Getenv("ZEPHYR_V3_DIRECT_KEY_B64")
 		if os.Getenv("ZEPHYR_V3_DIRECT_SOURCE_SHA") != s.SHA ||
 			os.Getenv("ZEPHYR_V3_DIRECT_RUN_ID") != s.Run || os.Getenv("ZEPHYR_V3_DIRECT_ATTEMPT") != s.Attempt ||
-			*addr != "" || *certFile != "" || *out != "" {
+			*addr != "" || *certFile != "" || *out != "" || *polkaFile != "" {
 			return 2
 		}
 		if runServer(s, certB64, keyB64, ":8080") != nil {
@@ -445,9 +511,31 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return 2
 	}
+	// The private token/keys are never copied. Only the public original
+	// GH matrix proof is downloaded from an exact-run checked artifact.
+	if *polkaFile != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "public", "gh-fly-polka.json") {
+		return 2
+	}
+	stat, err = os.Lstat(*polkaFile)
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() <= 0 || stat.Size() > 80000 {
+		return 2
+	}
+	bundleRaw, err := os.ReadFile(*polkaFile)
+	if err != nil {
+		return 2
+	}
+	var runnerPolka pqwire.GHRunnerPolkaBundle
+	decoder := json.NewDecoder(bytes.NewReader(bundleRaw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&runnerPolka) != nil || decoder.Decode(new(any)) != io.EOF {
+		return 2
+	}
+	if _, _, err := pqwire.VerifyOriginalGHRunnerPolka(runnerPolka, s.SHA, s.Run, s.Attempt); err != nil {
+		return 2
+	}
 	var verified report
 	for i := 0; i < 18; i++ {
-		verified, err = probe(context.Background(), s, certPEM, *addr, *mode == "probe-proxy", ghKey)
+		verified, err = probe(context.Background(), s, certPEM, *addr, *mode == "probe-proxy", ghKey, &runnerPolka)
 		if err == nil {
 			break
 		}

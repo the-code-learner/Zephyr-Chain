@@ -384,6 +384,54 @@ func runLive(args []string, out, stderr io.Writer) int {
 		}
 		fmt.Fprintln(out, "V3 source-only coordinator: authentic 3/4 PREVOTE ZPC3 published; no PRECOMMIT yet")
 		return 0
+	case "live-export-gh-fly":
+		// Publish only an authenticated source/run-bound PUBLIC bundle.
+		// It contains four original runner keys/signed boot claims and the
+		// genuine 3/4 PREVOTE QC, NEVER the temporary runner private seeds.
+		// Fly will independently reverify it over the original inner TLS
+		// channel and require its OIDC-enrolled GH transport signer to
+		// endorse its complete SHA256 commitment.
+		if *slot != -1 || *qcPath == "" || *witnessPath != "" {
+			return 2
+		}
+		receipts, roster, _, err := readLiveReceipts(c, *receiptDir)
+		if err != nil {
+			return 2
+		}
+		qcWire, err := readLiveQC(*qcPath)
+		if err != nil {
+			return 2
+		}
+		expectedQC, err := buildLivePolka(c, receipts, roster)
+		if err != nil || !bytes.Equal(expectedQC, qcWire) {
+			return 2
+		}
+		bundle := pqwire.GHRunnerPolkaBundle{
+			SourceSHA: c.Commit, RunID: c.RunID,
+			Attempt: c.Attempt, PrevoteQC: qcWire,
+			Hosts: make([]pqwire.GHRunnerSignedBoot, 4),
+		}
+		for i, receipt := range receipts {
+			vote, err := pqwire.ParseBinary(receipt.PrevoteZPQ)
+			if err != nil {
+				return 2
+			}
+			bundle.Hosts[i] = pqwire.GHRunnerSignedBoot{
+				Slot: i, BootID: receipt.BootID,
+				PublicKey: vote.PublicKey,
+				HostZPQ:   receipt.HostZPQ,
+			}
+		}
+		if _, _, err := pqwire.VerifyOriginalGHRunnerPolka(bundle, c.Commit, c.RunID, c.Attempt); err != nil {
+			return 2
+		}
+		encoded, err := json.Marshal(bundle)
+		if err != nil || len(encoded) > 80000 ||
+			writeLiveBytes(*output, append(encoded, '\n')) != nil {
+			return 2
+		}
+		fmt.Fprintln(out, "PASS: four original GH VM public signed boot witnesses and genuine 3/4 PREVOTE polka exported for Fly verification; no custody, BFT or mainnet")
+		return 0
 	case "live-precommit":
 		if *slot < 0 || *slot > 3 || *witnessPath == "" ||
 			os.Getenv("GH_SLOT") != strconv.Itoa(*slot) {
