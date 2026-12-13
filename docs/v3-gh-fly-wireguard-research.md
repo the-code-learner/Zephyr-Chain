@@ -407,4 +407,7 @@ retrieve and validate the genuinely independent, complete Fly provider
 response itself, then enforce this guard before using the peer. Neither
 this patch nor its tests create a Fly peer, VM, custom network, credential
 or GitHub WireGuard tunnel. Peer absence following teardown remains an
-independent requirement. CORTEX is unchanged; V3 mainnet remains NO-GO.
+independent requirement. The teardown verifier now also refuses a missing or
+non-null provider pagination cursor, duplicated public keys, malformed
+foreign peer records and incomplete listings; an exact owned-app HTTP404
+alone is never evidence that a WireGuard key was revoked. CORTEX is unchanged; V3 mainnet remains NO-GO.
