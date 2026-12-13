@@ -65,7 +65,7 @@ if [[ "$status" != 200 ]]; then
         "GRAPHQL_APP_VISIBILITY_UNVERIFIED",
         "UNCLASSIFIED_PROVIDER_RESPONSE"] | index($v)) != null
     then $v else "UNCLASSIFIED_PROVIDER_RESPONSE" end' "$dir/response.json" 2>/dev/null || echo UNCLASSIFIED_PROVIDER_RESPONSE)"
-  echo "NO-GO V3 GH Fly DIRECT CONTROL $action: HTTP $status; reason $reason; ip_provider_http_status=$ip_provider_http_status; ip_failure_class=$ip_failure_class; exact_app_cleanup_http_404_verified=$ip_cleanup_404" >&2
+  echo "NO-GO V3 GH Fly NESTED TLS CONTROL $action: HTTP $status; reason $reason; ip_provider_http_status=$ip_provider_http_status; ip_failure_class=$ip_failure_class; exact_app_cleanup_http_404_verified=$ip_cleanup_404" >&2
   exit 1
 fi
 jq -e --arg action "$action" '
@@ -82,7 +82,9 @@ jq -e --arg action "$action" '
    elif $action=="start" then
      .state=="ZEPHYR_V3_FLY_DIRECT_MACHINE_CREATED_API" and
      .machine_created_verified==true and
-     .fly_raw_tcp_passthrough_configured==true and
+     .fly_raw_tcp_passthrough_configured==false and
+     .fly_proxy_outer_tls_handler_configured==true and
+     .fly_shared_v4_configured==true and
      (.app_name|test("^zephyr-v3-fly-[0-9]{1,10}-[0-9a-f]{8}$")) and
      .public_app_hostname == (.app_name + ".fly.dev") and
      (.machine_id|type=="string")
