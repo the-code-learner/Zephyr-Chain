@@ -28,13 +28,14 @@ function scopeAllowed(c) {
 }
 export function exactPrivate6PNPlan(context) {
   if(!scopeAllowed(context))reject('SOURCE_CONTEXT');
-  // Bind names to the actual source revision AND GitHub attempt, not just
-  // the run ID and a 32-bit nonce fragment. Max 61 chars on all prefixes.
-  // The full 128-bit nonce and SHA remain in isPlan's exact context check.
+  // Match the DEPLOYED original-run controller's historical appName() for
+  // D1 replay/cleanup compatibility: app <run-tail10>-<nonce8>, while the
+  // isolated network and peer have stronger source/attempt/nonce16 scope.
+  // Never claim that app-name spelling itself pins the commit or attempt.
   const scope=[context.sourceSHA.slice(0,12),context.runID.slice(-10),
     context.runAttempt.slice(-6),context.nonce.slice(0,16)].join('-');
   const network=NETWORK_PREFIX+scope;
-  const appName=APP_PREFIX+scope;
+  const appName=APP_PREFIX+context.runID.slice(-10)+'-'+context.nonce.slice(0,8);
   const peerName=PEER_PREFIX+scope;
   if(BAD_NETWORK.has(network)||!network.startsWith(NETWORK_PREFIX)||
      network===appName||network.length>63||network.length<20)
@@ -179,32 +180,85 @@ export function verifyPrivatePeerRemovalReceipt(plan,globalOrgID,packet){
     actualTunnelVerified:false,mainnetAuthorized:false
   });
 }
-// Reject syntactically invalid IPv6: a loose fdaa: regex is not proof of
-// a routable Fly 6PN peer address. This is purely local URL parsing.
-function validFly6PNIPv6(candidate) {
+// The GraphQL AddWireGuardPeerInput.pubkey is the ORIGINAL GH client's
+// public key. The GraphQL AddWireGuardPeerPayload.pubkey is FLY'S GATEWAY
+// public key, NOT an echo of that client key. This distinction is essential
+// for the real kernel WireGuard handshake and for source-only provenance.
+// flyctl / Fly's published wireguard config uses the RETURNED pubkey under
+// [Peer] PublicKey, while a later independent organization.wireGuardPeers
+// inventory must contain the ORIGINAL GH client key.
+function parseFly6PNIPv6(candidate) {
   if(typeof candidate!=='string'||candidate.length<7||candidate.length>45||
-     !/^fdaa:/i.test(candidate)||!/^[a-f0-9:]+$/i.test(candidate))return false;
-  try {return new URL('http://['+candidate+']/').hostname.startsWith('[fdaa:');}
-  catch{return false;}
+     !/^fdaa:/i.test(candidate)||!/^[a-f0-9:]+$/i.test(candidate))return null;
+  try {
+    if(!new URL('http://['+candidate+']/').hostname.startsWith('[fdaa:'))return null;
+  }catch{return null;}
+  const split=candidate.toLowerCase().split('::');
+  if(split.length>2)return null;
+  const left=split[0]?split[0].split(':'):[];
+  const right=split.length===2&&split[1]?split[1].split(':'):[];
+  const valid=p=>/^[a-f0-9]{1,4}$/.test(p);
+  if(!left.every(valid)||!right.every(valid))return null;
+  const occupied=left.length+right.length;
+  if(split.length===1&&occupied!==8||split.length===2&&occupied>=8)
+    return null;
+  const parts=[...left,...Array(split.length===2?8-occupied:0).fill('0'),...right];
+  if(parts.length!==8||parseInt(parts[0],16)!==0xfdaa)return null;
+  const canonical=parts.map(p=>parseInt(p,16).toString(16));
+  return canonical;
 }
-export function verifyPrivatePeerReceipt(plan,publicKey,packet) {
+function checkedPeerReceipt(plan,originalGHClientPublicKey,packet) {
   if(!isPlan(plan))reject('BAD_PLAN');
-  decodePublicKey(publicKey);
-  if(!object(packet)||packet.errors!==undefined&&
-     (!Array.isArray(packet.errors)||packet.errors.length!==0))
-    reject('PEER_PROVIDER_ERRORS');
-  const peer=packet.data?.addWireGuardPeer;
-  if(!object(peer)||peer.network!==plan.network||peer.pubkey!==publicKey||
-     !validFly6PNIPv6(peer.peerip)||
-     typeof peer.endpointip!=='string'||peer.endpointip.length>253||
+  decodePublicKey(originalGHClientPublicKey);
+  // GraphQL error arrays, extension fields, unexpected mutation results or
+  // raw provider metadata never satisfy an authenticated WireGuard admission.
+  if(!keysAre(packet,['data'])||!keysAre(packet.data,['addWireGuardPeer'])||
+     !keysAre(packet.data.addWireGuardPeer,
+       ['network','peerip','endpointip','pubkey']))
+    reject('PEER_PROVIDER_SHAPE_UNVERIFIED');
+  const peer=packet.data.addWireGuardPeer;
+  if(peer.network!==plan.network)reject('PEER_WRONG_NETWORK');
+  const parsedIPv6=parseFly6PNIPv6(peer.peerip);
+  if(!parsedIPv6)reject('PEER_CLIENT_IPV6_INVALID');
+  if(typeof peer.endpointip!=='string'||peer.endpointip.length>253||
      !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.gateway\.6pn\.dev$/.test(peer.endpointip))
-    reject('PEER_NOT_EXACTLY_PROVEN');
-  // Do not publish returned private addresses or the provider's raw body.
+    reject('PEER_GATEWAY_ENDPOINT_INVALID');
+  decodePublicKey(peer.pubkey);
+  if(peer.pubkey===originalGHClientPublicKey)
+    reject('PEER_PROVIDER_RETURNED_CLIENT_KEY_NOT_GATEWAY');
+  return {peer,parsedIPv6};
+}
+export function verifyPrivatePeerReceipt(plan,originalGHClientPublicKey,packet) {
+  checkedPeerReceipt(plan,originalGHClientPublicKey,packet);
+  // Always a SANITIZED source-only receipt. Never claim that a mutation
+  // response proves persistence, WAN reachability, TLS or finality.
   return Object.freeze({
-    exactCustomNetworkVerified:true,peerKeyMatchesOriginalGH:true,
+    exactCustomNetworkVerified:true,
+    originalGHWireGuardPublicKeyInputValidated:true,
+    gatewayWireGuardPublicKeyShapeVerified:true,
+    gatewayPublicKeyDistinctFromGHClient:true,
     originEndpointDNSObserved:true,privateIPv6Observed:true,
+    peerReadbackVerified:false,
     peerRevokedVerified:false,actualTunnelVerified:false,
     directTLSVerified:false,mainnetAuthorized:false
+  });
+}
+// Local GH client-side construction ONLY. Caller MUST independently
+// authenticate provider and verify original client key/name/network in a
+// distinct complete provider inventory before activating a real tunnel.
+// No private key, arbitrary public route, DNS server, org ID or raw provider
+// response is ever placed in this result.
+export function exactPrivatePeerClientWireGuardParameters(plan,originalGHClientPublicKey,packet) {
+  const {peer,parsedIPv6}=checkedPeerReceipt(plan,originalGHClientPublicKey,packet);
+  return Object.freeze({
+    clientAssignedIPv6:parsedIPv6.join(':')+'/120',
+    gatewayWireGuardPublicKey:peer.pubkey,
+    gatewayEndpoint:peer.endpointip+':51820',
+    allowedIPs:parsedIPv6.slice(0,3).join(':')+'::/48',
+    originalGHClientPublicKeyInputValidated:true,
+    serverKeyFromMutationReceiptOnly:true,
+    independentPeerReadbackVerified:false,
+    sourceOnly:true,mainnetAuthorized:false
   });
 }
 
