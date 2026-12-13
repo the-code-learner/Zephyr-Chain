@@ -33,7 +33,20 @@ status="$(curl --proto '=https' --max-time 42 -sS -X POST \
 unset jwt
 if [[ "$status" != 200 ]]; then
   reason="$(jq -r '.state // "UNCLASSIFIED"' "$tmp/response.json" 2>/dev/null || echo "UNCLASSIFIED")"
-  echo "Zephyr V3 isolated Fly $action failed closed: HTTP $status; reason $reason" >&2
+  # Only original-code diagnostic enum and HTTP status: NEVER print raw
+  # provider response, network names, Fly app/org names, JWT or any secret.
+  safe_get_class="$(jq -r '
+    .app_readback_failure_class as $v |
+    if ($v|type)=="string" and
+       (["GET_HTTP_UNVERIFIED","GET_EXACT_APP_NAME_UNVERIFIED",
+         "GET_EXPLICIT_WRONG_6PN","GET_ORGANIZATION_SLUG_UNVERIFIED"]|index($v))!=null
+    then $v else "UNCLASSIFIED" end' "$tmp/response.json" 2>/dev/null || echo "UNCLASSIFIED")"
+  safe_get_http="$(jq -r '
+    if (.app_get_http_status|type)=="number" and
+       .app_get_http_status>=200 and .app_get_http_status<=599
+    then (.app_get_http_status|tostring) else "null" end'
+    "$tmp/response.json" 2>/dev/null || echo "null")"
+  echo "Zephyr V3 isolated Fly $action failed closed: HTTP $status; reason $reason; app_get_class=$safe_get_class; app_get_http=$safe_get_http" >&2
   exit 1
 fi
 jq -e --arg action "$action" '
