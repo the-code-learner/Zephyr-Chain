@@ -61,6 +61,11 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -v -count=2 ./pqwire -run '^TestV3LocalWALRejectsDisconnectedTrustedHeightAncestry$' -timeout=4m
+      - name: Refuse orphaned, replaced, symlinked and hardlinked WAL during original-key signing
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go test -race -v -count=2 ./pqwire -run '^TestV3LocalWALRejectsLiveJournalPathAndInodeSubstitution$' -timeout=4m
       - name: Lost acknowledgment burns same round and refuses retransmitted genuine ML-DSA vote
         working-directory: v3/pq-go127
         run: |
