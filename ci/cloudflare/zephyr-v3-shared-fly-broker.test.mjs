@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
-import {appName,machinePayload} from './zephyr-v3-fly-controller.mjs';
+import {appName,machinePayload,exactRunPrivateNetwork} from './zephyr-v3-fly-controller.mjs';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const pair=generateKeyPairSync('rsa',{modulusLength:2048});
 const pub=pair.publicKey.export({format:'jwk'});
@@ -93,7 +93,8 @@ test('existing secret stays only in Postmaster; V3 capability is run-bound',asyn
 });
 test('exact source-only V3 Fly actions forward to existing credential without leaking token',async()=>{
  const b=backend(),env={FLY_READONLY_TOKEN:token},name=appName({run:c.run_id},nonce);
- const command={...context,method:'POST',path:'',body:{name,org_slug:'personal'}};
+ const network=exactRunPrivateNetwork({sha,run:c.run_id,attempt:c.run_attempt},nonce);
+ const command={...context,method:'POST',path:'',body:{name,org_slug:'personal',network}};
  const a=await handleZephyrV3FlyBroker(request('execute',command),env,{fetcher:b.fetcher});
  assert.equal(a.status,200);
  let p=await a.json();
@@ -120,11 +121,19 @@ test('exact source-only V3 Fly actions forward to existing credential without le
  assert.equal((await absent.json()).fly_http_status,404);
  assert.equal(b.calls.length,5);
  assert.equal(b.calls[0].headers.Authorization,token);
+ assert.deepEqual(b.calls[0].data,{name,org_slug:'personal',network});
+ assert.notEqual(b.calls[0].data.network,'default');
 });
 test('forged app, V2 app, arbitrary API, changed VM image/command/public service all fail closed',async()=>{
  const b=backend(),env={FLY_READONLY_TOKEN:token},name=appName({run:c.run_id},nonce);
  const vm=machinePayload(sha);
+ const isolated=exactRunPrivateNetwork({sha,run:c.run_id,attempt:c.run_attempt},nonce);
  const forbidden=[
+  {...context,method:'POST',path:'',body:{name,org_slug:'personal'}},
+  {...context,method:'POST',path:'',body:{name,org_slug:'personal',network:'default'}},
+  {...context,method:'POST',path:'',body:{name,org_slug:'personal',network:'cortex-production'}},
+  {...context,method:'POST',path:'',body:{name,org_slug:'personal',network:isolated+'-wrong'}},
+  {...context,method:'POST',path:'',body:{name,org_slug:'personal',network:isolated,extra:'x'}},
   {...context,method:'POST',path:'',body:{name:'cortex-production',org_slug:'personal'}},
   {...context,method:'POST',path:'',body:{name:'zephyr-v2-mixed-123456',org_slug:'personal'}},
   {...context,method:'DELETE',path:'/cortex-app?force=true',body:null},
