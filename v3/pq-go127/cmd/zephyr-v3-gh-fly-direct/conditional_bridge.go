@@ -1,10 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"io"
-	"bytes"
 	"os"
 
 	"github.com/zephyr-chain/zephyr-chain/v3/pq-go127/pqwire"
