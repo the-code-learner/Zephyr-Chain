@@ -19,6 +19,19 @@ import (
 // All processes share ONE ephemeral GitHub Actions runner. This is
 // NOT an independently operated network or production BFT finality.
 func TestV3FourHybridPIDsVerifyExecutedProposalAndFenceTwoHeights(t *testing.T) {
+	runV3FourHybridPIDsVerifiedTwoHeights(t, nil)
+}
+
+// An optional Linux-only adversarial hook can interrupt the same genuine
+// three surviving original ML-DSA PIDs after signed/executed proposal
+// admission, and return already signed PREVOTEs to be reused in the real
+// 3/4 QC when the exact original stopped process rejoins. Production is
+// NOT authorized by this source-only research harness.
+func runV3FourHybridPIDsVerifiedTwoHeights(
+	t *testing.T,
+	quorumLoss func(*testing.T, []hybridQuorumProcess, []pqwire.Validator,
+		pqwire.ExperimentalProposedCandidate) []pqwire.Evidence,
+) {
 	var children [4]hybridQuorumProcess
 	var roster [4]pqwire.Validator
 	pids := make(map[int]bool)
@@ -207,8 +220,12 @@ func TestV3FourHybridPIDsVerifyExecutedProposalAndFenceTwoHeights(t *testing.T) 
 		t.Fatal("verified signer accepted PRECOMMIT without genuine PREVOTE quorum")
 	}
 
-	phase1 := hybridVerifiedGatherQuorums(
-		t, children[:3], roster[:], candidate1,
+	var receivedBeforeRejoin []pqwire.Evidence
+	if quorumLoss != nil {
+		receivedBeforeRejoin = quorumLoss(t, children[:3], roster[:], candidate1)
+	}
+	phase1 := hybridVerifiedGatherQuorumsWithInitialPrevotes(
+		t, children[:3], roster[:], candidate1, receivedBeforeRejoin,
 	)
 	tip1, target1 := hybridVerifiedTip(t, parent, h1)
 	proof1 := pqwire.ExperimentalFencedHeightEvidence{
@@ -494,13 +511,43 @@ func hybridVerifiedGatherQuorums(
 	candidate pqwire.ExperimentalProposedCandidate,
 ) pqwire.ExperimentalTwoPhaseCommit {
 	t.Helper()
+	return hybridVerifiedGatherQuorumsWithInitialPrevotes(t, alive, roster, candidate, nil)
+}
+
+// Preserve the exact already signed PREVOTEs collected from two genuine
+// network signers during a 2/4 outage. A retry of their reservation would
+// itself be equivocation/refused, so never synthesize replacement votes.
+func hybridVerifiedGatherQuorumsWithInitialPrevotes(
+	t *testing.T, alive []hybridQuorumProcess,
+	roster []pqwire.Validator,
+	candidate pqwire.ExperimentalProposedCandidate,
+	initial []pqwire.Evidence,
+) pqwire.ExperimentalTwoPhaseCommit {
+	t.Helper()
 	h := candidate.Header
 	target, err := h.Commitment()
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(initial) > len(alive) {
+		t.Fatal("more pre-existing original votes than authenticated signer PIDs")
+	}
 	prevotes := make([]pqwire.Evidence, 0, len(alive))
-	for _, child := range alive {
+	for i, child := range alive {
+		if i < len(initial) {
+			e := initial[i]
+			if !bytes.Equal(e.PublicKey, child.id.PublicKey) ||
+				e.Purpose != pqwire.PurposePrevote ||
+				e.Network != h.Network || e.Epoch != h.Epoch ||
+				e.Height != h.Height || e.Round != candidate.Proposal.Round ||
+				e.Target != target ||
+				e.VerifyCryptographic(h.Network, h.Epoch, pqwire.PurposePrevote) != nil {
+				t.Fatalf("replayed, forged or stale outage PREVOTE from original PID %d",
+					child.id.PID)
+			}
+			prevotes = append(prevotes, e)
+			continue
+		}
 		status, raw := hybridQuorumPost(
 			t, child, "/verified/prevote",
 			hybridVerifiedPhaseRequest{Candidate: candidate},
