@@ -279,3 +279,61 @@ start that ran and then failed must still trigger bounded exact-app
 delete/HTTP404 reconciliation. This prevents a false incident and
 unnecessary Fly cleanup requests on an intentionally blocked run, while
 preserving fail-closed cleanup after any ambiguous provider mutation.
+
+## 13 December 2026: alternate actual two-provider transport — FREE Fly shared IPv4 with nested TLS
+
+**This section supersedes the older dedicated-IPv4 raw passthrough attempt for
+the opt-in `v3-gh-fly-direct.yml` workflow.** Dedicated IPv4 GraphQL
+allocation never produced an externally verified GH-Fly application session.
+The original GH→Fly *source smoke* on
+[run 49128754776](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49128754776)
+did launch original Go1.27.4 source on a real Fly VM, verify exit 0 and
+provider HTTP404 cleanup, but did not carry signed bytes across the WAN.
+The direct data-plane remains a separate release gate.
+
+Fly officially documents
+[shared IPv4 via GraphQL `type: shared_v4`](https://fly.io/docs/machines/api/)
+with exact response `allocateIpAddress { app { sharedIpAddress } }`,
+and a [TLS service handler for shared IPv4](https://fly.io/docs/networking/services/).
+This path intentionally uses a **Fly Proxy outer TLS-terminating hop**;
+a bare one-layer Fly edge TLS connection is NOT end-to-end authentication
+of a Zephyr validator. Therefore the original GH peer immediately
+starts a **SECOND, independent TLS 1.3 handshake INSIDE the already
+encrypted outer Fly Proxy connection**. It strictly pins its own
+GH-generated short-lived Ed25519 research-only x509 test certificate
+for the original Fly Go process, ALPN and TLS 1.3
+`X25519MLKEM768` only. Both real Go processes exchange FIPS 204
+ML-DSA-65 PREVOTE/WITNESS over this inner session with the original
+source SHA/run/attempt, fresh nonce, *inner TLS exporter*, and distinct
+signing purposes. Outer Fly TLS must also be TLS1.3
+`X25519MLKEM768` and independently validate the
+`<original-zephyr-app>.fly.dev` public CA chain and hostname. It is
+not the application's signing identity.
+
+Fly Proxy does not parse the inner TLS data: the immutable and only
+`services` port is 443 with `handlers: ['tls']`, private app port
+8080 receives opaque **inner** encrypted records. Broker sends one
+fixed, source-scoped `shared_v4` GraphQL request only, after verified
+whole-personal-org 6PN membership and before creating one Fly Machine.
+A provider failure, unexpected `ipAddress` dedicated-v4 payload, raw
+GraphQL errors or invalid non-public `sharedIpAddress` must block
+VM creation and cause verified Fly app removal. No generic GraphQL,
+unrelated CORTEX app, foreign network, token or dedicated public address
+is exposed. All admin calls still use GitHub OIDC→isolated V3
+Cloudflare→unchanged single-secret private broker. Cloudflare does NOT
+relay signed application data.
+
+The CI report must distinguish **FlyProxyOuterTLSUsed=true**,
+**FlySharedIPv4Used=true**, **OuterTLS13HybridWebPKIVerified=true**,
+**InnerEndToEndHybridTLSVerified=true**,
+**RealCrossProviderApplicationExchange=true** and
+**DirectGHFlyTCP=false**: there is a real two-provider app exchange
+when all these pass, but **NOT direct raw TCP, a WireGuard tunnel,
+PQ public WebPKI, persistent validator custody, independent operators
+or executable multi-host BFT finality**. Source-only one height
+PREVOTE/WITNESS is not a PRECOMMIT QC. Mainnet remains NO-GO.
+
+This is a provider-agnostic **two-layer authenticated transport
+experiment**: production V3 nodes/wallets MUST NOT depend on Fly,
+Cloudflare, the lab x509 pin or shared IPv4. The eventual native
+6PN WireGuard alternative remains an independent research gate.
