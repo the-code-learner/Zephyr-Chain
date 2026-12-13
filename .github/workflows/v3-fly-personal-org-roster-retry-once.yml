@@ -1,0 +1,55 @@
+# One-time original GH hosted runner -> Fly provider diagnostic.
+# V3 controller logs ONLY exact-authored failure enum, NEVER raw provider
+# app, network, token or org. Owns only the source-scoped Fly app; cleanup 404.
+name: V3 Fly authoritative personal org roster real GH to Fly one-shot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v3-fly-personal-org-roster-retry-once.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-fly-personal-org-roster-one-time-20261213
+  cancel-in-progress: false
+
+jobs:
+  dispatch-original-v3-only-live-source:
+    if: github.repository == 'the-code-learner/Zephyr-Chain' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require exact current main and signed original Fly source workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'the-code-learner/Zephyr-Chain'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_EVENT_NAME" = push
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -f .github/workflows/v3-fly-machine-source.yml
+          grep -q '^  workflow_dispatch:' .github/workflows/v3-fly-machine-source.yml
+          grep -q 'Always reconcile/delete exact-owned Fly app' .github/workflows/v3-fly-machine-source.yml
+          grep -q 'independently authenticated' ci/cloudflare/zephyr-v3-fly-controller.mjs
+          grep -q 'GET_ORGANIZATION_SLUG_UNVERIFIED' scripts/v3-gh-fly-controller.sh
+          echo 'PASS: original GitHub source signed OIDC, finite Fly readback diagnostics and mandatory app cleanup.'
+      - name: Dispatch exactly one original protected main source job using GitHub API token only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api -X POST -H 'Accept: application/vnd.github+json' \
+            'repos/the-code-learner/Zephyr-Chain/actions/workflows/v3-fly-machine-source.yml/dispatches' \
+            -f ref=main -f 'inputs[launch_fly]=true' > /dev/null
+          echo 'DISPATCHED: GH OIDC to real Fly; exact-app GET optional org field must be independently proven by full personal-org app+peer roster before paid Machine.'
+          echo 'MAINNET NO-GO: signed direct GH-Fly application network and independent validators NOT proven by source-only dispatch.'
