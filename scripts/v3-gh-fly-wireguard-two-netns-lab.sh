@@ -266,38 +266,26 @@ sudo -n ip netns exec "$nsB" wg show wg0 public-key | cmp -s - "$tmp/b.pub"
    -z "$(sudo -n ip -n "$nsB" route show default)" ]] || {
   echo 'NO-GO: original local private keys or isolated routing changed on recovery' >&2; exit 1;
 }
-# A and B now exercise the real application's STRICT hybrid TLS and
-# independently generated ML-DSA-65 signatures above the SAME recovered
-# kernel WireGuard endpoints. No new tunnel, routing or peer keys.
+# Real original V3 strict crypto is now exercised over the SAME
+# recovered WireGuard keys (single GitHub VM; no Fly resources).
 [[ "${GITHUB_REPOSITORY:-}" == 'the-code-learner/Zephyr-Chain' &&
    "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ &&
    "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,17}$ &&
    "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,17}$ ]] || {
-  echo 'NO-GO: original source/run identity missing for V3 encrypted transcript' >&2
-  exit 1
+  echo 'NO-GO: original source/run identity missing for V3 encrypted transcript' >&2; exit 1;
 }
 test_binary="$RUNNER_TEMP/zephyr-v3-netns-live.test"
-[[ -f "$test_binary" && ! -L "$test_binary" && -x "$test_binary" ]] || {
-  echo 'NO-GO: original Go1.27 V3 test executable missing' >&2
-  exit 1
+[[ -f "$test_binary" && ! -L "$test_binary" && -x "$test_binary" &&
+   ! -e "$tmp/tls-cert.pem" ]] || {
+  echo 'NO-GO: original Go1.27 V3 test executable missing or stale TLS pin' >&2; exit 1;
 }
-test ! -e "$tmp/tls-cert.pem" || exit 1
-# Original isolated B process owns the short-lived TLS TEST private key
-# solely in memory. A sees only the 0600 public certificate pinned from
-# the same GH VM test directory; neither process logs its signing seeds.
 sudo -n ip netns exec "$nsB" env \
   GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
   GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_SHA="$GITHUB_SHA" \
   GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
   RUNNER_TEMP="$RUNNER_TEMP" ZEPHYR_V3_NETNS_LAB_ROLE=server \
   ZEPHYR_V3_NETNS_CERT_PATH="$tmp/tls-cert.pem" \
-  "$test_binary" -test.run '^TestV3ActualKernelWireGuardHybridMLDSANetns
-echo 'PASS: live inner TCP server became unreachable during underlay partition and accepted genuine fresh TCP after the same WireGuard peer keys recovered.'
-echo 'PASS: both original WireGuard kernel peer keys persisted and four encrypted RX/TX counters strictly increased across recovery.'
-echo 'PASS: keys stayed distinct and runner-local; all UDP sockets and test addresses/routes were confined to isolated network namespaces.'
-echo 'UNPROVEN: cross-host partitions, Fly WG peers, GH-Fly UDP, independent operator custody, live BFT PRECOMMIT/finality or PQ public WebPKI.'
-echo 'MAINNET: NO-GO'
- \
+  "$test_binary" -test.run '^TestV3ActualKernelWireGuardHybridMLDSANetns$' \
   -test.timeout=25s -test.v > "$tmp/tls-server.log" 2>&1 &
 serverPID=$!
 for ((ready=0; ready<60; ready++)); do
@@ -306,13 +294,12 @@ for ((ready=0; ready<60; ready++)); do
 done
 sudo -n test -s "$tmp/tls-cert.pem" &&
   [[ "$(sudo -n stat -c '%a' "$tmp/tls-cert.pem")" == 600 ]] || {
-  echo 'NO-GO: original B test-only TLS certificate pin absent or unsafe' >&2
-  exit 1
+  echo 'NO-GO: original B test-only TLS certificate pin absent or unsafe' >&2; exit 1;
 }
+# The ONLY route for the fixed inner IPv6 endpoint must be the original wg0.
 sudo -n ip -n "$nsA" -6 route get fdaa:4321:0:1::2 |
   grep -Eq 'dev wg0( |$)' || {
-  echo 'NO-GO: V3 hybrid app transcript could bypass original kernel WG' >&2
-  exit 1
+  echo 'NO-GO: V3 hybrid app transcript could bypass original kernel WG' >&2; exit 1;
 }
 sudo -n ip netns exec "$nsA" env \
   GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
@@ -320,13 +307,7 @@ sudo -n ip netns exec "$nsA" env \
   GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
   RUNNER_TEMP="$RUNNER_TEMP" ZEPHYR_V3_NETNS_LAB_ROLE=client \
   ZEPHYR_V3_NETNS_CERT_PATH="$tmp/tls-cert.pem" \
-  "$test_binary" -test.run '^TestV3ActualKernelWireGuardHybridMLDSANetns
-echo 'PASS: live inner TCP server became unreachable during underlay partition and accepted genuine fresh TCP after the same WireGuard peer keys recovered.'
-echo 'PASS: both original WireGuard kernel peer keys persisted and four encrypted RX/TX counters strictly increased across recovery.'
-echo 'PASS: keys stayed distinct and runner-local; all UDP sockets and test addresses/routes were confined to isolated network namespaces.'
-echo 'UNPROVEN: cross-host partition/restart, Fly peer permission/creation/teardown, GH-Fly UDP, globally fenced signer custody, hybrid TLS, ML-DSA-65 signer identity or BFT finality.'
-echo 'MAINNET: NO-GO'
- \
+  "$test_binary" -test.run '^TestV3ActualKernelWireGuardHybridMLDSANetns$' \
   -test.timeout=25s -test.v || {
   echo 'NO-GO: original netns A mutual ML-DSA/hybrid TLS session failed' >&2; exit 1;
 }
@@ -337,23 +318,24 @@ serverPID=""
 grep -q 'PASS: namespace B generated independent ephemeral software keys' "$tmp/tls-server.log" || {
   echo 'NO-GO: original B ML-DSA/strict TLS verification proof absent' >&2; exit 1;
 }
+# New encrypted bytes must cross both WireGuard peers for the V3 transcript.
 read -r _ rxATLS txATLS <<< "$(sudo -n ip netns exec "$nsA" wg show wg0 transfer)"
 read -r _ rxBTLS txBTLS <<< "$(sudo -n ip netns exec "$nsB" wg show wg0 transfer)"
 (( rxATLS > rxAAfter && txATLS > txAAfter &&
    rxBTLS > rxBAfter && txBTLS > txBAfter )) || {
-  echo 'NO-GO: V3 TLS/ML-DSA exchange did not increase both actual kernel WireGuard encrypted counters' >&2; exit 1;
+  echo 'NO-GO: V3 crypto exchange did not increase both kernel WG encrypted byte counters' >&2; exit 1;
 }
 sudo -n ip netns exec "$nsA" wg show wg0 public-key | cmp -s - "$tmp/a.pub"
 sudo -n ip netns exec "$nsB" wg show wg0 public-key | cmp -s - "$tmp/b.pub"
 [[ -z "$(sudo -n ip -n "$nsA" route show default)" &&
    -z "$(sudo -n ip -n "$nsB" route show default)" ]] || {
-  echo 'NO-GO: original netns route isolation lost during hybrid crypto session' >&2; exit 1;
+  echo 'NO-GO: original netns route isolation lost during V3 crypto session' >&2; exit 1;
 }
-echo 'PASS: distinct original OS processes exchanged real TLS1.3/X25519MLKEM768 + bilateral exporter-bound ML-DSA-65 over unchanged kernel WireGuard peers with new encrypted bidirectional traffic.'
+echo 'PASS: isolated original OS processes exchanged real TLS1.3/X25519MLKEM768 + bilateral exporter-bound ML-DSA-65 over unchanged kernel WireGuard peers with new encrypted bidirectional traffic.'
 verified=1
 echo 'PASS: original GitHub runner made TWO genuine WireGuard kernel handshakes and authenticated bidirectional TCP over a tunnel between isolated Linux network namespaces.'
 echo 'PASS: live inner TCP server became unreachable during underlay partition and accepted genuine fresh TCP after the same WireGuard peer keys recovered.'
 echo 'PASS: both original WireGuard kernel peer keys persisted and four encrypted RX/TX counters strictly increased across recovery.'
 echo 'PASS: keys stayed distinct and runner-local; all UDP sockets and test addresses/routes were confined to isolated network namespaces.'
-echo 'UNPROVEN: cross-host partition/restart, Fly peer permission/creation/teardown, GH-Fly UDP, globally fenced signer custody, hybrid TLS, ML-DSA-65 signer identity or BFT finality.'
+echo 'UNPROVEN: cross-host partitions, Fly WG peers, GH-Fly UDP, independent operator custody, live BFT PRECOMMIT/finality or PQ public WebPKI.'
 echo 'MAINNET: NO-GO'
