@@ -7,7 +7,7 @@ on:
       - 'ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
       - '.github/workflows/v3-fly-wg-peer-lease-source.yml'
-      - 'docs/v3-gh-fly-wireguard-research.md'
+      - 'docs/v3-gh-fly-6pn-peer-lease.md'
   push:
     branches: [main]
     paths:
@@ -38,6 +38,7 @@ jobs:
           set -euo pipefail
           test -f ci/cloudflare/zephyr-v3-fly-d1.sql
           test -f ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql
+          test -f docs/v3-gh-fly-6pn-peer-lease.md
           ! grep -Eiq 'FLY_API_TOKEN|FLY_READONLY_TOKEN|https?://|wrangler d1 execute|cloudflare.request|flyctl' \
             ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql \
             ci/cloudflare/test_zephyr_v3_wg_peer_lease.py
