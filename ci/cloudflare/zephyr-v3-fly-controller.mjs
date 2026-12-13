@@ -96,6 +96,23 @@ async function authenticate(header,fetcher,now){
 function appName(c,nonce){
   return 'zephyr-v3-fly-'+c.run.slice(-10)+'-'+nonce.slice(0,8);
 }
+// Bind an ORIGINAL app creation to an explicit per-GitHub-run private Fly 6PN.
+// No Fly app, even a source-only one, may silently join the default personal
+// organization network (which may contain unrelated CORTEX applications).
+// Keep existing historical appName() for D1 cleanup compatibility.
+function exactRunPrivateNetwork(c,nonce){
+  if(!c||!SHA.test(c.sha)||!NUM.test(String(c.run))||
+     !NUM.test(String(c.attempt))||!NONCE.test(nonce))
+    throw Error('V3_6PN_NO_GO_BAD_ORIGINAL_RUN_SCOPE');
+  const scope=[
+    c.sha.slice(0,12),String(c.run).slice(-10),
+    String(c.attempt).slice(-6),nonce.slice(0,16)
+  ].join('-');
+  const network='zephyr-v3-6pn-'+scope;
+  if(network.length>63||!/^[a-z][a-z0-9-]*$/.test(network))
+    throw Error('V3_6PN_NO_GO_BAD_EXACT_PRIVATE_NETWORK');
+  return network;
+}
 function inputAllowed(o,c){
   if(!o||typeof o!=='object'||Array.isArray(o)||
      o.sourceSHA!==c.sha||o.runID!==c.run||o.runAttempt!==c.attempt||
@@ -288,10 +305,12 @@ async function checkSharedBrokerCapability(env,authorization,c,o){
        (c.direct===true&&capability?.v3_direct_tcp_lab!==true)||
        capability?.sourceSHA!==c.sha||capability?.runID!==c.run||
        capability?.runAttempt!==c.attempt||capability?.fly_api_proxy_ready!==true||
+       capability?.fly_6pn_source_contract_v1_ready!==true||
        capability?.mainnetAuthorized!==false)
       return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_INVALID_RESPONSE');
     return reply(200,'ZEPHYR_V3_FLY_SHARED_BROKER_CAPABILITY_VERIFIED',
-      {shared_fly_broker_v3_verified:true,fly_machine_launched:false});
+      {shared_fly_broker_v3_verified:true,fly_6pn_source_contract_v1_ready:true,
+       fly_machine_launched:false});
 }
 // No D1 state or mutating Fly action: the protected push workflow asks for
 // only one scoped, read-only GraphQL organisation plan flag. No org ID,
@@ -314,11 +333,13 @@ async function checkNetworkReadOnlyCapability(env,authorization,c,o){
   if(p?.kind!=='zephyr-v3-fly-6pn-org-readonly-v1'||
      p.sourceSHA!==c.sha||p.runID!==c.run||
      p.runAttempt!==c.attempt||typeof p.fly_paid_plan_flag!=='boolean'||
+     p.fly_6pn_app_inventory_shape_verified!==true||
      p.mainnetAuthorized!==false||p.executedBFTFinalityVerified!==false||
      p.fly_resources_created!==false)
     return reply(503,'ZEPHYR_V3_FLY_6PN_PROVIDER_READ_UNVERIFIED');
   return reply(200,'ZEPHYR_V3_FLY_6PN_ORG_READ_ONLY_VERIFIED',{
     fly_paid_plan_flag:p.fly_paid_plan_flag,
+    fly_6pn_app_inventory_shape_verified:true,
     fly_account_is_in_trial_verified:false,
     fly_dedicated_ipv4_permission_verified:false,
     custom_6pn_permission_verified:false,
@@ -385,12 +406,30 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
           "INSERT INTO zephyr_v3_fly_jobs (id,source_sha,run_id,attempt,nonce,app_name,state,created_ms,deadline_ms) VALUES (?,?,?,?,?,?,'CREATING_APP',?,?)")
           .bind(id,c.sha,c.run,c.attempt,o.nonce,name,now,limit).run();
       }catch{return reply(409,'ZEPHYR_V3_FLY_ALREADY_CLAIMED_OR_ACTIVE');}
-      const created=await fly(env,request.headers.get('authorization'),c,o.nonce,'POST','',{name,org_slug:'personal'},options);
+      const created=await fly(env,request.headers.get('authorization'),c,o.nonce,'POST','',
+        {name,org_slug:'personal',network:exactRunPrivateNetwork(c,o.nonce)},options);
       if(created.status!==201){
         await patch(env,id,{state:'CREATE_APP_UNCERTAIN',create_app_http:created.status,checked_ms:now});
         return reply(503,'ZEPHYR_V3_FLY_APP_CREATE_NOT_PROVEN');
       }
       await patch(env,id,{state:'APP_CREATED',create_app_http:201,checked_ms:now});
+      // Trust the *provider's actual saved network membership*, not only the
+      // request body which an API version might ignore or normalize.
+      // No IP allocation or Machine may follow an ambiguous 6PN response.
+      // GET is exact-app-only, independently OIDC-validated by the broker;
+      // its scrubbed response contains only name, network and org slug.
+      const observed=await fly(env,request.headers.get('authorization'),c,o.nonce,
+        'GET','/'+name,undefined,options);
+      const network=exactRunPrivateNetwork(c,o.nonce);
+      if(observed.status!==200||observed.json?.name!==name||
+         observed.json?.network!==network||
+         observed.json?.organization_slug!=='personal'){
+        const cleanup=await clean(env,await row(env,id),request.headers.get('authorization'),c,now,options);
+        return reply(503,'ZEPHYR_V3_FLY_APP_6PN_PROVIDER_READBACK_UNVERIFIED',{
+          app_cleanup_http_404_verified:cleanup.status===200,
+          fly_machine_launched:false
+        });
+      }
       if(c.direct===true){
         // A public Fly Machine address is NOT automatically allocated by
         // Machines API. Raw TCP on 443 requires a dedicated IPv4, not the
@@ -496,4 +535,4 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
   }catch{return reply(503,'ZEPHYR_V3_FLY_PROVIDER_OR_DB_UNCERTAIN');}
 }
 export default {fetch:handle};
-export {handle,claimsAllowed,machinePayload,directMachinePayload,appName,exitCode};
+export {handle,claimsAllowed,machinePayload,directMachinePayload,appName,exactRunPrivateNetwork,exitCode};

@@ -263,3 +263,120 @@ validators, nonrollbackable global signer custody and public PQ HTTPS
 release gates remain open.
 
 **V3 future-only; CORTEX unchanged; MAINNET NO-GO.**
+
+### 13 December 2026 — fixed Fly Machines REST 6PN inventory, read-only OIDC proposal
+
+The `v3-fly-6pn-readonly.yml` protected-main OIDC route also requires a
+**second, fixed read-only** request inside the same private Postmaster broker:
+`GET https://api.machines.dev/v1/apps?org_slug=personal`. The original
+signed GitHub worker identity still cannot invoke `start`, `execute`,
+`cleanup`, or any arbitrary Fly REST/GraphQL query. This does not
+introduce a Fly credential in GitHub or the public controller.
+
+The broker validates an exact bounded `total_apps` count and matching
+complete `apps[]`, unique strictly bounded app names and a syntactically
+valid **network on every app**, including unrelated apps. Missing or
+contradictory network membership fails closed. It exposes **only**
+`fly_6pn_app_inventory_shape_verified:true` if the complete response is
+well-formed: never counts, names, private network IDs, private addresses,
+CORTEX inventory, Fly raw errors or access tokens. The controller and
+original GitHub CI independently require that boolean, also requiring
+the original fixed `personal.paidPlan` result.
+
+This is evidence that the authorized Fly token can *read the currently
+reported REST inventory shape*; it **does not** authenticate a globally
+linearizable point-in-time organization snapshot, confer create/peer
+permissions, or prove that any custom 6PN currently exists. A separately
+source/nonce-bound before-and-after inventory remains required for any
+future mutating experiment. Production V3-only, MAINNET NO-GO.
+
+### 13 December 2026 — source-only legacy Fly create path now uses explicit per-run 6PN
+
+Previously, the isolated V3 controller's historical `start` used
+`{name,org_slug:'personal'}` to create the app. That omission implicitly
+joins the Fly organization default 6PN, potentially co-resident with
+unrelated CORTEX applications. **No further manual V3 source/direct Fly
+launch is authorized using this old constructor.**
+
+This source change makes *every future* original OIDC-bound V3 controller
+app creation construct `{name,org_slug:'personal',network:<exact-network>}`.
+The private broker independently recomputes the original network from the
+original authenticated source SHA (first 12 hex), run ID (last 10 digits),
+run attempt (last 6 digits), and the ephemeral 128-bit nonce's first
+16 hex digits. It denies missing `network`, organization default,
+CORTEX/foreign names, duplicated/extra keys and any changed run scope,
+while preserving the historical `appName()` format solely for existing
+D1 cleanup references. All raw provider responses remain private.
+
+This is **only a source patch and regression proof**; the live deployed
+Workers have not been changed. A caller-visible custom network string is
+not proof of authorization or exclusive 6PN membership; independent
+provider BEFORE/AFTER inventory, original GitHub WireGuard peer and key
+revocation proofs, real V3 PQ peer handshake and BFT consensus are still
+mandatory. PR #366's read-only REST snapshot is not the same as a
+synchronized mutating-run inventory. MAINNET NO-GO.
+
+### 13 December 2026 — provider exact-app 6PN read-back gate before resources
+
+A provider accepting `POST /v1/apps` with an explicit `network` string does
+**not** by itself prove it actually assigned the app to that private
+network. To avoid a false positive, the controller now requires one
+authenticated, exact owned-app `GET /v1/apps/<owned-app>` **immediately
+after** API 201, before any Machine or GraphQL dedicated-IP operation.
+The private Postmaster broker emits only a bounded `name`, `network`,
+and organization slug (never the raw app, foreign inventory, token,
+IP or provider text). The controller requires exact app name and
+original source/run/attempt/nonce 6PN name, plus the expected personal
+organization slug; any non-200, omitted, malformed, contradictory or
+unrecognized organization response deletes the original owned app and
+requires independent HTTP404 cleanup. A cleanup failure remains NO-GO;
+the original run may not be retried under uncertain state.
+
+**Provider documentation conflict:** the newer Fly Machines API
+OpenAPI `CreateAppRequest` lists `name`; some older narrative guides
+still show `app_name`. The app creation in this source therefore
+continues the previously live-verified REST `name` request and never
+performs a paid automatic fallback mutation. Relevant sources:
+- https://machines-api-spec.fly.dev/models
+- https://fly.io/docs/machines/api/apps-resource/
+- https://fly.io/changelog/machines-api-pagination/ (opt-in pagination,
+  not requested by the fixed org read-only inventory)
+- https://fly.io/docs/networking/custom-private-networks/
+
+The `personal` alias might be normalized to a canonical organization
+slug in real REST GET responses; if this happens the current gate
+**fails closed and cleans the test app**, pending explicit source-bound
+provider ownership verification. Source CI and mock receipts do not
+prove provider admission, a real WireGuard tunnel or mainnet finality.
+
+
+### 13 December 2026 — runtime capability attestation for the protected Fly launch fence
+
+The source-only private Postmaster broker can now advertise
+`fly_6pn_source_contract_v1_ready:true` **only** after a local
+zero-provider-call self-check exercises its compiled exact-original-run
+`allowedCommand()` predicate: the precise source/run/attempt/nonce
+`{name,org_slug,network}` must be allowed, while the same create
+request without `network` or with `network:"default"` must be denied.
+The broker's exact owned-app provider GET sanitizer must return only
+`{name,network,organization_slug}` and must remove unrelated fields.
+Any malformed scope, exception or different behavior reports false.
+
+The isolated Zephyr controller independently binds the private
+capability's OIDC-validated source/run/attempt to the request and
+requires the new boolean to be **exactly true**, before it reports its
+own `backend-capability` as ready. It fails closed on missing, null,
+false, mismatched source or unexpected provider/broker behavior.
+This bit makes the future protected-main manual `launch_fly` release
+fence enforceable without copying Fly credentials onto GitHub.
+
+This flag is only evidence that **both deployed source components** have
+the expected local original-run allowlist and sanitization; it is
+**not** an attestation from Fly that its custom 6PN is available,
+exclusive, fully provisioned or bound to real WireGuard peers.
+Actual app creation still requires provider HTTP201, exact saved-network
+GET before any Machine or IPv4, and exact-app HTTP404 teardown.
+Rollout remains prohibited until all original Postmaster/CORTEX modules
+and 23 bindings can be independently preserved and verified. Neither
+a staged controller version, a successful GitHub test, nor a user-paid
+Fly budget sets the deployed flag. Mainnet NO-GO.

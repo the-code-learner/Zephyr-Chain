@@ -11,6 +11,7 @@ const base='https://controller.example/_zephyr/v3/fly/v1/';
 const shared='https://private-broker.invalid/_zephyr/v3/fly/v1/';
 const jwks='https://token.actions.githubusercontent.com/.well-known/jwks';
 const provider='https://api.fly.io/graphql';
+const apps='https://api.machines.dev/v1/apps?org_slug=personal';
 const query='query { organization(slug: "personal") { slug paidPlan } }';
 const sha='a'.repeat(40),nonce='5'.repeat(32),token='FlyV1 fm2_'+'k'.repeat(70);
 const kp=generateKeyPairSync('rsa',{modulusLength:2048});
@@ -36,15 +37,26 @@ function post(path,body=context(),auth=jwt()){
     body:JSON.stringify(body)});
 }
 const json=(o,status=200)=>new Response(JSON.stringify(o),{status,headers:{'content-type':'application/json'}});
-function mock({paidPlan=true,providerResponse=null,providerStatus=200,tokenPresent=true}={}){
+function mock({paidPlan=true,providerResponse=null,providerStatus=200,
+  inventoryResponse=undefined,inventoryStatus=200,tokenPresent=true}={}){
   const calls=[];
   const fly=async(url,opt)=>{
     if(url===jwks)return json({keys:[pub]});
     calls.push({url,method:opt.method,query:opt.body,headers:opt.headers});
-    assert.equal(url,provider);
-    assert.equal(opt.method,'POST');
     assert.equal(opt.redirect,'manual');
     assert.equal(opt.headers.Authorization,token);
+    if(url===apps){
+      assert.equal(opt.method,'GET');
+      assert.equal(opt.body,undefined);
+      assert.equal(opt.headers['Content-Type'],undefined);
+      const body=inventoryResponse===undefined?{total_apps:2,apps:[
+        {name:'unrelated-cortex',network:'default'},
+        {name:'unrelated-service',network:'old-other-network'}
+      ]}:inventoryResponse;
+      return typeof body==='string'?new Response(body,{status:inventoryStatus}):json(body,inventoryStatus);
+    }
+    assert.equal(url,provider);
+    assert.equal(opt.method,'POST');
     assert.equal(opt.headers['Content-Type'],'application/json');
     assert.equal(opt.body,JSON.stringify({query}));
     const body=providerResponse===null?{data:{organization:{slug:'personal',paidPlan}}}:providerResponse;
@@ -69,13 +81,18 @@ test('exact signed protected main push can read ONLY Fly personal paidPlan, neve
     assert.equal(out.state,'ZEPHYR_V3_FLY_6PN_ORG_READ_ONLY_VERIFIED');
     assert.equal(out.fly_paid_plan_flag,plan);
     assert.equal(out.fly_account_is_in_trial_verified,false);
+    assert.equal(out.fly_6pn_app_inventory_shape_verified,true);
     assert.equal(out.fly_dedicated_ipv4_permission_verified,false);
     assert.equal(out.custom_6pn_permission_verified,false);
     assert.equal(out.fly_resources_created,false);
     assert.equal(out.mainnet_authorized,false);
     assert.equal(out.executed_bft_finality_verified,false);
-    assert.deepEqual(x.calls.map(c=>c.method),['POST']);
+    assert.deepEqual(x.calls.map(c=>c.method),['POST','GET']);
     assert.equal(x.calls[0].query,JSON.stringify({query}));
+    assert.equal(x.calls[1].url,apps);
+    assert.equal(x.calls[1].query,undefined);
+    for(const privateField of ['unrelated-cortex','old-other-network','total_apps','FLY_READONLY_TOKEN'])
+      assert.equal(JSON.stringify(out).includes(privateField),false);
     assert.equal(JSON.stringify(out).includes('fm2_'),false);
     assert.equal(JSON.stringify(out).includes('organizationId'),false);
   }
@@ -158,6 +175,50 @@ test('provider refusal, errors, bad org, bad paidPlan and arbitrary response fai
     assert.equal(out.includes('paidPlan'),false);
     assert.equal(x.calls.length,1);
   }
+});
+test('Fly REST app inventory shape must be exact and complete before sanctioned sanitized boolean',async()=>{
+  const base={name:'unrelated-cortex',network:'default'};
+  const foreign={name:'unrelated-other',network:'another-private-network'};
+  const bad=[
+    {total_apps:2,apps:[base]},
+    {total_apps:1,apps:[base,foreign]},
+    {total_apps:2,apps:[base,base]},
+    {total_apps:2,apps:[base,{name:'unrelated-other'}]},
+    {total_apps:2,apps:[base,{name:'unrelated-other',network:null}]},
+    {total_apps:2,apps:[base,{name:'unrelated-other',network:''}]},
+    {total_apps:2,apps:[base,{name:'unrelated-other',network:'other/default'}]},
+    {total_apps:2,apps:[base,{name:'unrelated-other',network:'a'.repeat(64)}]},
+    {total_apps:2,apps:[base,{name:'unrelated-other',network:'CORTEX'}]},
+    {total_apps:2,apps:[base,null]},
+    {total_apps:1,apps:[{name:'not valid',network:'default'}]},
+    {total_apps:0,apps:[base]},
+    {total_apps:-1,apps:[]},
+    {total_apps:1.5,apps:[base]},
+    {total_apps:201,apps:Array.from({length:201},(_,i)=>({name:'n'+i,network:'default'}))},
+    {total_apps:1,apps:[base],page:2},
+    {total_apps:1,apps:[base],errors:[{message:'private'}]},
+    [],null,{},'provider secret billing', 'x'.repeat(66000)
+  ];
+  for(const entry of bad){
+    const x=mock({inventoryResponse:entry});
+    const response=await x.run(post('network-readonly'));
+    assert.equal(response.status,503,JSON.stringify(entry).slice(0,80));
+    assert.deepEqual(x.calls.map(c=>c.method),['POST','GET']);
+    const output=JSON.stringify(await response.json());
+    assert.equal(output.includes('unrelated-cortex'),false);
+    assert.equal(output.includes('provider secret billing'),false);
+    assert.equal(output.includes('fm2_'),false);
+    assert.equal(output.includes('total_apps'),false);
+  }
+  for(const inventoryStatus of [201,301,401,403,404,429,503]){
+    const x=mock({inventoryStatus});
+    assert.equal((await x.run(post('network-readonly'))).status,503);
+    assert.deepEqual(x.calls.map(c=>c.method),['POST','GET']);
+  }
+  const x=mock({inventoryResponse:{total_apps:0,apps:[]}});
+  const result=await x.run(post('network-readonly'));
+  assert.equal(result.status,200);
+  assert.equal((await result.json()).fly_6pn_app_inventory_shape_verified,true);
 });
 test('missing private Fly binding/credential cannot probe provider or return inferred paid flag',async()=>{
   const x=mock({tokenPresent:false});
