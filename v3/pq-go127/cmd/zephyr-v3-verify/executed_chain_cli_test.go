@@ -142,7 +142,7 @@ func testBuildExecutedCLIProof(t *testing.T) testExecutedCLIInput {
 		header := pqwire.ExperimentalBlockHeader{
 			Network: f.network, Epoch: parent.ActiveEpoch, Height: height,
 			ParentHash: parent.BlockHash,
-			StateRoot: stateRoot, TransfersRoot: body,
+			StateRoot:  stateRoot, TransfersRoot: body,
 			RosterRoot: parent.ActiveRosterRoot,
 		}
 		block := testSignExecutedPhaseBlock(t, f, header, transfers)
@@ -157,12 +157,12 @@ func testBuildExecutedCLIProof(t *testing.T) testExecutedCLIInput {
 		finalRoot = stateRoot
 	}
 	tip, err := json.Marshal(executedTipDocument{
-		Network: hex.EncodeToString(parent.Network[:]),
-		Height: parent.Height,
-		BlockHash: hex.EncodeToString(parent.BlockHash[:]),
-		ActiveEpoch: parent.ActiveEpoch,
+		Network:          hex.EncodeToString(parent.Network[:]),
+		Height:           parent.Height,
+		BlockHash:        hex.EncodeToString(parent.BlockHash[:]),
+		ActiveEpoch:      parent.ActiveEpoch,
 		ActiveRosterRoot: hex.EncodeToString(parent.ActiveRosterRoot[:]),
-		AccountRoot: hex.EncodeToString(finalRoot[:]),
+		AccountRoot:      hex.EncodeToString(finalRoot[:]),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -180,11 +180,11 @@ func testRunExecutedCLI(
 	t.Helper()
 	dir := t.TempDir()
 	paths := map[string][]byte{
-		"genesis-pin.json": f.pin,
+		"genesis-pin.json":       f.pin,
 		"genesis-inventory.json": f.inventory,
-		"genesis.zgc3": f.proof,
+		"genesis.zgc3":           f.proof,
 		"operator-terminal.json": tip,
-		"executed-blocks.json": proof,
+		"executed-blocks.json":   proof,
 	}
 	for name, content := range paths {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
@@ -295,9 +295,13 @@ func TestV3ReadOnlyExecutedTwoHeightRejectsMaliciousInputsWithoutPartialSuccess(
 	reject("fake post-execution state root", f.tip,
 		editProof(func(p *executedBlocksDocument) { p.Blocks[0].Executed.Header.StateRoot[0] ^= 0x7f }))
 	reject("real QC phase reflection", f.tip,
-		editProof(func(p *executedBlocksDocument) { p.Blocks[0].Executed.Phases.PrecommitQC = p.Blocks[0].Executed.Phases.PrevoteQC }))
+		editProof(func(p *executedBlocksDocument) {
+			p.Blocks[0].Executed.Phases.PrecommitQC = p.Blocks[0].Executed.Phases.PrevoteQC
+		}))
 	reject("insufficient 2/4 phase quorum", f.tip,
-		editProof(func(p *executedBlocksDocument) { p.Blocks[0].Executed.Phases.PrecommitQC.Signers = p.Blocks[0].Executed.Phases.PrecommitQC.Signers[:2] }))
+		editProof(func(p *executedBlocksDocument) {
+			p.Blocks[0].Executed.Phases.PrecommitQC.Signers = p.Blocks[0].Executed.Phases.PrecommitQC.Signers[:2]
+		}))
 	reject("genuine phase signature flipped", f.tip,
 		editProof(func(p *executedBlocksDocument) { p.Blocks[1].Executed.Phases.PrevoteQC.Signers[0].Signature[0] ^= 0x08 }))
 	reject("unscheduled forged proposer", f.tip,
