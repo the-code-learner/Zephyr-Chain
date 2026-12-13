@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS zephyr_v3_fly_wg_peer_leases (
     AND run_attempt GLOB '[1-9]*' AND run_attempt NOT GLOB '*[^0-9]*'),
   nonce TEXT NOT NULL CHECK(length(nonce)=32
     AND nonce NOT GLOB '*[^0-9a-f]*'),
-  client_pubkey TEXT NOT NULL CHECK(length(client_pubkey)=44),
+  client_pubkey TEXT NOT NULL UNIQUE CHECK(length(client_pubkey)=44),
   network TEXT NOT NULL,
   peer_name TEXT NOT NULL,
   state TEXT NOT NULL CHECK(state IN
@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS zephyr_v3_fly_wg_peer_leases (
   last_phase_ms INTEGER NOT NULL,
   active_readback_ms INTEGER,
   removed_readback_ms INTEGER,
-  gateway_pubkey TEXT CHECK(gateway_pubkey IS NULL OR length(gateway_pubkey)=44),
+  gateway_pubkey TEXT CHECK(gateway_pubkey IS NULL OR
+    (length(gateway_pubkey)=44 AND gateway_pubkey!=client_pubkey)),
   CHECK(lease_id=app_job_id),
   CHECK(app_job_id=run_id||'-'||run_attempt||'-'||substr(nonce,1,16)),
   CHECK(network='zephyr-v3-6pn-'||substr(source_sha,1,12)||'-'||
@@ -135,4 +136,16 @@ CREATE TRIGGER IF NOT EXISTS zephyr_v3_fly_wg_no_delete
 BEFORE DELETE ON zephyr_v3_fly_wg_peer_leases
 BEGIN
   SELECT RAISE(ABORT,'V3_WG_NO_GO_LEASE_AUDIT_MUST_SURVIVE');
+END;
+
+-- A provider-cleanup path must not finalize the parent app as CLEANED
+-- while its EXACT original GH client may still hold a Fly WireGuard peer.
+-- Existing source-smoke never inserts a peer lease, so remains unchanged.
+CREATE TRIGGER IF NOT EXISTS zephyr_v3_fly_wg_revoke_before_app_cleaned
+BEFORE UPDATE OF state ON zephyr_v3_fly_jobs
+WHEN NEW.state='CLEANED' AND
+  EXISTS (SELECT 1 FROM zephyr_v3_fly_wg_peer_leases
+          WHERE app_job_id=OLD.id AND state!='REVOKED')
+BEGIN
+  SELECT RAISE(ABORT,'V3_WG_NO_GO_REVOKE_PEER_BEFORE_APP_CLEANUP');
 END;
