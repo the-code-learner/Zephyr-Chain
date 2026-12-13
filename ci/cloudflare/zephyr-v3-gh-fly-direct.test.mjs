@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {readFileSync,readdirSync} from 'node:fs';
-import {handle,directMachinePayload,machinePayload,claimsAllowed} from './zephyr-v3-fly-controller.mjs';
+import {handle,directMachinePayload,machinePayload,claimsAllowed,exactRunPrivateNetwork} from './zephyr-v3-fly-controller.mjs';
 import {handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const kp=generateKeyPairSync('rsa',{modulusLength:2048});
@@ -171,6 +171,9 @@ test('valid GH DIRECT OIDC allows exactly scoped source command, one paid IPv4, 
  assert.equal(start.public_app_hostname,fly.name+'.fly.dev');
  assert.equal(start.mainnet_authorized,false);
  assert.equal(fly.calls.length,4);
+ assert.deepEqual(fly.calls[0].data,{name:fly.name,org_slug:'personal',
+   network:exactRunPrivateNetwork({sha,run:'987654321',attempt:'1'},nonce)});
+ assert.notEqual(fly.calls[0].data.network,'default');
  assert.deepEqual(fly.calls.map(x=>[x.method,x.url.split('/').at(-1)]),
  [['POST','apps'],['POST','graphql'],['POST','graphql'],['POST','machines']]);
  assert.equal(fly.calls[1].url,'https://api.fly.io/graphql');
