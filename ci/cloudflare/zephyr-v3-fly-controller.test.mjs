@@ -64,10 +64,10 @@ function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=2
     appReadStatus=200,appReadWrongNetwork=false,appReadMissingNetwork=false,appReadWrongName=false,
     appReadWrongOrg=false,appReadMissingOrg=false,
     preForeignApp=false,postForeignApp=false,preForeignPeer=false,postForeignPeer=false,
-    ownedInventoryWrongNetwork=false,
+    ownedInventoryWrongNetwork=false,postOwnedInvisibleReadCount=0,
     appInventoryMalformed=false,peerInventoryMalformed=false}={}){
   const calls=[],inspections=[];
-  let deleted=false,created=false;
+  let deleted=false,created=false,postOwnedInventoryReads=0;
   const fetcher=async (url,options)=>{
     if(url==='https://token.actions.githubusercontent.com/.well-known/jwks'){
       return json({keys:[jwtKey]});
@@ -79,8 +79,12 @@ function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=2
       const network=exactRunPrivateNetwork({sha,run:'123456789',attempt:'1'},nonce);
       const apps=[{name:'unrelated-cortex',network:'default'}];
       // A foreign-org app may not appear in a complete PERSONAL-org list.
-      if(created&&!appReadWrongOrg)apps.push({name:appName({run:'123456789'},nonce),
-        network:ownedInventoryWrongNetwork?'default':network});
+      if(created&&!appReadWrongOrg){
+        postOwnedInventoryReads++;
+        if(postOwnedInventoryReads>postOwnedInvisibleReadCount)
+          apps.push({name:appName({run:'123456789'},nonce),
+            network:ownedInventoryWrongNetwork?'default':network});
+      }
       if(created?postForeignApp:preForeignApp)
         apps.push({name:'foreign-cortex',network});
       return json({total_apps:apps.length,apps});
@@ -184,7 +188,7 @@ test('original signed protected source cannot create a paid app when provider 6P
 test('post-create complete provider inventory rejects foreign app/peer and deletes only owned app before Machine',async()=>{
   for(const opts of [{postForeignApp:true},{postForeignPeer:true}]){
     const fly=mockFly(opts),environmentV3=environment(fly);
-    const response=await handle(post('start'),environmentV3,{fetcher:fly.fetcher});
+    const response=await handle(post('start'),environmentV3,{fetcher:fly.fetcher,pause:async()=>{}});
     assert.equal(response.status,503,JSON.stringify(opts));
     const result=await response.json();
     assert.equal(result.state,'ZEPHYR_V3_FLY_6PN_SCOPED_POSTCREATE_UNVERIFIED');
@@ -438,7 +442,7 @@ test('Fly exact-app GET omitted 6PN; independent COMPLETE provider app+peer inve
 });
 test('Fly exact-app GET omits 6PN but independent owned app inventory WRONG network: NO Machine',async()=>{
   const mock=mockFly({appReadMissingNetwork:true,ownedInventoryWrongNetwork:true}),env=environment(mock);
-  const response=await handle(post('start'),env,{fetcher:mock.fetcher});
+  const response=await handle(post('start'),env,{fetcher:mock.fetcher,pause:async()=>{}});
   assert.equal(response.status,503);
   const result=await response.json();
   assert.equal(result.state,'ZEPHYR_V3_FLY_6PN_SCOPED_POSTCREATE_UNVERIFIED');
@@ -460,10 +464,50 @@ test('Fly exact-app GET omitted organization; separate COMPLETE personal-org app
   assert.equal(cleanup.status,200);
   assert.equal((await cleanup.json()).app_deleted_verified,true);
 });
+
+test('6PN after-create eventual app listing visibility permits ONE machine only after complete real provider proof',async()=>{
+ const fly=mockFly({postOwnedInvisibleReadCount:2}),env=environment(fly);
+ const delays=[];
+ const response=await handle(post('start'),env,{fetcher:fly.fetcher,
+   pause:async ms=>{delays.push(ms);}});
+ assert.equal(response.status,200,'bounded complete readbacks must permit legitimate eventual inventory visibility');
+ const result=await response.json();
+ assert.equal(result.machine_created_verified,true);
+ assert.deepEqual(delays,[250,750]);
+ const inventory=fly.inspections.filter(x=>x.url==='https://api.machines.dev/v1/apps?org_slug=personal');
+ assert.equal(inventory.length,4,'one before-create and three independently revalidated after-create rosters');
+ assert.deepEqual(fly.calls.map(x=>x.method).slice(0,3),['POST','GET','POST']);
+ assert.equal(fly.calls.filter(x=>x.url==='https://api.machines.dev/v1/apps'&&x.method==='POST').length,1,
+   'there must be NO repeated app creation during eventual consistency');
+ const cleanup=await handle(post('cleanup'),env,{fetcher:fly.fetcher});
+ assert.equal(cleanup.status,200);
+ assert.equal((await cleanup.json()).app_deleted_verified,true);
+});
+test('unverified private 6PN after every bounded read-only retry refuses VM and proves exact cleanup 404',async()=>{
+ const fly=mockFly({postOwnedInvisibleReadCount:100}),env=environment(fly);
+ const delays=[];
+ const response=await handle(post('start'),env,{fetcher:fly.fetcher,
+   pause:async ms=>{delays.push(ms);}});
+ assert.equal(response.status,503);
+ const result=await response.json();
+ assert.equal(result.state,'ZEPHYR_V3_FLY_6PN_SCOPED_POSTCREATE_UNVERIFIED');
+ assert.equal(result.safe_6pn_failure_class,'ZEPHYR_V3_FLY_6PN_SCOPED_APP_COLLISION');
+ assert.equal(result.scoped_read_attempts,4);
+ assert.deepEqual(delays,[250,750,1750]);
+ assert.equal(result.app_cleanup_http_404_verified,true);
+ assert.equal(result.fly_machine_launched,false);
+ assert.equal(result.mainnet_authorized,false);
+ assert.deepEqual(fly.calls.map(x=>x.method),['POST','GET','DELETE','GET']);
+ assert.equal(fly.calls.some(x=>x.url.endsWith('/machines')),false);
+ assert.equal(JSON.stringify(result).includes('unrelated-cortex'),false);
+ assert.equal(JSON.stringify(result).includes('FlyV1'),false);
+ assert.equal((await handle(post('start'),env,{fetcher:fly.fetcher})).status,409,
+   'ambiguous failed start cannot be replayed as a second paid app');
+});
 test('Fly GET organization absent but complete independent personal app inventory has no original app: NO Machine',async()=>{
   for(const opts of [{appReadWrongOrg:true},{appReadMissingOrg:true,ownedInventoryWrongNetwork:true}]){
     const mock=mockFly(opts),env=environment(mock);
-    const response=await handle(post('start'),env,{fetcher:mock.fetcher});
+    const response=await handle(post('start'),env,{fetcher:mock.fetcher,pause:async()=>{}});
     assert.equal(response.status,503,JSON.stringify(opts));
     const data=await response.json();
     assert.equal(data.state,'ZEPHYR_V3_FLY_6PN_SCOPED_POSTCREATE_UNVERIFIED');

@@ -17,6 +17,19 @@ const JWKS='https://token.actions.githubusercontent.com/.well-known/jwks';
 const SHA=/^[a-f0-9]{40}$/, NONCE=/^[a-f0-9]{32}$/, NUM=/^[1-9][0-9]{0,17}$/;
 const MID=/^[a-f0-9]{10,36}$/;
 const ACTIVE=['CREATING_APP','CREATE_APP_UNCERTAIN','APP_CREATED','RUNNING','CLEANUP_PENDING'];
+// Only exact, nonsecret BROKER failure categories may appear in public GH
+// audit logs; never leak Fly app, private network, peer, org ID or raw body.
+const SAFE_6PN_POSTCREATE_FAILURES=new Set([
+  'ZEPHYR_V3_FLY_6PN_APP_INVENTORY_UNVERIFIED',
+  'ZEPHYR_V3_FLY_6PN_SCOPED_APP_COLLISION',
+  'ZEPHYR_V3_FLY_6PN_PEER_INVENTORY_UNVERIFIED',
+  'ZEPHYR_V3_FLY_6PN_SCOPED_PEER_COLLISION',
+  'ZEPHYR_V3_FLY_6PN_ORG_READ_UNVERIFIED'
+]);
+// Re-read only the independently authenticated provider inventories. This
+// is NEVER a second create/IP/Machine attempt; all four snapshots must fail
+// closed if the provider cannot ultimately prove exact private membership.
+const POSTCREATE_6PN_READ_DELAYS_MS=[0,250,750,1750];
 const LIMIT_MS=12*60*1000;
 const headers={'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'};
 function reply(status,state,extra={}){
@@ -332,8 +345,17 @@ async function checkScoped6PNMembership(env,authorization,c,o,phase){
         body:JSON.stringify({...o,phase}),signal:AbortSignal.timeout(14500)
       }));
   }catch{return reply(503,'ZEPHYR_V3_FLY_6PN_SCOPED_PROVIDER_UNVERIFIED');}
-  if(response.status!==200)
-    return reply(503,'ZEPHYR_V3_FLY_6PN_SCOPED_PROVIDER_UNVERIFIED');
+  if(response.status!==200){
+    let safe='UNCLASSIFIED_PROVIDER_RESPONSE';
+    try{
+      const data=JSON.parse(await limitedBodyText(response.body,4096));
+      if(data?.mainnetAuthorized===false&&
+         data?.executedBFTFinalityVerified===false&&
+         SAFE_6PN_POSTCREATE_FAILURES.has(data.kind))safe=data.kind;
+    }catch{}
+    return reply(503,'ZEPHYR_V3_FLY_6PN_SCOPED_PROVIDER_UNVERIFIED',
+      {safe_failure_class:safe});
+  }
   let packet;
   try{packet=JSON.parse(await limitedBodyText(response.body,4096));}
   catch{return reply(503,'ZEPHYR_V3_FLY_6PN_SCOPED_PROVIDER_UNVERIFIED');}
@@ -354,6 +376,21 @@ async function checkScoped6PNMembership(env,authorization,c,o,phase){
     exact_network_wireguard_peers_absent:true,
     fly_machine_launched:false
   });
+}
+// A provider inventory may not become visible in the SAME microsecond as
+// the acknowledged app POST/GET. Bounded *read-only* retries preserve every
+// independently pinned 6PN, org and WireGuard-peer check, without minting
+// a second app/VM or trusting a missing/foreign network as correct.
+async function retryPostcreate6PNMembership(
+  env,authorization,c,o,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+){
+  let membership;
+  for(let i=0;i<POSTCREATE_6PN_READ_DELAYS_MS.length;i++){
+    if(i)await pause(POSTCREATE_6PN_READ_DELAYS_MS[i]);
+    membership=await checkScoped6PNMembership(env,authorization,c,o,'after-create');
+    if(membership.status===200)return {membership,attempts:i+1};
+  }
+  return {membership,attempts:POSTCREATE_6PN_READ_DELAYS_MS.length};
 }
 // Signed original workflow and dedicated original-run RUNNING D1 job only.
 // Independent provider queries are fixed and strictly bounded inside the
@@ -445,7 +482,8 @@ async function checkNetworkReadOnlyCapability(env,authorization,c,o){
     fly_resources_created:false
   });
 }
-async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
+async function handle(request,env,{fetcher=fetch,now=Date.now(),
+  pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
   let suffix;
   try{
     const url=new URL(request.url);
@@ -587,12 +625,22 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       // WireGuard peer roster is mandatory for BOTH missing GET fields.
       // before allocating a paid public IPv4 or creating any Machine.
       // In particular reject foreign CORTEX apps on this exact custom 6PN.
-      const membership=await checkScoped6PNMembership(
-        env,request.headers.get('authorization'),c,o,'after-create');
-      if(membership.status!==200){
+      const verification=await retryPostcreate6PNMembership(
+        env,request.headers.get('authorization'),c,o,pause);
+      if(verification.membership.status!==200){
+        // The helper returned only an allowlisted, nonsecret diagnostic,
+        // never the provider response or any CORTEX app/network identity.
+        let safe='UNCLASSIFIED_PROVIDER_RESPONSE';
+        try{
+          const packet=await verification.membership.json();
+          if(SAFE_6PN_POSTCREATE_FAILURES.has(packet.safe_failure_class))
+            safe=packet.safe_failure_class;
+        }catch{}
         const cleanup=await clean(env,await row(env,id),
           request.headers.get('authorization'),c,now,options);
         return reply(503,'ZEPHYR_V3_FLY_6PN_SCOPED_POSTCREATE_UNVERIFIED',{
+          safe_6pn_failure_class:safe,
+          scoped_read_attempts:verification.attempts,
           app_cleanup_http_404_verified:cleanup.status===200,
           fly_machine_launched:false
         });
