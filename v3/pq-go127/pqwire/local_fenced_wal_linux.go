@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -127,25 +128,34 @@ func experimentalLocalDirectory(dir string) (int, error) {
 	}
 	fd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return -1, ErrExperimentalLocalWAL
+		return -1, fmt.Errorf("%w: open protected directory: %v", ErrExperimentalLocalWAL, err)
 	}
 	var stat syscall.Stat_t
-	if syscall.Fstat(fd, &stat) != nil ||
-		stat.Mode&syscall.S_IFMT != syscall.S_IFDIR ||
+	if err := syscall.Fstat(fd, &stat); err != nil {
+		syscall.Close(fd)
+		return -1, fmt.Errorf("%w: protected directory fstat: %v", ErrExperimentalLocalWAL, err)
+	}
+	if stat.Mode&syscall.S_IFMT != syscall.S_IFDIR ||
 		stat.Mode&0777 != 0700 ||
 		stat.Uid != uint32(syscall.Getuid()) {
 		syscall.Close(fd)
-		return -1, ErrExperimentalLocalWAL
+		return -1, fmt.Errorf("%w: protected directory owner/mode refusal: %o %d",
+			ErrExperimentalLocalWAL, stat.Mode, stat.Uid)
 	}
 	return fd, nil
 }
 
 func experimentalLocalFile(fd int) (*os.File, error) {
 	var st syscall.Stat_t
-	if syscall.Fstat(fd, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG ||
+	if err := syscall.Fstat(fd, &st); err != nil {
+		syscall.Close(fd)
+		return nil, fmt.Errorf("%w: WAL fstat: %v", ErrExperimentalLocalWAL, err)
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG ||
 		st.Mode&0777 != 0600 || st.Uid != uint32(syscall.Getuid()) || st.Nlink != 1 {
 		syscall.Close(fd)
-		return nil, ErrExperimentalLocalWAL
+		return nil, fmt.Errorf("%w: WAL inode owner/mode/link refusal: %o %d %d",
+			ErrExperimentalLocalWAL, st.Mode, st.Uid, st.Nlink)
 	}
 	return os.NewFile(uintptr(fd), experimentalLocalWALName), nil
 }
@@ -177,7 +187,7 @@ func ProvisionExperimentalLocalWAL(
 	fd, err := syscall.Openat(dirfd, experimentalLocalWALName,
 		syscall.O_RDWR|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
 	if err != nil {
-		return nil, ErrExperimentalLocalWAL
+		return nil, fmt.Errorf("%w: exclusive WAL create: %v", ErrExperimentalLocalWAL, err)
 	}
 	file, err := experimentalLocalFile(fd)
 	if err != nil {
@@ -191,10 +201,18 @@ func ProvisionExperimentalLocalWAL(
 	header := append(append([]byte(nil), experimentalLocalWALMagic[:]...), digest[:]...)
 	raw = append(header, raw...)
 	n, err := file.WriteAt(raw, 0)
-	if err != nil || n != len(raw) || file.Sync() != nil || syscall.Fsync(dirfd) != nil {
+	if err != nil || n != len(raw) {
 		file.Close()
 		// Incomplete provisioning must remain poisoned, never auto-reset.
-		return nil, ErrExperimentalLocalWAL
+		return nil, fmt.Errorf("%w: WAL genesis append %d/%d: %v", ErrExperimentalLocalWAL, n, len(raw), err)
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return nil, fmt.Errorf("%w: WAL genesis fsync: %v", ErrExperimentalLocalWAL, err)
+	}
+	if err := syscall.Fsync(dirfd); err != nil {
+		file.Close()
+		return nil, fmt.Errorf("%w: WAL directory fsync: %v", ErrExperimentalLocalWAL, err)
 	}
 	return &ExperimentalLocalWAL{file: file, genesis: genesis,
 		pins: experimentalCopyLocalPins(pins), pinsDigest: digest}, nil
