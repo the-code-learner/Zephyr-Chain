@@ -305,10 +305,12 @@ async function checkSharedBrokerCapability(env,authorization,c,o){
        (c.direct===true&&capability?.v3_direct_tcp_lab!==true)||
        capability?.sourceSHA!==c.sha||capability?.runID!==c.run||
        capability?.runAttempt!==c.attempt||capability?.fly_api_proxy_ready!==true||
+       capability?.fly_6pn_source_contract_v1_ready!==true||
        capability?.mainnetAuthorized!==false)
       return reply(503,'ZEPHYR_V3_FLY_SHARED_BROKER_INVALID_RESPONSE');
     return reply(200,'ZEPHYR_V3_FLY_SHARED_BROKER_CAPABILITY_VERIFIED',
-      {shared_fly_broker_v3_verified:true,fly_machine_launched:false});
+      {shared_fly_broker_v3_verified:true,fly_6pn_source_contract_v1_ready:true,
+       fly_machine_launched:false});
 }
 // No D1 state or mutating Fly action: the protected push workflow asks for
 // only one scoped, read-only GraphQL organisation plan flag. No org ID,
