@@ -48,6 +48,13 @@ type scope struct {
 	// The actual Fly server must require an original four-GH-runner
 	// signature bundle, endorsed by the separately pinned GH sender.
 	RequireGHRunnerPolka bool
+	// Executed H1 admission is DISABLED unless a separately trusted
+	// provider config installs these exact pin values before accepting
+	// the packet. Never copy a network peer's own proof into these pins.
+	RequireExecutedProof    bool
+	ExecutedParentPin       pqwire.ExperimentalCheckpoint
+	ExecutedParentStateRoot [32]byte
+	ExecutedTipStateRoot    [32]byte
 }
 
 func (s scope) ok() bool {
@@ -76,6 +83,7 @@ type message struct {
 	Prevote                  []byte
 	OriginalRunnerPolka      *pqwire.GHRunnerPolkaBundle
 	OriginalConditionalPolka *pqwire.GHRunnerConditionalPhaseBundle
+	OriginalExecutedBlock    *pqwire.GHRunnerExecutedPhaseBundle
 	Production               bool
 }
 type answer struct {
@@ -91,6 +99,9 @@ type answer struct {
 	OriginalRunnerRosterRoot             [32]byte
 	OriginalConditionalPrecommitVerified bool
 	OriginalFourPolkaWitnessesVerified   bool
+	OriginalExecutedBlockVerified        bool
+	OriginalExecutedStateRoot            [32]byte
+	OriginalExecutedBlockHash            [32]byte
 }
 type report struct {
 	Protocol, SourceSHA, RunID, RunAttempt                                               string
@@ -107,6 +118,8 @@ type report struct {
 	OriginalRunnerPrecommitQCSHA256                                                      string
 	OriginalConditionalPrecommitVerified, OriginalFourPolkaWitnessesVerified             bool
 	ExternalValidatorRosterPinned                                                        bool
+	OriginalExecutedBlockVerified, FlyReexecutedSignedWalletTransfer                     bool
+	OriginalExecutedBlockHashSHA256, OriginalExecutedStateRootSHA256                     string
 }
 
 // GitHub creates a fresh short-lived self-signed TEST certificate + private
@@ -197,8 +210,12 @@ func read(conn *tls.Conn, v any) error {
 	// The bounded two-phase packet is larger than the PREVOTE-only
 	// packet. Keep a strict single-line cap, including the transport ML-DSA
 	// vote and JSON envelope, without permitting unbounded stream reads.
-	line, err := bufio.NewReader(io.LimitReader(conn, 160001)).ReadBytes('\n')
-	if err != nil || len(line) > 160000 || len(line) < 20 {
+	// Executed H1 includes a full signed transfer, four complete
+	// original vote wires per phase, two indexed QCs and four witnesses.
+	// Still reject overlong frames before decoding/cryptographic work.
+	line, err := bufio.NewReader(io.LimitReader(conn, 300001)).ReadBytes('\n')
+	if err != nil || len(line) > 300000 || len(line) < 20 ||
+		rejectAmbiguousBridgeJSON(line) != nil {
 		return rejected
 	}
 	d := json.NewDecoder(bytes.NewReader(line))
@@ -244,14 +261,32 @@ func serveOne(conn *tls.Conn, s scope) error {
 		// The two packet shapes are mutually exclusive. In the conditional
 		// path Fly verifies the PREVOTE QC, four original polka witnesses
 		// and genuine 3/4 PRECOMMIT QC against the same source/roster.
-		verified, err := verifyOriginalBridgeProof(
-			s, msg.OriginalRunnerPolka, msg.OriginalConditionalPolka,
-		)
-		if err != nil {
-			return rejected
+		if msg.OriginalExecutedBlock != nil {
+			// The complete executed H1 path is mutually exclusive with
+			// legacy PREVOTE-only and source-challenge PRECOMMIT packets.
+			// Reject before any GH transport endorsement or Fly witness.
+			if msg.OriginalRunnerPolka != nil || msg.OriginalConditionalPolka != nil {
+				return rejected
+			}
+			verified, err := verifyOriginalExecutedBridgeProof(s, msg.OriginalExecutedBlock)
+			if err != nil {
+				return rejected
+			}
+			proof = verified
+		} else {
+			if s.RequireExecutedProof {
+				return rejected
+			}
+			verified, err := verifyOriginalBridgeProof(
+				s, msg.OriginalRunnerPolka, msg.OriginalConditionalPolka,
+			)
+			if err != nil {
+				return rejected
+			}
+			proof = verified
 		}
-		proof = verified
-	} else if msg.OriginalRunnerPolka != nil || msg.OriginalConditionalPolka != nil {
+	} else if msg.OriginalRunnerPolka != nil || msg.OriginalConditionalPolka != nil ||
+		msg.OriginalExecutedBlock != nil {
 		return rejected
 	}
 	prevote, err := pqwire.ParseBinary(msg.Prevote)
@@ -282,7 +317,10 @@ func serveOne(conn *tls.Conn, s scope) error {
 		OriginalRunnerPrecommitQCSHA256:      proof.precommitSHA,
 		OriginalRunnerRosterRoot:             proof.rosterRoot,
 		OriginalConditionalPrecommitVerified: proof.conditional,
-		OriginalFourPolkaWitnessesVerified:   proof.conditional}
+		OriginalFourPolkaWitnessesVerified:   proof.conditional,
+		OriginalExecutedBlockVerified:        proof.executed,
+		OriginalExecutedStateRoot:            proof.executedRoot,
+		OriginalExecutedBlockHash:            proof.executedHash}
 	if json.NewEncoder(conn).Encode(response) != nil {
 		return rejected
 	}
@@ -336,12 +374,19 @@ func runServer(s scope, certB64, keyB64, bind string) error {
 	return rejected
 }
 func probe(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, runnerPolka *pqwire.GHRunnerPolkaBundle) (report, error) {
-	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, runnerPolka, nil)
+	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, runnerPolka, nil, nil)
 }
 func probeConditional(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, conditional *pqwire.GHRunnerConditionalPhaseBundle) (report, error) {
-	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, conditional)
+	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, conditional, nil)
 }
-func probeProof(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, runnerPolka *pqwire.GHRunnerPolkaBundle, conditional *pqwire.GHRunnerConditionalPhaseBundle) (report, error) {
+
+// The executed packet is opt-in and cannot be sent by any existing
+// CI workflow or public CLI mode. All three authenticated remote pins
+// must be configured before this helper may succeed.
+func probeExecuted(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, b *pqwire.GHRunnerExecutedPhaseBundle) (report, error) {
+	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, nil, b)
+}
+func probeProof(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, runnerPolka *pqwire.GHRunnerPolkaBundle, conditional *pqwire.GHRunnerConditionalPhaseBundle, executed *pqwire.GHRunnerExecutedPhaseBundle) (report, error) {
 	if !originalGHRunner(s) || !validFlyAddr.MatchString(address) || ghKey == nil {
 		return report{}, rejected
 	}
@@ -354,7 +399,18 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 	if !throughFlyProxy {
 		return report{}, rejected
 	}
-	proof, err := verifyOriginalBridgeProof(s, runnerPolka, conditional)
+	var proof originalBridgeProof
+	if executed != nil {
+		if runnerPolka != nil || conditional != nil {
+			return report{}, rejected
+		}
+		proof, err = verifyOriginalExecutedBridgeProof(s, executed)
+	} else {
+		if s.RequireExecutedProof {
+			return report{}, rejected
+		}
+		proof, err = verifyOriginalBridgeProof(s, runnerPolka, conditional)
+	}
 	if err != nil {
 		return report{}, rejected
 	}
@@ -424,7 +480,7 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 	if err != nil {
 		return report{}, rejected
 	}
-	if json.NewEncoder(conn).Encode(message{SHA: s.SHA, Run: s.Run, Attempt: s.Attempt, Nonce: nonce, Prevote: wire, OriginalRunnerPolka: runnerPolka, OriginalConditionalPolka: conditional}) != nil {
+	if json.NewEncoder(conn).Encode(message{SHA: s.SHA, Run: s.Run, Attempt: s.Attempt, Nonce: nonce, Prevote: wire, OriginalRunnerPolka: runnerPolka, OriginalConditionalPolka: conditional, OriginalExecutedBlock: executed}) != nil {
 		return report{}, rejected
 	}
 	var ans answer
@@ -436,7 +492,10 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		ans.OriginalRunnerPrecommitQCSHA256 != proof.precommitSHA ||
 		ans.OriginalRunnerRosterRoot != proof.rosterRoot ||
 		ans.OriginalConditionalPrecommitVerified != proof.conditional ||
-		ans.OriginalFourPolkaWitnessesVerified != proof.conditional {
+		ans.OriginalFourPolkaWitnessesVerified != proof.conditional ||
+		ans.OriginalExecutedBlockVerified != proof.executed ||
+		ans.OriginalExecutedStateRoot != proof.executedRoot ||
+		ans.OriginalExecutedBlockHash != proof.executedHash {
 		return report{}, rejected
 	}
 	fly, err := pqwire.ParseBinary(ans.Witness)
@@ -447,6 +506,11 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 	precommitDigestText := ""
 	if proof.conditional {
 		precommitDigestText = fmt.Sprintf("%x", proof.precommitSHA)
+	}
+	executedHashText, executedStateText := "", ""
+	if proof.executed {
+		executedHashText = fmt.Sprintf("%x", proof.executedHash)
+		executedStateText = fmt.Sprintf("%x", proof.executedRoot)
 	}
 	return report{Protocol: "zephyr/v3/gh-fly/nested-end-to-end-hybrid-tls-research", SourceSHA: s.SHA, RunID: s.Run, RunAttempt: s.Attempt,
 		DirectGHFlyTCP: !throughFlyProxy, NegotiatedHybridTLS: true, PinnedGHProvisionedTestCertificate: true,
@@ -463,7 +527,11 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		OriginalConditionalPrecommitVerified:       proof.conditional,
 		OriginalFourPolkaWitnessesVerified:         proof.conditional,
 		ExternalValidatorRosterPinned:              false,
-		OriginalRunnerPrecommitQCSHA256:            precommitDigestText}, nil
+		OriginalRunnerPrecommitQCSHA256:            precommitDigestText,
+		OriginalExecutedBlockVerified:              proof.executed,
+		FlyReexecutedSignedWalletTransfer:          proof.executed,
+		OriginalExecutedBlockHashSHA256:            executedHashText,
+		OriginalExecutedStateRootSHA256:            executedStateText}, nil
 }
 func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zephyr-v3-gh-fly-direct", flag.ContinueOnError)
