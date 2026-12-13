@@ -418,7 +418,21 @@ async function queryFly6PNAppInventoryReadOnly(token,fetcher,scope=null,phase=nu
 // connection truncation; source CI does not independently attest freshness.
 const V3_6PN_PEER_INVENTORY_QUERY=
   'query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }';
-async function queryFly6PNPeerInventoryReadOnly(token,fetcher,scope=null,expectedOrgID=null){
+function canonicalOriginalGHWireGuardPublicKey(key){
+  if(typeof key!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(key))return false;
+  try {
+    const bytes=atob(key);
+    return bytes.length===32&&btoa(bytes)===key&&
+      [...bytes].some(x=>x.charCodeAt(0)!==0);
+  }catch{return false;}
+}
+async function queryFly6PNPeerInventoryReadOnly(token,fetcher,scope=null,expectedOrgID=null,target=null){
+  // target is ONLY for signed original-workflow, D1-fenced peer readback.
+  // Main-push read-only and app-create inventories retain absence semantics.
+  if(target&&(!scope||!canonicalOriginalGHWireGuardPublicKey(target.clientKey)||
+     !['before-add','after-add','after-remove'].includes(target.phase)))
+    return {status:503,kind:'ZEPHYR_V3_FLY_6PN_PEER_TARGET_REFUSED'};
+  let originalMatches=0;
   const refused={status:503,kind:'ZEPHYR_V3_FLY_6PN_PEER_INVENTORY_UNVERIFIED'};
   let response;
   try{
@@ -467,14 +481,27 @@ async function queryFly6PNPeerInventoryReadOnly(token,fetcher,scope=null,expecte
        btoa(decoded)!==peer.pubkey)return refused;
     names.add(peer.name);
     keys.add(peer.pubkey);
-    // Peer may be named differently while still sitting on the original
-    // custom 6PN, or named like ours on an unexpected network. Reject both.
-    if(scope&&(peer.network===scope.network||peer.name===scope.peer))
-      return {status:503,kind:'ZEPHYR_V3_FLY_6PN_SCOPED_PEER_COLLISION'};
+    // A forged rename of the original GH client key must never be treated
+    // as missing or as a safe third-party peer. With an expected peer only
+    // the exact original name+isolated 6PN+client key triple is accepted.
+    const scoped=scope&&(peer.network===scope.network||
+      peer.name===scope.peer||target&&peer.pubkey===target.clientKey);
+    if(scoped){
+      if(!target||target.phase!=='after-add')return {
+        status:503,kind:'ZEPHYR_V3_FLY_6PN_SCOPED_PEER_COLLISION'};
+      if(peer.name!==scope.peer||peer.network!==scope.network||
+         peer.pubkey!==target.clientKey)
+        return {status:503,kind:'ZEPHYR_V3_FLY_6PN_PEER_KEY_OR_NETWORK_MISMATCH'};
+      originalMatches++;
+    }
   }
+  if(target?.phase==='after-add'&&originalMatches!==1)
+    return {status:503,kind:'ZEPHYR_V3_FLY_6PN_ORIGINAL_PEER_ABSENT'};
   return {status:200,kind:'zephyr-v3-fly-6pn-peer-inventory-shape-readonly-v1',
     fly_6pn_peer_inventory_shape_verified:true,
-    ...(scope?{exact_network_wireguard_peers_absent:true}:{})};
+    ...(scope&&target?.phase==='after-add'?
+      {original_run_client_peer_readback_verified:true}:
+      scope?{exact_network_wireguard_peers_absent:true}:{})};
 }
 // A read-only scoped collision proof is derived exclusively from an RS256
 // OIDC-validated workflow/source/run/attempt/nonce; never caller-supplied
@@ -505,6 +532,33 @@ async function inspectExactScopedNetwork(token,fetcher,c,nonce,phase,globalOrgID
     exact_network_foreign_apps_absent:true,
     exact_network_wireguard_peers_absent:true};
 }
+// Protected manual workflow ONLY. No Fly resource mutation or D1 write.
+// This verifies the actual provider's COMPLETE client-key inventory while
+// a single exact owned app is present on the original SHA/run/attempt/nonce 6PN.
+// Fly addWireGuardPeer response.pubkey is the GATEWAY key; the saved
+// organization.wireGuardPeers.nodes[].pubkey is the GH CLIENT key.
+async function inspectExactOriginalRunClientPeer(token,fetcher,c,nonce,phase,clientKey){
+  if(!['before-add','after-add','after-remove'].includes(phase)||
+     !canonicalOriginalGHWireGuardPublicKey(clientKey))
+    return {status:503,kind:'ZEPHYR_V3_FLY_6PN_ORIGINAL_PEER_CONTEXT_REFUSED'};
+  let scope;
+  try{scope=exact6PNScope(c,nonce);}
+  catch{return {status:503,kind:'ZEPHYR_V3_FLY_6PN_SCOPED_SOURCE_REFUSED'};}
+  const org=await queryFly6PNOrgReadOnly(token,fetcher);
+  if(org.status!==200)return org;
+  const app=await queryFly6PNAppInventoryReadOnly(token,fetcher,scope,'after-create');
+  if(app.status!==200)return app;
+  const peers=await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope,
+    org.private_fly_graphql_org_id,{phase,clientKey});
+  if(peers.status!==200)return peers;
+  return {status:200,kind:'zephyr-v3-fly-original-client-peer-inventory-readonly-v1',
+    phase,exact_owned_app_count:1,
+    fly_6pn_org_global_id_crosscheck_verified:true,
+    exact_network_foreign_apps_absent:true,
+    ...(phase==='after-add'?
+      {original_run_client_peer_readback_verified:true}:
+      {original_run_client_peer_absent_verified:true})};
+}
 async function fly(token,fetcher,method,path,body){
   if(method==='POST'&&path.endsWith('/ip_assignments'))
     return allocateExactDirectFlyIPv4(token,fetcher,method,path,body);
@@ -528,7 +582,8 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
     if(url.search||url.hash||request.method!=='POST')return reply(404,'ZEPHYR_V3_BROKER_ROUTE_DENIED');
     action=url.pathname.slice(PREFIX.length);
     if(action!=='capabilities'&&action!=='execute'&&
-       action!=='network-readonly'&&action!=='network-inspect')
+       action!=='network-readonly'&&action!=='network-inspect'&&
+       action!=='peer-inspect')
       return reply(404,'ZEPHYR_V3_BROKER_ROUTE_DENIED');
   }catch{return reply(404,'ZEPHYR_V3_BROKER_ROUTE_DENIED');}
   if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')
@@ -541,8 +596,10 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
   // Phase is the *only* extra field admitted for the fixed, non-mutating
   // original-run inspection. Do not relax the generic execute/capabilities
   // body schema or allow a caller-provided app/network/peer field.
-  const context=action==='network-inspect'&&body&&typeof body==='object'&&
-    !Array.isArray(body)?Object.fromEntries(Object.entries(body).filter(([k])=>k!=='phase')):body;
+  const scopedAction=action==='network-inspect'||action==='peer-inspect';
+  const context=scopedAction&&body&&typeof body==='object'&&
+    !Array.isArray(body)?Object.fromEntries(Object.entries(body).filter(
+      ([k])=>k!=='phase'&&k!=='client_pubkey')):body;
   if(!contextBody(context,c))return reply(403,'ZEPHYR_V3_BROKER_CONTEXT_REFUSED');
   if(typeof env?.FLY_READONLY_TOKEN!=='string'||
      !env.FLY_READONLY_TOKEN.startsWith('FlyV1 fm2_')||
@@ -597,6 +654,31 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
       fly_6pn_org_global_id_crosscheck_verified:true,
       exact_network_foreign_apps_absent:true,
       exact_network_wireguard_peers_absent:true
+    });
+  }
+  if(action==='peer-inspect'){
+    if(c.networkReadOnly===true)
+      return reply(403,'ZEPHYR_V3_BROKER_READ_ONLY_ACTION_REFUSED');
+    const expected=c.direct===true?
+      'cert_b64,client_pubkey,key_b64,mode,nonce,phase,runAttempt,runID,sourceSHA':
+      'client_pubkey,nonce,phase,runAttempt,runID,sourceSHA';
+    if(Object.keys(body).sort().join(',')!==expected||
+       !['before-add','after-add','after-remove'].includes(body.phase)||
+       !canonicalOriginalGHWireGuardPublicKey(body.client_pubkey))
+      return reply(403,'ZEPHYR_V3_BROKER_PEER_INSPECT_CONTEXT_REFUSED');
+    const proof=await inspectExactOriginalRunClientPeer(
+      env.FLY_READONLY_TOKEN,fetcher,c,body.nonce,body.phase,body.client_pubkey);
+    if(proof.status!==200)return reply(503,proof.kind);
+    // No original client public key, app/peer name, gateway key, private
+    // IPv6, org ID, Fly credential or CORTEX record leaves this broker.
+    return reply(200,proof.kind,{
+      sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt,
+      phase:proof.phase,exact_owned_app_count:1,
+      fly_6pn_org_global_id_crosscheck_verified:true,
+      exact_network_foreign_apps_absent:true,
+      ...(proof.phase==='after-add'?
+        {original_run_client_peer_readback_verified:true}:
+        {original_run_client_peer_absent_verified:true})
     });
   }
   if(action==='capabilities'){
