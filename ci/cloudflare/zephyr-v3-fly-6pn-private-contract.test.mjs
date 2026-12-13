@@ -18,9 +18,9 @@ const noGo=fn=>assert.throws(fn,/V3_6PN_NO_GO_/);
 
 test('derived app, peer, and custom 6PN names are exact source/run/nonce pinned and unrelated to default network',()=>{
   const p=plan(),a=input();
-  assert.equal(p.appName,'zephyr-v3-fly-987654321-ffffffff');
-  assert.equal(p.network,'zephyr-v3-6pn-987654321-ffffffff');
-  assert.equal(p.peerName,'zephyr-v3-wg-987654321-ffffffff');
+  assert.equal(p.appName,'zephyr-v3-fly-aaaaaaaaaaaa-987654321-1-ffffffffffffffff');
+  assert.equal(p.network,'zephyr-v3-6pn-aaaaaaaaaaaa-987654321-1-ffffffffffffffff');
+  assert.equal(p.peerName,'zephyr-v3-wg-aaaaaaaaaaaa-987654321-1-ffffffffffffffff');
   assert.deepEqual(a,{app_name:p.appName,org_slug:'personal',network:p.network});
   assert.deepEqual(Object.keys(a).sort(),['app_name','network','org_slug']);
   assert.equal(Object.hasOwn(a,'name'),false);
@@ -30,6 +30,27 @@ test('derived app, peer, and custom 6PN names are exact source/run/nonce pinned 
   assert.equal(Object.isFrozen(p),true);
   assert.equal(Object.isFrozen(a),true);
   assert.equal(a.network.includes('cortex'),false);
+});
+test('different source revision, GitHub attempt or nonce prefix cannot alias owned Fly 6PN names',()=>{
+  const base=plan();
+  const cases=[
+    {...original,sourceSHA:'b'+original.sourceSHA.slice(1)},
+    {...original,runID:'987654322'},
+    {...original,runAttempt:'2'},
+    {...original,nonce:'e'+original.nonce.slice(1)}
+  ];
+  for(const changed of cases){
+    const next=exactPrivate6PNPlan(changed);
+    assert.notEqual(next.appName,base.appName);
+    assert.notEqual(next.network,base.network);
+    assert.notEqual(next.peerName,base.peerName);
+    assert.ok(next.appName.length<=63);
+    assert.ok(next.network.length<=63);
+    assert.ok(next.peerName.length<=63);
+  }
+  const max=exactPrivate6PNPlan({sourceSHA:'b'.repeat(40),
+    runID:'9'.repeat(18),runAttempt:'8'.repeat(18),nonce:'e'.repeat(32)});
+  for(const name of [max.appName,max.network,max.peerName])assert.ok(name.length<=63);
 });
 test('reject invalid, extra, missing or forged source/run/attempt/nonce before provider contact',()=>{
   const invalid=[
