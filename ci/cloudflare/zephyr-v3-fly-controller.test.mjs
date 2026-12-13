@@ -174,11 +174,14 @@ test('private broker capability response must match exact V3 kind, signed SHA an
   const baseCapability={
     kind:'zephyr-v3-fly-existing-token-broker-v1',
     v3_source_smoke:true,sourceSHA:sha,runID:'123456789',runAttempt:'1',
-    fly_api_proxy_ready:true,mainnetAuthorized:false
+    fly_api_proxy_ready:true,fly_6pn_source_contract_v1_ready:true,
+    mainnetAuthorized:false
   };
   for (const corrupted of [{sourceSHA:'b'.repeat(40)},
     {kind:'zephyr-v2-mixed-fly'},
-    {mainnetAuthorized:true},{fly_api_proxy_ready:false}]){
+    {mainnetAuthorized:true},{fly_api_proxy_ready:false},
+    {fly_6pn_source_contract_v1_ready:false},
+    {fly_6pn_source_contract_v1_ready:null}]){
     const env={FLY_SHARED_INTERNAL:{fetch:async()=>json({...baseCapability,...corrupted})}};
     const res=await handle(post('backend-capability'),env,{fetcher:mock.fetcher});
     assert.equal(res.status,503);
@@ -189,6 +192,7 @@ test('private broker capability response must match exact V3 kind, signed SHA an
   assert.equal(res.status,200);
   const p=await res.json();
   assert.equal(p.shared_fly_broker_v3_verified,true);
+  assert.equal(p.fly_6pn_source_contract_v1_ready,true);
   assert.equal(p.fly_machine_launched,false);
   assert.equal(mock.calls.length,0);
 });
