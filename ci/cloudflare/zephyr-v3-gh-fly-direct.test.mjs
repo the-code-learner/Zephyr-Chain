@@ -476,8 +476,22 @@ test('paid Fly workflows are manual opt-in only, with NO consumed auto-dispatche
  assert.ok(!contents.some(({name})=>name==='v3-fly-direct-dispatch-once-20261212.yml'),
    'consumed paid Fly dispatcher must be removed after exact #357 dispatch');
  for(const {name,body} of contents){
+   if(name==='v3-fly-nested-proxy-live-once.yml'){
+     // Precisely ONE user-requested paid experimental Fly execution:
+     // protected main push of its own file, original OIDC-bound job,
+     // shared-v4 (no paid dedicated IP) and mandatory 404 cleanup.
+     assert.match(body,/paths:\s*\n\s*- '\.github\/workflows\/v3-fly-nested-proxy-live-once\.yml'/);
+     assert.match(body,/github\.ref == 'refs\/heads\/main'/);
+     assert.match(body,/github\.event_name == 'push'/);
+     assert.match(body,/actions\/workflows\/v3-gh-fly-direct\.yml\/dispatches/);
+     assert.match(body,/inputs\[launch_fly\]=true/);
+     assert.match(body,/Always DELETE only this exact source\/nonce-owned Fly app/);
+     assert.match(body,/cancel-in-progress: false/);
+     assert.doesNotMatch(body,/FLY_API_TOKEN|FLY_READONLY_TOKEN|cortex-production/);
+     continue;
+   }
    assert.equal(body.includes('actions/workflows/v3-gh-fly-direct.yml/dispatches'),false,
-     'no automatic paid V3 GH Fly dispatch may exist in '+name);
+     'no other automatic paid V3 GH Fly dispatch may exist in '+name);
  }
  for(const paidFile of ['v3-gh-fly-direct.yml','v3-fly-machine-source.yml']){
    const workflow=contents.find(item=>item.name===paidFile)?.body;
