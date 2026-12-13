@@ -228,7 +228,8 @@ export function verifyIndependentPrivate6PNTeardown(plan,originalPublicKey,proof
   if(!isPlan(plan))reject('BAD_PLAN');
   decodePublicKey(originalPublicKey);
   if(!object(proof)||Object.keys(proof).sort().join(',')!==
-     ['app_http_status','peers_http_status','total_peers','peers'].sort().join(',')||
+     ['app_http_status','peers_http_status','total_peers','next_cursor','peers'].sort().join(',')||
+     proof.next_cursor!==null||
      proof.app_http_status!==404||proof.peers_http_status!==200||
      !Number.isSafeInteger(proof.total_peers)||proof.total_peers<0||
      proof.total_peers>200||!Array.isArray(proof.peers)||
@@ -236,14 +237,17 @@ export function verifyIndependentPrivate6PNTeardown(plan,originalPublicKey,proof
     reject('TEARDOWN_UNVERIFIED');
   // Real Fly peer listing must be complete, independently re-read AFTER
   // exact peer deletion. An app HTTP404 alone can never prove peer absence.
-  const seen=new Set();
+  const seen=new Set(),keys=new Set();
   for(const peer of proof.peers){
-    if(!object(peer)||typeof peer.name!=='string'||peer.name.length>150||
-       seen.has(peer.name)||typeof peer.pubkey!=='string'||
+    if(!keysAre(peer,['name','pubkey'])||
+       typeof peer.name!=='string'||peer.name.length<1||peer.name.length>150||
+       !/^[a-zA-Z0-9_.-]+$/.test(peer.name)||
+       seen.has(peer.name)||keys.has(peer.pubkey)||
        peer.name===plan.peerName||peer.pubkey===originalPublicKey)
       reject('PEER_STILL_PRESENT_OR_UNVERIFIED');
     decodePublicKey(peer.pubkey);
     seen.add(peer.name);
+    keys.add(peer.pubkey);
   }
   return Object.freeze({
     exactAppAbsentHTTP404:true,originalPeerAbsentInCompleteList:true,
