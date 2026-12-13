@@ -44,28 +44,42 @@ const result=(x,status=200)=>new Response(JSON.stringify(x),{
 });
 function db(){
   const records=new Map();
-  return {records,prepare(sql){return {bind(...args){return {
-    async first(){return records.get(args[0])||null;},
-    async run(){
-      if(sql.startsWith('INSERT INTO')){
-        const [id,source_sha,run_id,attemptV,nonceV,app_name,created_ms,deadline_ms]=args;
-        if(records.has(id))throw Error('replay');
-        records.set(id,{id,source_sha,run_id,attempt:attemptV,nonce:nonceV,
-          app_name,created_ms,deadline_ms,state:'CREATING_APP'});
-        return {meta:{changes:1}};
-      }
-      if(sql.startsWith('UPDATE ')){
-        const fields=sql.slice(sql.indexOf(' SET ')+5,sql.indexOf(' WHERE '))
-          .split(',').map(p=>p.trim().split('=')[0]);
-        const id=args.at(-1),entry=records.get(id);
-        if(!entry)return {meta:{changes:0}};
-        fields.forEach((f,i)=>entry[f]=args[i]);
-        return {meta:{changes:1}};
-      }
-      throw Error('unapproved SQL in dedicated V3 mock');
+  return {
+    records,
+    prepare(sql){
+      return {
+        bind(...args){
+          return {
+            async first(){
+              return records.get(args[0])||null;
+            },
+            async run(){
+              if(sql.startsWith('INSERT INTO')){
+                const [id,source_sha,run_id,attemptV,nonceV,app_name,
+                  created_ms,deadline_ms]=args;
+                if(records.has(id))throw Error('replay');
+                records.set(id,{id,source_sha,run_id,attempt:attemptV,
+                  nonce:nonceV,app_name,created_ms,deadline_ms,state:'CREATING_APP'});
+                return {meta:{changes:1}};
+              }
+              if(sql.startsWith('UPDATE ')){
+                const fields=sql.slice(sql.indexOf(' SET ')+5,
+                  sql.indexOf(' WHERE ')).split(',')
+                  .map(p=>p.trim().split('=')[0]);
+                const id=args.at(-1),entry=records.get(id);
+                if(!entry)return {meta:{changes:0}};
+                fields.forEach((f,i)=>entry[f]=args[i]);
+                return {meta:{changes:1}};
+              }
+              throw Error('unapproved SQL in dedicated V3 mock');
+            }
+          };
+        }
+      };
     }
-  };}};}};}
+  };
 }
+
 function rig(){
   const calls=[];
   let appCreated=false,peers=[],orgID='Organization_ZephyrPrivateNonNumericTest';
