@@ -191,3 +191,80 @@ test('broker returns no capability on OIDC-bound but tampered run/nonce, and nev
  }
  assert.equal(b.calls.length,0);
 });
+
+
+test('private broker exact-run network-inspect independently verifies complete app+peer inventories without write',async()=>{
+ const app=appName({run:c.run_id},nonce);
+ const network=exactRunPrivateNetwork({sha,run:c.run_id,attempt:c.run_attempt},nonce);
+ const pubkey=Buffer.alloc(32,7).toString('base64');
+ const cases=[
+   {phase:'before-create',status:200,own:0},
+   {phase:'after-create',status:200,own:1},
+   {phase:'before-create',foreignApp:true,status:503},
+   {phase:'after-create',foreignApp:true,status:503},
+   {phase:'after-create',foreignPeer:true,status:503},
+   {phase:'before-create',foreignPeer:true,status:503},
+   {phase:'before-create',malformedApp:true,status:503},
+   {phase:'after-create',malformedPeer:true,status:503},
+   {phase:'before-create',wrongOrg:true,status:503}
+ ];
+ for(const item of cases){
+   const calls=[];
+   const fetcher=async(url,opt)=>{
+     if(url==='https://token.actions.githubusercontent.com/.well-known/jwks')
+       return reply({keys:[key]});
+     calls.push({url,method:opt.method,data:opt.body?JSON.parse(opt.body):null});
+     assert.equal(opt.headers.Authorization,token);
+     assert.equal(opt.redirect,'manual');
+     if(url==='https://api.machines.dev/v1/apps?org_slug=personal'){
+       assert.equal(opt.method,'GET');
+       const apps=[{name:'unrelated-cortex',network:'default'}];
+       if(item.phase==='after-create')apps.push({name:app,network});
+       if(item.foreignApp)apps.push({name:'unrelated-network-member',network});
+       if(item.malformedApp)return reply({total_apps:apps.length+1,apps});
+       return reply({total_apps:apps.length,apps});
+     }
+     assert.equal(url,'https://api.fly.io/graphql');
+     assert.equal(opt.method,'POST');
+     assert.equal(opt.body,JSON.stringify({query:'query { organization(slug: "personal") { slug wireGuardPeers { totalCount nodes { name network pubkey } } } }'}));
+     const peers=item.foreignPeer?[{name:'unrelated-cortex-peer',network,pubkey}]:[];
+     if(item.malformedPeer)peers.push({name:'unverified',network:'',pubkey});
+     return reply({data:{organization:{slug:item.wrongOrg?'wrong':'personal',
+       wireGuardPeers:{totalCount:peers.length,nodes:peers}}}});
+   };
+   const result=await handleZephyrV3FlyBroker(
+     request('network-inspect',{...context,phase:item.phase}),
+     {FLY_READONLY_TOKEN:token},{fetcher});
+   assert.equal(result.status,item.status,JSON.stringify(item));
+   const output=await result.json();
+   assert.equal(output.mainnetAuthorized,false);
+   assert.equal(output.executedBFTFinalityVerified,false);
+   assert.equal(output.sourceSHA===sha,item.status===200);
+   for(const secret of ['unrelated-cortex','unrelated-network-member',
+     pubkey,network,'wireGuardPeers','FLY_READONLY_TOKEN'])
+     assert.equal(JSON.stringify(output).includes(secret),false);
+   if(item.status===200){
+     assert.equal(output.exact_owned_app_count,item.own);
+     assert.equal(output.exact_network_foreign_apps_absent,true);
+     assert.equal(output.exact_network_wireguard_peers_absent,true);
+     assert.deepEqual(calls.map(x=>x.method),['GET','POST']);
+   }else assert.ok(calls.length>=1);
+ }
+});
+test('private broker scoped 6PN inspection rejects phase or context injection BEFORE contacting provider',async()=>{
+ const b=backend(),env={FLY_READONLY_TOKEN:token};
+ for(const body of [
+   {...context,phase:'both'},
+   {...context,phase:'after-peer'},
+   {...context,phase:'before-create',network:'default'},
+   {...context,phase:'after-create',query:'mutation {addWireGuardPeer}'},
+   {...context,phase:'before-create',sourceSHA:'c'.repeat(40)},
+   {...context,phase:'before-create',runAttempt:'2'},
+   {...context,phase:'before-create',nonce:'f'.repeat(32)}
+ ]){
+   const response=await handleZephyrV3FlyBroker(request('network-inspect',body),
+     env,{fetcher:b.fetcher});
+   assert.notEqual(response.status,200);
+ }
+ assert.equal(b.calls.length,0);
+});
