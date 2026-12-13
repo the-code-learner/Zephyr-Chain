@@ -46,7 +46,8 @@ jq -e --arg action "$action" '
   .mainnet_authorized==false and
   (if $action=="backend-capability" then
     .state=="ZEPHYR_V3_FLY_SHARED_BROKER_CAPABILITY_VERIFIED" and
-    .shared_fly_broker_v3_verified==true and .fly_machine_launched==false
+    .shared_fly_broker_v3_verified==true and .fly_machine_launched==false and
+    .fly_6pn_source_contract_v1_ready==true
    elif $action=="start" then
     .state=="ZEPHYR_V3_FLY_MACHINE_CREATED_API" and .machine_created_verified==true
    elif $action=="status" then
