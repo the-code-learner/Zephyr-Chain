@@ -85,7 +85,7 @@ jobs:
 
   one-shot-original-four-runner-conditional-fly-dispatch:
     name: ONE-SHOT protected-main original 4-GH-runner conditional PRECOMMIT to real Fly (public audit tag)
-    if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'test(v3): original four GH conditional PRECOMMIT real Fly physical proof (#398)')"
+    if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'test(v3): original four GH conditional PRECOMMIT Fly 6PN retry (#400)')"
     needs: security-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -98,7 +98,7 @@ jobs:
         with:
           script: |
             const {owner, repo} = context.repo;
-            const expected = 'test(v3): original four GH conditional PRECOMMIT real Fly physical proof (#398)';
+            const expected = 'test(v3): original four GH conditional PRECOMMIT Fly 6PN retry (#400)';
             if (owner !== 'the-code-learner' || repo !== 'Zephyr-Chain' ||
                 context.eventName !== 'push' ||
                 context.ref !== 'refs/heads/main' ||
@@ -107,17 +107,17 @@ jobs:
               throw Error('NOT APPROVED: unexpected event, repository, branch or source commit');
             }
             const [pr, main] = await Promise.all([
-              github.rest.pulls.get({owner, repo, pull_number: 398}),
+              github.rest.pulls.get({owner, repo, pull_number: 400}),
               github.rest.repos.getBranch({owner, repo, branch: 'main'})
             ]);
             if (!pr.data.merged || pr.data.merge_commit_sha !== context.sha ||
                 main.data.commit.sha !== context.sha) {
-              throw Error('NOT APPROVED: original immutable protected-main PR #398 merge is not the current source');
+              throw Error('NOT APPROVED: original immutable protected-main PR #400 merge is not the current source');
             }
             // Atomic createRef is the one-use reservation BEFORE sending
             // workflow_dispatch. Duplicate jobs, reruns and later merges
             // fail closed; loss after reservation costs ZERO Fly usage.
-            const ref = 'refs/tags/zephyr-v3-four-gh-conditional-precommit-real-fly-once-pr398';
+            const ref = 'refs/tags/zephyr-v3-four-gh-conditional-precommit-real-fly-once-pr400';
             await github.rest.git.createRef({owner, repo, ref, sha: context.sha});
             // This exception is precisely GitHub's documented GITHUB_TOKEN
             // workflow_dispatch event: it invokes the PREEXISTING strict
@@ -126,7 +126,7 @@ jobs:
               owner, repo, workflow_id: 'v3-gh-fly-direct.yml',
               ref: 'main', inputs: {launch_fly: 'true', conditional_two_phase: 'true'}
             });
-            core.info('Original protected GitHub PR #398 one-use CONDITIONAL PRECOMMIT dispatch issued; physical Fly trial remains gated by four original GH keys, fifth polka, sixth independent bundle verifier, exact source OIDC, 6PN preflight and provider 404 cleanup.');
+            core.info('Original protected GitHub PR #400 one-use CONDITIONAL PRECOMMIT dispatch issued; physical Fly trial remains gated by four original GH keys, fifth polka, sixth independent bundle verifier, exact source OIDC, 6PN preflight and provider 404 cleanup.');
 
   original-gh-prevote-signers:
     name: Original GH-hosted Linux VM ${{ matrix.slot }} emits a real ML-DSA PREVOTE
