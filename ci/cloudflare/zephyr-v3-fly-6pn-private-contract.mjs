@@ -28,10 +28,14 @@ function scopeAllowed(c) {
 }
 export function exactPrivate6PNPlan(context) {
   if(!scopeAllowed(context))reject('SOURCE_CONTEXT');
-  const run=context.runID.slice(-10),n=context.nonce.slice(0,8);
-  const network=NETWORK_PREFIX+run+'-'+n;
-  const appName=APP_PREFIX+run+'-'+n;
-  const peerName=PEER_PREFIX+run+'-'+n;
+  // Bind names to the actual source revision AND GitHub attempt, not just
+  // the run ID and a 32-bit nonce fragment. Max 61 chars on all prefixes.
+  // The full 128-bit nonce and SHA remain in isPlan's exact context check.
+  const scope=[context.sourceSHA.slice(0,12),context.runID.slice(-10),
+    context.runAttempt.slice(-6),context.nonce.slice(0,16)].join('-');
+  const network=NETWORK_PREFIX+scope;
+  const appName=APP_PREFIX+scope;
+  const peerName=PEER_PREFIX+scope;
   if(BAD_NETWORK.has(network)||!network.startsWith(NETWORK_PREFIX)||
      network===appName||network.length>63||network.length<20)
     reject('NETWORK_NAME');
