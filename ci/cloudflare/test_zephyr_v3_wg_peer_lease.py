@@ -180,6 +180,8 @@ class OriginalRunPeerLeaseTest(unittest.TestCase):
             ("network", "default"), ("peer_name", "cortex-wg"),
             ("source_sha", "f" * 40), ("nonce", "e" * 32),
             ("lease_id", "unrelated-run"), ("client_pubkey", "nonsense"),
+            ("client_pubkey", "!" * 43 + "="),
+            ("client_pubkey", client_key(0)),
             ("deadline_ms", 2_000_000),
         ):
             modified = dict(a, **{field: value})
@@ -213,6 +215,14 @@ class OriginalRunPeerLeaseTest(unittest.TestCase):
         self.expect_refused(lambda: self.move(
             a, "ADD_UNCERTAIN", 2, "ACTIVE", 1_000_130,
             active_readback_ms=1_000_140, gateway_pubkey="bad"
+        ))
+        self.expect_refused(lambda: self.move(
+            a, "ADD_UNCERTAIN", 2, "ACTIVE", 1_000_130,
+            active_readback_ms=1_000_140, gateway_pubkey="!" * 43 + "="
+        ))
+        self.expect_refused(lambda: self.move(
+            a, "ADD_UNCERTAIN", 2, "ACTIVE", 1_000_130,
+            active_readback_ms=1_000_140, gateway_pubkey=client_key(0)
         ))
         self.expect_refused(lambda: self.move(
             a, "ADD_UNCERTAIN", 2, "ACTIVE", 1_000_130,
