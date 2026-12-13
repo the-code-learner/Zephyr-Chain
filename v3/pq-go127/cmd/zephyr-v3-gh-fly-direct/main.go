@@ -460,7 +460,7 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		OriginalConditionalPrecommitVerified:       proof.conditional,
 		OriginalFourPolkaWitnessesVerified:         proof.conditional,
 		ExternalValidatorRosterPinned:              false,
-		OriginalRunnerPrecommitQCSHA256:              precommitDigestText}, nil
+		OriginalRunnerPrecommitQCSHA256:            precommitDigestText}, nil
 }
 func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zephyr-v3-gh-fly-direct", flag.ContinueOnError)
