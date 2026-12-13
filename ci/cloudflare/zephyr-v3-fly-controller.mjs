@@ -96,6 +96,23 @@ async function authenticate(header,fetcher,now){
 function appName(c,nonce){
   return 'zephyr-v3-fly-'+c.run.slice(-10)+'-'+nonce.slice(0,8);
 }
+// Bind an ORIGINAL app creation to an explicit per-GitHub-run private Fly 6PN.
+// No Fly app, even a source-only one, may silently join the default personal
+// organization network (which may contain unrelated CORTEX applications).
+// Keep existing historical appName() for D1 cleanup compatibility.
+function exactRunPrivateNetwork(c,nonce){
+  if(!c||!SHA.test(c.sha)||!NUM.test(String(c.run))||
+     !NUM.test(String(c.attempt))||!NONCE.test(nonce))
+    throw Error('V3_6PN_NO_GO_BAD_ORIGINAL_RUN_SCOPE');
+  const scope=[
+    c.sha.slice(0,12),String(c.run).slice(-10),
+    String(c.attempt).slice(-6),nonce.slice(0,16)
+  ].join('-');
+  const network='zephyr-v3-6pn-'+scope;
+  if(network.length>63||!/^[a-z][a-z0-9-]*$/.test(network))
+    throw Error('V3_6PN_NO_GO_BAD_EXACT_PRIVATE_NETWORK');
+  return network;
+}
 function inputAllowed(o,c){
   if(!o||typeof o!=='object'||Array.isArray(o)||
      o.sourceSHA!==c.sha||o.runID!==c.run||o.runAttempt!==c.attempt||
@@ -387,7 +404,8 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
           "INSERT INTO zephyr_v3_fly_jobs (id,source_sha,run_id,attempt,nonce,app_name,state,created_ms,deadline_ms) VALUES (?,?,?,?,?,?,'CREATING_APP',?,?)")
           .bind(id,c.sha,c.run,c.attempt,o.nonce,name,now,limit).run();
       }catch{return reply(409,'ZEPHYR_V3_FLY_ALREADY_CLAIMED_OR_ACTIVE');}
-      const created=await fly(env,request.headers.get('authorization'),c,o.nonce,'POST','',{name,org_slug:'personal'},options);
+      const created=await fly(env,request.headers.get('authorization'),c,o.nonce,'POST','',
+        {name,org_slug:'personal',network:exactRunPrivateNetwork(c,o.nonce)},options);
       if(created.status!==201){
         await patch(env,id,{state:'CREATE_APP_UNCERTAIN',create_app_http:created.status,checked_ms:now});
         return reply(503,'ZEPHYR_V3_FLY_APP_CREATE_NOT_PROVEN');
@@ -498,4 +516,4 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
   }catch{return reply(503,'ZEPHYR_V3_FLY_PROVIDER_OR_DB_UNCERTAIN');}
 }
 export default {fetch:handle};
-export {handle,claimsAllowed,machinePayload,directMachinePayload,appName,exitCode};
+export {handle,claimsAllowed,machinePayload,directMachinePayload,appName,exactRunPrivateNetwork,exitCode};
