@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -35,6 +36,42 @@ func executedRunnerTestScope(t *testing.T) (challenge, string) {
 		t.Fatal(err)
 	}
 	return c, dir
+}
+
+// A one-process unit test cannot have four real Linux VM boot UUIDs.
+// Re-sign a distinct SYNTHETIC boot receipt using the SAME original key.
+// Production exec-boot cannot choose an ID and still reads /proc.
+func testReSignDistinctOriginalBoot(t *testing.T, c challenge, slot int, path string) {
+	t.Helper()
+	keyFile, err := liveKeyFile(slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := loadLiveRunnerKey(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot := fmt.Sprintf("11111111-2222-3333-4444-%012d", slot+1)
+	w, err := pqwire.SignExperimental(
+		key, pqwire.PurposeWitness, c.network(), 0, 1, 0,
+		c.hostTarget(slot, boot),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := w.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := pqwire.GHRunnerSignedBoot{
+		Slot: slot, BootID: boot, PublicKey: key.PublicKey().Bytes(), HostZPQ: raw,
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(path, claim); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func executedArgs(c challenge, mode string, pairs ...string) []string {
@@ -70,6 +107,7 @@ func TestExecutedLiveFourOriginalKeysReexecuteBeforeBlockPREVOTEAndConditionalPR
 			"-slot", strconv.Itoa(i),
 			"-out", filepath.Join(dir, "exec-boot-"+strconv.Itoa(i)+".json"),
 		)
+		testReSignDistinctOriginalBoot(t, c, i, filepath.Join(dir, "exec-boot-"+strconv.Itoa(i)+".json"))
 		seed, err := liveKeyFile(i)
 		if err != nil {
 			t.Fatal(err)
@@ -176,6 +214,7 @@ func TestExecutedLiveRejectsFalseExecutionDuplicateJSONAndProposerSubstitution(t
 		executedMustRun(t, c, "exec-boot",
 			"-slot", strconv.Itoa(i),
 			"-out", filepath.Join(dir, "exec-boot-"+strconv.Itoa(i)+".json"))
+		testReSignDistinctOriginalBoot(t, c, i, filepath.Join(dir, "exec-boot-"+strconv.Itoa(i)+".json"))
 	}
 	unsigned := filepath.Join(dir, "unsigned-candidate.json")
 	executedMustRun(t, c, "exec-candidate", "-dir", dir, "-out", unsigned)
