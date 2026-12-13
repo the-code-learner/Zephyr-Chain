@@ -176,6 +176,7 @@ test('valid GH DIRECT OIDC allows exactly scoped source command, one paid IPv4, 
  const cap=await (await handle(post('backend-capability'),e,{fetcher:fly.fetcher})).json();
  assert.equal(cap.state,'ZEPHYR_V3_FLY_SHARED_BROKER_CAPABILITY_VERIFIED');
  assert.equal(cap.shared_fly_broker_v3_verified,true);
+ assert.equal(cap.fly_6pn_source_contract_v1_ready,true);
  assert.equal(fly.calls.length,0);
  const start=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
  assert.equal(start.state,'ZEPHYR_V3_FLY_DIRECT_MACHINE_CREATED_API');
