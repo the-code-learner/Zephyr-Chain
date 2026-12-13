@@ -27,6 +27,94 @@ func testLocalWALPins(p10, p11 ExperimentalFencedHeightEvidence) map[uint64]Expe
 	}
 }
 
+// A profile with individually well-formed H10 and H11 checkpoints can
+// still be unsafe if the H11 parent does not equal the actual H10 tip.
+// The original key must never be permitted to sign a different history
+// merely because that history was preprovisioned in the same local file.
+func TestV3LocalWALRejectsDisconnectedTrustedHeightAncestry(t *testing.T) {
+	f, _, signer, _, _, p10, p11 := testVerifiedCandidateFixture(t)
+	genesis, err := NewExperimentalSigningJournalGenesis(
+		signer.publicKey, f.network, 7, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := testLocalWALPins(p10, p11)
+	if _, err := experimentalLocalPinsDigest(genesis, good); err != nil {
+		t.Fatalf("authentic contiguous H10-H11 trusted profile refused: %v", err)
+	}
+	tests := []struct {
+		name   string
+		mutate func(map[uint64]ExperimentalLocalHeightPins)
+	}{
+		{"forked H11 parent hash", func(pins map[uint64]ExperimentalLocalHeightPins) {
+			p := pins[11]
+			p.Parent.BlockHash[0] ^= 0x80
+			pins[11] = p
+		}},
+		{"forked H11 parent state", func(pins map[uint64]ExperimentalLocalHeightPins) {
+			p := pins[11]
+			p.ParentStateRoot[0] ^= 0x80
+			pins[11] = p
+		}},
+		{"forked H11 committee", func(pins map[uint64]ExperimentalLocalHeightPins) {
+			p := pins[11]
+			p.Parent.ActiveRosterRoot[0] ^= 0x80
+			p.Tip.ActiveRosterRoot = p.Parent.ActiveRosterRoot
+			pins[11] = p
+		}},
+		{"unauthorized H11 epoch", func(pins map[uint64]ExperimentalLocalHeightPins) {
+			p := pins[11]
+			p.Parent.ActiveEpoch++
+			p.Tip.ActiveEpoch++
+			pins[11] = p
+		}},
+		{"unauthorized initial epoch", func(pins map[uint64]ExperimentalLocalHeightPins) {
+			p := pins[10]
+			p.Parent.ActiveEpoch++
+			p.Tip.ActiveEpoch++
+			pins[10] = p
+		}},
+		{"skipped H11", func(pins map[uint64]ExperimentalLocalHeightPins) {
+			p := pins[11]
+			delete(pins, 11)
+			p.Parent.Height = 11
+			p.Tip.Height = 12
+			pins[12] = p
+		}},
+		{"unexpected earlier height", func(pins map[uint64]ExperimentalLocalHeightPins) {
+			p := pins[10]
+			p.Parent.Height = 8
+			p.Tip.Height = 9
+			pins[9] = p
+		}},
+		{"extra disconnected later height", func(pins map[uint64]ExperimentalLocalHeightPins) {
+			p := pins[11]
+			p.Parent.Height = 13
+			p.Tip.Height = 14
+			pins[14] = p
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			pins := testLocalWALPins(p10, p11)
+			tc.mutate(pins)
+			if _, err := experimentalLocalPinsDigest(genesis, pins); !errors.Is(err, ErrExperimentalLocalWAL) {
+				t.Fatalf("disconnected operator-provisioned ancestry accepted: %v", err)
+			}
+			dir := t.TempDir()
+			if err := os.Chmod(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ProvisionExperimentalLocalWAL(dir, genesis, pins); !errors.Is(err, ErrExperimentalLocalWAL) {
+				t.Fatalf("unsafe trusted profile persisted to a new WAL: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, experimentalLocalWALName)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unsafe profile created a signing journal: %v", err)
+			}
+		})
+	}
+}
+
 func TestV3LocalWALRealMLDSASignerCrashRestartH10H11(t *testing.T) {
 	f, _, original, c10, c11, p10, p11 := testVerifiedCandidateFixture(t)
 	ctx := context.Background()
