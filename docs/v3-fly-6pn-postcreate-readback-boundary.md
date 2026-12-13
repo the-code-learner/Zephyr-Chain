@@ -1,5 +1,8 @@
 # Zephyr V3 — fail-closed scoped Fly 6PN post-create readback
 
+> **Live result, 13 December 2026:** [original conditional GH↔Fly retry #49160035105](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49160035105) has now finished **SUCCESS** after this bounded 6PN fix. The real isolated Fly app+Machine were created, the two-phase ML-DSA PREVOTE/PRECOMMIT QCs were verified over original inner TLS1.3/X25519MLKEM768, the original Fly Machine exited 0, and exact app cleanup HTTP 404 passed. This proves positive network readback for one run, **not** that delayed inventory was definitively the cause of the earlier failure; mainnet NO-GO. See [verified physical evidence](v3-gh-fly-original-two-phase-real-wan-proof-20261213.md).
+
+
 **13 December 2026 | physical original 4-GH-runner conditional PRECOMMIT trial | P0 #327 / #290**
 
 ## Verified failed physical trial, no paid Machine

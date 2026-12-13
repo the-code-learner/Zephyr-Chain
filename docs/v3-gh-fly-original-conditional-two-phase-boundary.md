@@ -1,5 +1,8 @@
 # Zephyr V3 — original-run conditional two-phase WAN proof verifier
 
+> **Later independently verified physical milestone, 13 December 2026:** [real run #49160035105](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49160035105) finished **SUCCESS**: four original GH ML-DSA validator keys, fifth polka publisher, sixth two-phase verifier and an original Fly Go receiver verified both 3/4 PREVOTE and PRECOMMIT QCs with original-key polka witnesses over inner TLS1.3/X25519MLKEM768. Provider verified exact original Fly app cleanup HTTP 404. The 2026-12-13 source-only limitations below are historical boundaries of **PR #396**, not current two-phase WAN status. **Still no executed BFT finality, independent custody/roster or mainnet GO.** Full evidence in [real two-phase WAN proof](v3-gh-fly-original-two-phase-real-wan-proof-20261213.md).
+
+
 **13 December 2026 | P0 #290 / #327 | source-only verifier, MAINNET NO-GO**
 
 ## Verified real physical baseline
