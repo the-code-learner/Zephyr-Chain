@@ -1,0 +1,63 @@
+# One-shot source-only REAL GitHub-hosted CI -> independent Fly Machine
+# Triggered exactly when this file first merges into protected main.
+# This dispatches the existing OIDC + D1 fenced V3 source workflow; the
+# GH_TOKEN is limited to GitHub actions and NEVER leaves this job.
+# It has ZERO direct Fly/Cloudflare tokens, VM permissions or consensus roles.
+# No CORTEX/Worker/D1 edits; existing source workflow always cleans its app.
+name: V3 one-shot dispatch original GH to real Fly Machine source smoke
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v3-fly-live-source-one-shot.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-live-fly-one-shot-dispatch
+  cancel-in-progress: false
+
+jobs:
+  dispatch-existing-v3-original-OIDC:
+    if: github.repository == 'the-code-learner/Zephyr-Chain' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Protected MAIN source and exact GitHub repository guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'the-code-learner/Zephyr-Chain'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_EVENT_NAME" = push
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -f .github/workflows/v3-fly-machine-source.yml
+          grep -q '^  workflow_dispatch:' .github/workflows/v3-fly-machine-source.yml
+          grep -q 'Fly control plane must confirm machine with exit code zero' .github/workflows/v3-fly-machine-source.yml
+          grep -q 'Always reconcile/delete exact-owned Fly app' .github/workflows/v3-fly-machine-source.yml
+          echo 'PASS: original protected main source checked before triggering a single bounded real Fly Machine source smoke.'
+      - name: Dispatch exactly one existing opt-in Fly Machine source smoke (paid machine; D1 one-active fence)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Never request Fly via an external plugin or add a new Fly token.
+          # The already-deployed V3 Cloudflare private broker is the sole
+          # administrator, and it independently checks GitHub OIDC claims.
+          # GitHub REST workflow_dispatch uses the canonical boolean string.
+          gh api -X POST \
+            -H 'Accept: application/vnd.github+json' \
+            "repos/the-code-learner/Zephyr-Chain/actions/workflows/v3-fly-machine-source.yml/dispatches" \
+            -f ref=main \
+            -f 'inputs[launch_fly]=true' > /dev/null
+          echo 'DISPATCHED: exact V3-only workflow on real GH VM -> Cloudflare admin broker -> one physical Fly VM, always provider-verified cleanup.'
+          echo 'UNPROVEN: direct GH-Fly WireGuard peer, WAN authentication, true BFT finality or mainnet GO.'
