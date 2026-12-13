@@ -43,7 +43,7 @@ func TestV3GHFlySignedH1ExactTipAnchorAdmission(t *testing.T) {
   "wrong parent role":{p,q,qp,qp},
   "wrong tip role":{p,q,pp,pp},
   "swapped signatures":{q,p,pp,qp},
-  "invalid tip signature":{p,func()pqwire.ExperimentalCheckpointAnchor{v:=q;v.Signature[0]^=1;return v}(),pp,qp},
+  "invalid tip signature":{p,func()pqwire.ExperimentalCheckpointAnchor{v:=q;v.Signature=append([]byte(nil),q.Signature...);v.Signature[0]^=1;return v}(),pp,qp},
   "wrong tip commitment":{p,q,pp,func()pqwire.ExperimentalAnchorPin{v:=qp;v.Commitment[0]^=1;return v}()},
   "wrong tip authority":{p,q,pp,func()pqwire.ExperimentalAnchorPin{v:=qp;v.AuthorityPublicKey=append([]byte(nil),pp.AuthorityPublicKey...);return v}()},
   "missing parent pin":{p,q,pqwire.ExperimentalAnchorPin{},qp},
