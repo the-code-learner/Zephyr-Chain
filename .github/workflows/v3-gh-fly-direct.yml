@@ -116,6 +116,15 @@ jobs:
             "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-cert.pem" \
             "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-key.pem" \
             "$RUNNER_TEMP/v3-gh-fly-direct-broker.json"
+      - name: Require BOTH controller and private broker 6PN source-contract attestation before ANY Fly app or IPv4
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e '.state=="ZEPHYR_V3_FLY_SHARED_BROKER_CAPABILITY_VERIFIED" and
+            .shared_fly_broker_v3_verified==true and
+            .fly_6pn_source_contract_v1_ready==true and
+            .mainnet_authorized==false and .fly_machine_launched==false' \
+            "$RUNNER_TEMP/v3-gh-fly-direct-broker.json" >/dev/null
       - name: Create ONE isolated source-pinned Fly app, allocate temporary dedicated IPv4, launch ONE raw TCP passthrough VM
         id: started
         run: |
@@ -171,7 +180,9 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Always DELETE only this exact source/nonce-owned Fly app; verify provider HTTP 404
-        if: always() && steps.ephemeral.outcome == 'success'
+        # Cleanup is mandatory after any attempted start, but never call Fly
+        # when the admission gate blocked start before app creation.
+        if: always() && steps.ephemeral.outcome == 'success' && (steps.started.outcome == 'success' || steps.started.outcome == 'failure')
         run: |
           set -euo pipefail
           for i in $(seq 1 15); do
