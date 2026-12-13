@@ -435,6 +435,15 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
   if(typeof env?.FLY_SHARED_INTERNAL?.fetch!=='function')
     return reply(503,'ZEPHYR_V3_FLY_SHARED_WORKER_NOT_BOUND');
   if(suffix==='start'){
+    // Preserve original exact-run replay/one-active-job semantics. An
+    // existing job must yield 409 before a new provider snapshot: the
+    // original app may legitimately exist on this nonce's 6PN already.
+    if(typeof env?.FLY_V3_DB?.prepare!=='function')
+      return reply(503,'ZEPHYR_V3_FLY_DB_UNAVAILABLE');
+    try{
+      const existing=await row(env,c.run+'-'+c.attempt+'-'+o.nonce.slice(0,16));
+      if(existing)return reply(409,'ZEPHYR_V3_FLY_ALREADY_CLAIMED_OR_ACTIVE');
+    }catch{return reply(503,'ZEPHYR_V3_FLY_DB_UNAVAILABLE');}
     const authorization=request.headers.get('authorization');
     const cap=await checkSharedBrokerCapability(env,authorization,c,o);
     if(cap.status!==200)return cap; // Before any D1 job claim or billed VM!
