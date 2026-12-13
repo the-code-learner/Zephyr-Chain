@@ -37,6 +37,11 @@ func TestV3LocalWALRealMLDSASignerCrashRestartH10H11(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	// GitHub's test TempDir may inherit 0755; the WAL never silently
+	// relaxes its 0700 owner-only directory requirement.
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	wal, err := ProvisionExperimentalLocalWAL(dir, genesis, pins)
 	if err != nil {
 		t.Fatal(err)
@@ -190,6 +195,11 @@ func TestV3LocalWALTwoIndependentOSProcessesRaceSingleOriginalKey(t *testing.T) 
 			genesis.State, pins[10], pins[11], err)
 	}
 	dir := t.TempDir()
+	// GitHub's test TempDir may inherit 0755; the WAL never silently
+	// relaxes its 0700 owner-only directory requirement.
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	w, err := ProvisionExperimentalLocalWAL(dir, genesis, pins)
 	if err != nil {
 		t.Fatal(err)
@@ -265,6 +275,11 @@ func TestV3LocalWALRefusesPinSwapTruncationSymlinksAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	// GitHub's test TempDir may inherit 0755; the WAL never silently
+	// relaxes its 0700 owner-only directory requirement.
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := OpenExperimentalLocalWAL(dir, genesis, pins); !errors.Is(err, ErrExperimentalLocalWAL) {
 		t.Fatalf("missing file was silently reprovisioned: %v", err)
 	}
