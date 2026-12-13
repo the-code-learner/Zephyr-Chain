@@ -717,6 +717,8 @@ func runExecutedLive(args []string, out, stderr io.Writer) int {
 		}
 		fmt.Fprintln(out, "PASS: executed H1 actual signed transfer + original-four GH ML-DSA PREVOTE/polka/PRECOMMIT QCs; lab pins, no BFT finality")
 		return 0
+	case "exec-h2-candidate", "exec-h2-propose", "exec-h2-prevote", "exec-h2-polka", "exec-h2-precommit", "exec-h2-finalize":
+		return runExecutedH2(mode, c, *slot, *dir, *candidate, *qcPath, *output, *witness, out, stderr)
 	default:
 		return refuse("unknown executed-runner mode or any production activation")
 	}
