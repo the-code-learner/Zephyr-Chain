@@ -194,8 +194,11 @@ func hybrid(conn *tls.Conn, client bool) ([32]byte, error) {
 	return out, nil
 }
 func read(conn *tls.Conn, v any) error {
-	line, err := bufio.NewReader(io.LimitReader(conn, 100001)).ReadBytes('\n')
-	if err != nil || len(line) > 100000 || len(line) < 20 {
+	// The bounded two-phase packet is larger than the PREVOTE-only
+	// packet. Keep a strict single-line cap, including the transport ML-DSA
+	// vote and JSON envelope, without permitting unbounded stream reads.
+	line, err := bufio.NewReader(io.LimitReader(conn, 160001)).ReadBytes('\n')
+	if err != nil || len(line) > 160000 || len(line) < 20 {
 		return rejected
 	}
 	d := json.NewDecoder(bytes.NewReader(line))
