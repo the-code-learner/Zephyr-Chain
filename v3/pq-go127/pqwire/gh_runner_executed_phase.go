@@ -29,11 +29,11 @@ type GHRunnerExecutedPhaseBundle struct {
 // All authentication of parent and post-execution state pins is an external
 // caller responsibility, never something a peer packet can self-attest.
 type GHRunnerExecutedPhaseResult struct {
-	ExecutedBlockHash    [32]byte
-	ExecutedStateRoot    [32]byte
-	OriginalRosterRoot   [32]byte
-	PrevoteQCSHA256      [32]byte
-	PrecommitQCSHA256    [32]byte
+	ExecutedBlockHash  [32]byte
+	ExecutedStateRoot  [32]byte
+	OriginalRosterRoot [32]byte
+	PrevoteQCSHA256    [32]byte
+	PrecommitQCSHA256  [32]byte
 }
 
 // VerifyOriginalGHRunnerExecutedPhases independently re-executes the full
@@ -189,10 +189,10 @@ func VerifyOriginalGHRunnerExecutedPhases(
 		}
 	}
 	return GHRunnerExecutedPhaseResult{
-		ExecutedBlockHash: target,
-		ExecutedStateRoot: expectedExecutedStateRoot,
+		ExecutedBlockHash:  target,
+		ExecutedStateRoot:  expectedExecutedStateRoot,
 		OriginalRosterRoot: root,
-		PrevoteQCSHA256: prevoteDigest,
-		PrecommitQCSHA256: sha256.Sum256(b.PrecommitQC),
+		PrevoteQCSHA256:    prevoteDigest,
+		PrecommitQCSHA256:  sha256.Sum256(b.PrecommitQC),
 	}, nil
 }
