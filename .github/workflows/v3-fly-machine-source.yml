@@ -53,6 +53,7 @@ jobs:
             .fly_6pn_source_contract_v1_ready==true' \
             "$RUNNER_TEMP/v3-fly-broker-capability.json" >/dev/null
       - name: V3-only isolated Cloudflare OIDC request for one ephemeral Fly Machine
+        id: launched
         run: |
           bash scripts/v3-gh-fly-controller.sh start \
             "$RUNNER_TEMP/zephyr-v3-fly-nonce.txt" "$RUNNER_TEMP/v3-fly-start.json"
@@ -77,7 +78,10 @@ jobs:
           [[ "$reached" -eq 1 ]] || { echo 'Fly Machine source-only exit 0 not proven' >&2; exit 1; }
           echo 'FLY_MACHINE_REAL_SOURCE_SHA_GO_127_V3_CRYPTO_AND_LOCAL_PEER_TESTS_EXIT_0=PASS'
       - name: Always reconcile/delete exact-owned Fly app; retry pending asynchronous deletion until verified 404
-        if: always() && steps.nonce.outcome == 'success'
+        # No Fly app can exist if the admission check prevented the start step.
+        # If start was attempted (even failed/timed out), exact-app cleanup
+        # MUST still run to reconcile ambiguous create outcomes.
+        if: always() && steps.nonce.outcome == 'success' && (steps.launched.outcome == 'success' || steps.launched.outcome == 'failure')
         shell: bash
         run: |
           set -euo pipefail
