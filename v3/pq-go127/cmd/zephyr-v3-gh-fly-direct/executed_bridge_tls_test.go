@@ -392,7 +392,7 @@ func TestV3GHFlyExecutedPublicArtifactPreflightDoesNotSelfPinOrAcceptAmbiguousJS
 	s := scope{SHA: strings.Repeat("a", 40), Run: "12345", Attempt: "1", RequireGHRunnerPolka: true, RequireExecutedProof: true}
 	b, parent, start, tip := testExecutedFlyOriginalH1(t, s)
 	s.ExecutedParentPin, s.ExecutedParentStateRoot, s.ExecutedTipStateRoot = parent, start, tip
-			s.ExecutedTipBlockHash = b.Candidate.Proposal.Target
+	s.ExecutedTipBlockHash = b.Candidate.Proposal.Target
 	raw, err := json.Marshal(b)
 	if err != nil {
 		t.Fatal(err)
