@@ -74,6 +74,26 @@ activation. See [V3-only proposer boundary](../../docs/v3-single-protocol-propos
 and cutover P0 [#302](https://github.com/the-code-learner/Zephyr-Chain/issues/302).
 **Mainnet NO-GO.**
 
+## V3-only independent multi-height executed PREVOTE/PRECOMMIT verifier (source-only)
+
+The existing `cmd/zephyr-v3-verify` can optionally take both `-trusted-tip`
+and `-executed-chain`, in addition to the three separately provisioned
+original genesis inputs. This reuses the already-tested ML-DSA-65
+`VerifyPinnedExperimentalV3OnlyChain` to validate contiguous fully signed
+proposal/PREVOTE/PRECOMMIT H1/H2+ block proofs, complete actual ordered
+transfer execution, nonces/balances, exact state/body roots and old-to-new
+roster activation. The **terminal checkpoint and state root must come from
+the operator's separate authenticated pin file**, never the received proof.
+Files are strictly size, inode, permission and duplicate/unknown-JSON-checked.
+Success emits no private material, no consensus or mainnet authorization.
+Physical GH↔Fly quorum verification so far used a source-run challenge;
+this new verifier is a **reusable prerequisite** for executing block
+proofs over WAN, NOT a claim those transfers already crossed that network.
+See [independently pinned executed chain CLI boundary](../../docs/v3-independent-executed-two-phase-cli-boundary.md),
+[#290](https://github.com/the-code-learner/Zephyr-Chain/issues/290) and
+[#327](https://github.com/the-code-learner/Zephyr-Chain/issues/327).
+**Mainnet NO-GO.**
+
 ## V3-only read-only genesis verification utility (no V2 runtime)
 
 The first executable V3-only cryptographic preflight now lives at
