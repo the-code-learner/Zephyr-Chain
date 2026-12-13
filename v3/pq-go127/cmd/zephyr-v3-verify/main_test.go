@@ -16,16 +16,16 @@ import (
 )
 
 type testCLIInput struct {
-	pin        []byte
-	inventory  []byte
-	proof      []byte
-	cert       pqwire.ExperimentalGenesisCertificate
-	council    []*mldsa.PrivateKey
-	validators []*mldsa.PrivateKey
+	pin         []byte
+	inventory   []byte
+	proof       []byte
+	cert        pqwire.ExperimentalGenesisCertificate
+	council     []*mldsa.PrivateKey
+	validators  []*mldsa.PrivateKey
 	accountKeys []*mldsa.PrivateKey
-	roster     []pqwire.Validator
-	ledger     []pqwire.ExperimentalAccount
-	network    [32]byte
+	roster      []pqwire.Validator
+	ledger      []pqwire.ExperimentalAccount
+	network     [32]byte
 }
 
 func testSignedV3CLIInput(t *testing.T) testCLIInput {
