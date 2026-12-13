@@ -10,6 +10,8 @@ import {
   FIXED_6PN_PEER_MUTATION,FIXED_6PN_PEER_REMOVE_MUTATION
 } from './zephyr-v3-fly-6pn-private-contract.mjs';
 
+import {appName as deployedFlyAppName,exactRunPrivateNetwork as deployedFlyNetwork} from './zephyr-v3-fly-controller.mjs';
+
 const original={sourceSHA:'a'.repeat(40),runID:'987654321',runAttempt:'1',nonce:'f'.repeat(32)};
 const plan=()=>exactPrivate6PNPlan(original);
 const input=()=>exactPrivateAppCreateBody(plan());
@@ -21,6 +23,10 @@ const noGo=fn=>assert.throws(fn,/V3_6PN_NO_GO_/);
 
 test('derived app, peer, and custom 6PN names are exact source/run/nonce pinned and unrelated to default network',()=>{
   const p=plan(),a=input();
+  const controllerRun={sha:original.sourceSHA,run:original.runID,attempt:original.runAttempt};
+  assert.equal(p.appName,deployedFlyAppName(controllerRun,original.nonce));
+  assert.equal(p.network,deployedFlyNetwork(controllerRun,original.nonce));
+  assert.equal(p.peerName,'zephyr-v3-wg-'+p.network.slice('zephyr-v3-6pn-'.length));
   assert.equal(p.appName,'zephyr-v3-fly-987654321-ffffffff');
   assert.equal(p.network,'zephyr-v3-6pn-aaaaaaaaaaaa-987654321-1-ffffffffffffffff');
   assert.equal(p.peerName,'zephyr-v3-wg-aaaaaaaaaaaa-987654321-1-ffffffffffffffff');
