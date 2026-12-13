@@ -11,12 +11,12 @@ import (
 const executedGHFixtureSHA = "b485d7c8481fcd757e261c00ecc05f083c83e769"
 
 type originalGHExecutedFixture struct {
-	bundle   GHRunnerExecutedPhaseBundle
-	parent   ExperimentalCheckpoint
-	start    [32]byte
-	tipRoot  [32]byte
-	keys     []*mldsa.PrivateKey
-	wallet   *mldsa.PrivateKey
+	bundle  GHRunnerExecutedPhaseBundle
+	parent  ExperimentalCheckpoint
+	start   [32]byte
+	tipRoot [32]byte
+	keys    []*mldsa.PrivateKey
+	wallet  *mldsa.PrivateKey
 }
 
 func makeOriginalGHExecutedFixture(t *testing.T) originalGHExecutedFixture {
