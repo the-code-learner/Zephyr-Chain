@@ -535,3 +535,52 @@ The only Fly resource-creating jobs remain explicit protected-main
 workflow_dispatch launch_fly=true; do **not** substitute a main push,
 cron, PR, or source-only assertion for this operator authorization.
 **Production V3 only, mainnet NO-GO.**
+
+
+## Real kernel WireGuard pair on one GitHub-hosted runner (NO Fly)
+
+The original GitHub-hosted-runner preflight initially proved only that one
+WireGuard interface could be created and removed, with **no remote peer**.
+The V3-only companion test at
+scripts/v3-gh-fly-wireguard-two-netns-lab.sh
+extends this with a **real same-host network tunnel**:
+
+- Generate two unrelated ephemeral WireGuard private keys using the original
+  GH runner, umask 077; copy them to exact root-only /etc/wireguard
+  paths required by GitHub Ubuntu AppArmor. The existing AppArmor profile,
+  any pre-existing /etc/wireguard directory and all unrelated keys remain
+  untouched. **No private key or token is uploaded or printed.**
+- Create two separate Linux network namespaces, connected solely over a
+  single temporary RFC5737 local veth pair. Each namespace owns its own
+  WireGuard wg0, independent peer key, fixed private UDP listener and
+  fdaa-prefixed **local test-only** IPv6 address. There is deliberately **no
+  default route**. No Fly resource, DNS name, GitHub artifact, shared
+  Cloudflare Worker or WAN service is used.
+- From the first namespace, complete a **real IPv6 TCP application
+  request/response** to a Python listener in the second namespace *over the
+  WireGuard interface*, and verify the SHA-256 response. Independently
+  examine **both** kernel peer state: positive, fresh WireGuard handshake
+  timestamps and positive receive **and** transmit byte counters. Merely
+  configuring the interface, hearing a fake underlay echo, or transferring
+  only one-way UDP does not count as a successful test.
+- On both success and failure, delete exact-owned namespaces, test veth
+  links, root-only private keys and runner-local files. Require independent
+  namespace absence and private-key absence readback. A teardown error fails
+  the workflow. Do not mask errors by treating expired ephemeral runner
+  lifetime as successful cleanup.
+
+This measures WireGuard host functionality for a **future GH runner to Fly
+custom-6PN experiment**. The two namespaces are inside **ONE physical GitHub
+VM**; they are neither independent providers/operators nor proof of remote
+UDP reachability. TCP here has no PQ TLS authentication: inner production
+identity still requires actual TLS1.3 X25519MLKEM768 with mutual ML-DSA-65
+exporter-bound authentication, signed V3 QC, distinct validator custody
+and multi-host Byzantine fault recovery. The Fly network-inspect provider
+snapshots are also not transactional admission locks.
+
+This new test runs under the existing public, free GitHub Actions
+v3-gh-fly-wireguard-host-preflight.yml workflow and cannot request
+the existing Fly secret or create a Fly app/Machine/peer. Subsequent paid
+Fly experiments remain protected by **manual main-branch
+workflow_dispatch launch_fly=true**. Never report this same-host lab as a
+remote GitHub-Fly devnet, or as mainnet GO. **MAINNET NO-GO.**
