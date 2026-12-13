@@ -373,12 +373,18 @@ func runServer(s scope, certB64, keyB64, bind string) error {
 	return rejected
 }
 func probe(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, runnerPolka *pqwire.GHRunnerPolkaBundle) (report, error) {
-	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, runnerPolka, nil)
+	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, runnerPolka, nil, nil)
 }
 func probeConditional(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, conditional *pqwire.GHRunnerConditionalPhaseBundle) (report, error) {
-	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, conditional)
+	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, conditional, nil)
 }
-func probeProof(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, runnerPolka *pqwire.GHRunnerPolkaBundle, conditional *pqwire.GHRunnerConditionalPhaseBundle) (report, error) {
+// The executed packet is opt-in and cannot be sent by any existing
+// CI workflow or public CLI mode. All three authenticated remote pins
+// must be configured before this helper may succeed.
+func probeExecuted(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, b *pqwire.GHRunnerExecutedPhaseBundle) (report, error) {
+	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, nil, b)
+}
+func probeProof(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, runnerPolka *pqwire.GHRunnerPolkaBundle, conditional *pqwire.GHRunnerConditionalPhaseBundle, executed *pqwire.GHRunnerExecutedPhaseBundle) (report, error) {
 	if !originalGHRunner(s) || !validFlyAddr.MatchString(address) || ghKey == nil {
 		return report{}, rejected
 	}
@@ -391,7 +397,19 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 	if !throughFlyProxy {
 		return report{}, rejected
 	}
-	proof, err := verifyOriginalBridgeProof(s, runnerPolka, conditional)
+	var proof originalBridgeProof
+	var err error
+	if executed != nil {
+		if runnerPolka != nil || conditional != nil {
+			return report{}, rejected
+		}
+		proof, err = verifyOriginalExecutedBridgeProof(s, executed)
+	} else {
+		if s.RequireExecutedProof {
+			return report{}, rejected
+		}
+		proof, err = verifyOriginalBridgeProof(s, runnerPolka, conditional)
+	}
 	if err != nil {
 		return report{}, rejected
 	}
@@ -461,7 +479,7 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 	if err != nil {
 		return report{}, rejected
 	}
-	if json.NewEncoder(conn).Encode(message{SHA: s.SHA, Run: s.Run, Attempt: s.Attempt, Nonce: nonce, Prevote: wire, OriginalRunnerPolka: runnerPolka, OriginalConditionalPolka: conditional}) != nil {
+	if json.NewEncoder(conn).Encode(message{SHA: s.SHA, Run: s.Run, Attempt: s.Attempt, Nonce: nonce, Prevote: wire, OriginalRunnerPolka: runnerPolka, OriginalConditionalPolka: conditional, OriginalExecutedBlock: executed}) != nil {
 		return report{}, rejected
 	}
 	var ans answer
@@ -473,7 +491,10 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		ans.OriginalRunnerPrecommitQCSHA256 != proof.precommitSHA ||
 		ans.OriginalRunnerRosterRoot != proof.rosterRoot ||
 		ans.OriginalConditionalPrecommitVerified != proof.conditional ||
-		ans.OriginalFourPolkaWitnessesVerified != proof.conditional {
+		ans.OriginalFourPolkaWitnessesVerified != proof.conditional ||
+		ans.OriginalExecutedBlockVerified != proof.executed ||
+		ans.OriginalExecutedStateRoot != proof.executedRoot ||
+		ans.OriginalExecutedBlockHash != proof.executedHash {
 		return report{}, rejected
 	}
 	fly, err := pqwire.ParseBinary(ans.Witness)
@@ -500,7 +521,11 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		OriginalConditionalPrecommitVerified:       proof.conditional,
 		OriginalFourPolkaWitnessesVerified:         proof.conditional,
 		ExternalValidatorRosterPinned:              false,
-		OriginalRunnerPrecommitQCSHA256:            precommitDigestText}, nil
+		OriginalRunnerPrecommitQCSHA256:            precommitDigestText,
+		OriginalExecutedBlockVerified:              proof.executed,
+		FlyReexecutedSignedWalletTransfer:           proof.executed,
+		OriginalExecutedBlockHashSHA256:            fmt.Sprintf("%x", proof.executedHash),
+		OriginalExecutedStateRootSHA256:            fmt.Sprintf("%x", proof.executedRoot)}, nil
 }
 func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zephyr-v3-gh-fly-direct", flag.ContinueOnError)
