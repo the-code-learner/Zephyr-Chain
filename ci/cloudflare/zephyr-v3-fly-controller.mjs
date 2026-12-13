@@ -312,6 +312,46 @@ async function checkSharedBrokerCapability(env,authorization,c,o){
       {shared_fly_broker_v3_verified:true,fly_6pn_source_contract_v1_ready:true,
        fly_machine_launched:false});
 }
+// Independently authenticated, source/run/attempt/nonce-pinned provider
+// inventory *readback*. All names are derived in the private broker; never
+// accept a caller app/network/peer. The result is deliberately NOT a receipt
+// for a WireGuard tunnel, a trust root, or independent BFT. Before-create
+// check is done before any D1 job claim or paid mutation; after-create check
+// runs after exact app GET, before any Machine/public-IP allocation.
+async function checkScoped6PNMembership(env,authorization,c,o,phase){
+  if(typeof env?.FLY_SHARED_INTERNAL?.fetch!=='function')
+    return reply(503,'ZEPHYR_V3_FLY_SHARED_WORKER_NOT_BOUND');
+  if(phase!=='before-create'&&phase!=='after-create')
+    return reply(503,'ZEPHYR_V3_FLY_6PN_SCOPED_PHASE_REFUSED');
+  let response;
+  try{
+    response=await env.FLY_SHARED_INTERNAL.fetch(new Request(
+      'https://zephyr-v3-private.invalid/_zephyr/v3/fly/v1/network-inspect',{
+        method:'POST',headers:{authorization,'content-type':'application/json'},
+        body:JSON.stringify({...o,phase}),signal:AbortSignal.timeout(14500)
+      }));
+  }catch{return reply(503,'ZEPHYR_V3_FLY_6PN_SCOPED_PROVIDER_UNVERIFIED');}
+  if(response.status!==200)
+    return reply(503,'ZEPHYR_V3_FLY_6PN_SCOPED_PROVIDER_UNVERIFIED');
+  let packet;
+  try{packet=JSON.parse(await limitedBodyText(response.body,4096));}
+  catch{return reply(503,'ZEPHYR_V3_FLY_6PN_SCOPED_PROVIDER_UNVERIFIED');}
+  if(packet?.kind!=='zephyr-v3-fly-6pn-scoped-membership-readonly-v1'||
+     packet.sourceSHA!==c.sha||packet.runID!==c.run||
+     packet.runAttempt!==c.attempt||packet.phase!==phase||
+     packet.exact_owned_app_count!==(phase==='before-create'?0:1)||
+     packet.exact_network_foreign_apps_absent!==true||
+     packet.exact_network_wireguard_peers_absent!==true||
+     packet.mainnetAuthorized!==false||
+     packet.executedBFTFinalityVerified!==false)
+    return reply(503,'ZEPHYR_V3_FLY_6PN_SCOPED_PROVIDER_UNVERIFIED');
+  return reply(200,'ZEPHYR_V3_FLY_6PN_SCOPED_PROVIDER_VERIFIED',{
+    phase,exact_owned_app_count:packet.exact_owned_app_count,
+    exact_network_foreign_apps_absent:true,
+    exact_network_wireguard_peers_absent:true,
+    fly_machine_launched:false
+  });
+}
 // No D1 state or mutating Fly action: the protected push workflow asks for
 // only one scoped, read-only GraphQL organisation plan flag. No org ID,
  // token, inventory or arbitrary provider body ever leaves the broker.
@@ -335,6 +375,7 @@ async function checkNetworkReadOnlyCapability(env,authorization,c,o){
      p.runAttempt!==c.attempt||typeof p.fly_paid_plan_flag!=='boolean'||
      p.fly_6pn_app_inventory_shape_verified!==true||
      p.fly_6pn_peer_inventory_shape_verified!==true||
+     p.fly_6pn_original_scope_vacant!==true||
      p.mainnetAuthorized!==false||p.executedBFTFinalityVerified!==false||
      p.fly_resources_created!==false)
     return reply(503,'ZEPHYR_V3_FLY_6PN_PROVIDER_READ_UNVERIFIED');
@@ -342,6 +383,7 @@ async function checkNetworkReadOnlyCapability(env,authorization,c,o){
     fly_paid_plan_flag:p.fly_paid_plan_flag,
     fly_6pn_app_inventory_shape_verified:true,
     fly_6pn_peer_inventory_shape_verified:true,
+    fly_6pn_original_scope_vacant:true,
     fly_account_is_in_trial_verified:false,
     fly_dedicated_ipv4_permission_verified:false,
     custom_6pn_permission_verified:false,
@@ -393,8 +435,12 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
   if(typeof env?.FLY_SHARED_INTERNAL?.fetch!=='function')
     return reply(503,'ZEPHYR_V3_FLY_SHARED_WORKER_NOT_BOUND');
   if(suffix==='start'){
-    const cap=await checkSharedBrokerCapability(env,request.headers.get('authorization'),c,o);
+    const authorization=request.headers.get('authorization');
+    const cap=await checkSharedBrokerCapability(env,authorization,c,o);
     if(cap.status!==200)return cap; // Before any D1 job claim or billed VM!
+    const vacant=await checkScoped6PNMembership(
+      env,authorization,c,o,'before-create');
+    if(vacant.status!==200)return vacant; // Zero write or D1 row on collision.
   }
   const name=appName(c,o.nonce),id=c.run+'-'+c.attempt+'-'+o.nonce.slice(0,16);
   const options=c.direct===true?o:null;
@@ -428,6 +474,20 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
          observed.json?.organization_slug!=='personal'){
         const cleanup=await clean(env,await row(env,id),request.headers.get('authorization'),c,now,options);
         return reply(503,'ZEPHYR_V3_FLY_APP_6PN_PROVIDER_READBACK_UNVERIFIED',{
+          app_cleanup_http_404_verified:cleanup.status===200,
+          fly_machine_launched:false
+        });
+      }
+      // A single saved-app GET proves only the app's own membership.
+      // Independently re-read the *complete* Fly org app+peer inventories
+      // before allocating a paid public IPv4 or creating any Machine.
+      // In particular reject foreign CORTEX apps on this exact custom 6PN.
+      const membership=await checkScoped6PNMembership(
+        env,request.headers.get('authorization'),c,o,'after-create');
+      if(membership.status!==200){
+        const cleanup=await clean(env,await row(env,id),
+          request.headers.get('authorization'),c,now,options);
+        return reply(503,'ZEPHYR_V3_FLY_6PN_SCOPED_POSTCREATE_UNVERIFIED',{
           app_cleanup_http_404_verified:cleanup.status===200,
           fly_machine_launched:false
         });
