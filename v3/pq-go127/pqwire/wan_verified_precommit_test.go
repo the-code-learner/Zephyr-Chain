@@ -194,8 +194,8 @@ func TestWANVerifiedCandidatePrecommitFailsClosedOnUntrustedTransportAndExecutio
 		"executed candidate state root tampered": func(_ *testing.T, f *wanPrecommitFixture) {
 			f.candidate.Header.StateRoot = sha256.Sum256([]byte("fake executed state"))
 		},
-		"candidate transfers replaced": func(_ *testing.T, f *wanPrecommitFixture) {
-			f.candidate.Transfers = nil
+		"candidate transfer body commitment tampered": func(_ *testing.T, f *wanPrecommitFixture) {
+			f.candidate.Header.TransfersRoot = sha256.Sum256([]byte("unexecuted forged transfer body"))
 		},
 		"candidate proposer round changed": func(_ *testing.T, f *wanPrecommitFixture) {
 			f.candidate.Proposal.Round++
