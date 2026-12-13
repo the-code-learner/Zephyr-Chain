@@ -289,3 +289,29 @@ linearizable point-in-time organization snapshot, confer create/peer
 permissions, or prove that any custom 6PN currently exists. A separately
 source/nonce-bound before-and-after inventory remains required for any
 future mutating experiment. Production V3-only, MAINNET NO-GO.
+
+### 13 December 2026 — source-only legacy Fly create path now uses explicit per-run 6PN
+
+Previously, the isolated V3 controller's historical `start` used
+`{name,org_slug:'personal'}` to create the app. That omission implicitly
+joins the Fly organization default 6PN, potentially co-resident with
+unrelated CORTEX applications. **No further manual V3 source/direct Fly
+launch is authorized using this old constructor.**
+
+This source change makes *every future* original OIDC-bound V3 controller
+app creation construct `{name,org_slug:'personal',network:<exact-network>}`.
+The private broker independently recomputes the original network from the
+original authenticated source SHA (first 12 hex), run ID (last 10 digits),
+run attempt (last 6 digits), and the ephemeral 128-bit nonce's first
+16 hex digits. It denies missing `network`, organization default,
+CORTEX/foreign names, duplicated/extra keys and any changed run scope,
+while preserving the historical `appName()` format solely for existing
+D1 cleanup references. All raw provider responses remain private.
+
+This is **only a source patch and regression proof**; the live deployed
+Workers have not been changed. A caller-visible custom network string is
+not proof of authorization or exclusive 6PN membership; independent
+provider BEFORE/AFTER inventory, original GitHub WireGuard peer and key
+revocation proofs, real V3 PQ peer handshake and BFT consensus are still
+mandatory. PR #366's read-only REST snapshot is not the same as a
+synchronized mutating-run inventory. MAINNET NO-GO.
