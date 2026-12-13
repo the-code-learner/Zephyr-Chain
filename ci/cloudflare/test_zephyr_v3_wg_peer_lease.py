@@ -225,6 +225,62 @@ class OriginalRunPeerLeaseTest(unittest.TestCase):
         self.assertEqual(self.state(a), ("ADD_UNCERTAIN", 2))
         self.expect_refused(lambda: self.move(a, "ADD_UNCERTAIN", 2, "RESERVED", 1_000_130))
 
+    def test_expired_peer_cannot_admit_but_must_revoke_after_ttl(self):
+        # Admission timeouts MUST block uncertain repeat writes, but cannot
+        # disable revocation/recovery after a WAN outage exceeds 12 minutes.
+        a = identity()
+        self.parent(a)
+        self.reserve(a)
+        self.expect_refused(lambda: self.move(
+            a, "RESERVED", 1, "ADD_UNCERTAIN", 1_500_001
+        ))
+        self.assertEqual(self.state(a), ("RESERVED", 1))
+        self.move(a, "RESERVED", 1, "ADD_UNCERTAIN", 1_000_120)
+        self.expect_refused(lambda: self.move(
+            a, "ADD_UNCERTAIN", 2, "ACTIVE", 1_500_001,
+            gateway_pubkey=client_key(9), active_readback_ms=1_500_002
+        ))
+        self.assertEqual(self.state(a), ("ADD_UNCERTAIN", 2))
+        # A previously uncertain provider ADD is still potentially LIVE
+        # when time has expired. Original controller must revoke on recovery
+        # even if a new provision attempt is forbidden.
+        self.assertEqual(
+            self.move(a, "ADD_UNCERTAIN", 2, "REVOKE_PENDING", 1_900_000), 1
+        )
+        self.assertEqual(
+            self.move(a, "REVOKE_PENDING", 3, "REVOKED", 2_000_000,
+                      removed_readback_ms=2_000_100), 1
+        )
+        self.db.execute(
+            "UPDATE zephyr_v3_fly_jobs SET state='CLEANUP_PENDING' WHERE id=?",
+            (a["app_job_id"],),
+        )
+        self.db.execute(
+            "UPDATE zephyr_v3_fly_jobs SET state='CLEANED' WHERE id=?",
+            (a["app_job_id"],),
+        )
+        self.assertEqual(self.state(a), ("REVOKED", 4))
+
+    def test_active_peer_can_revoke_long_after_lease_expiry(self):
+        a = identity()
+        self.parent(a)
+        self.reserve(a)
+        self.move(a, "RESERVED", 1, "ADD_UNCERTAIN", 1_000_120)
+        self.move(a, "ADD_UNCERTAIN", 2, "ACTIVE", 1_000_130,
+                  active_readback_ms=1_000_140, gateway_pubkey=client_key(9))
+        self.expect_refused(lambda: self.db.execute(
+            "UPDATE zephyr_v3_fly_jobs SET state='CLEANUP_PENDING' WHERE id=?",
+            (a["app_job_id"],),
+        ))
+        self.move(a, "ACTIVE", 3, "REVOKE_PENDING", 1_900_000)
+        self.move(a, "REVOKE_PENDING", 4, "REVOKED", 2_000_000,
+                  removed_readback_ms=2_000_100)
+        self.db.execute(
+            "UPDATE zephyr_v3_fly_jobs SET state='CLEANUP_PENDING' WHERE id=?",
+            (a["app_job_id"],),
+        )
+        self.assertEqual(self.state(a), ("REVOKED", 5))
+
     def test_never_finalize_parent_app_without_verified_peer_absence(self):
         a = identity()
         self.parent(a)
