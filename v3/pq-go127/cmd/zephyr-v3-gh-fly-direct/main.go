@@ -51,10 +51,10 @@ type scope struct {
 	// Executed H1 admission is DISABLED unless a separately trusted
 	// provider config installs these exact pin values before accepting
 	// the packet. Never copy a network peer's own proof into these pins.
-	RequireExecutedProof bool
-	ExecutedParentPin pqwire.ExperimentalCheckpoint
+	RequireExecutedProof    bool
+	ExecutedParentPin       pqwire.ExperimentalCheckpoint
 	ExecutedParentStateRoot [32]byte
-	ExecutedTipStateRoot [32]byte
+	ExecutedTipStateRoot    [32]byte
 }
 
 func (s scope) ok() bool {
@@ -100,8 +100,8 @@ type answer struct {
 	OriginalConditionalPrecommitVerified bool
 	OriginalFourPolkaWitnessesVerified   bool
 	OriginalExecutedBlockVerified        bool
-	OriginalExecutedStateRoot             [32]byte
-	OriginalExecutedBlockHash             [32]byte
+	OriginalExecutedStateRoot            [32]byte
+	OriginalExecutedBlockHash            [32]byte
 }
 type report struct {
 	Protocol, SourceSHA, RunID, RunAttempt                                               string
@@ -118,7 +118,7 @@ type report struct {
 	OriginalRunnerPrecommitQCSHA256                                                      string
 	OriginalConditionalPrecommitVerified, OriginalFourPolkaWitnessesVerified             bool
 	ExternalValidatorRosterPinned                                                        bool
-	OriginalExecutedBlockVerified, FlyReexecutedSignedWalletTransfer                      bool
+	OriginalExecutedBlockVerified, FlyReexecutedSignedWalletTransfer                     bool
 	OriginalExecutedBlockHashSHA256, OriginalExecutedStateRootSHA256                     string
 }
 
@@ -318,9 +318,9 @@ func serveOne(conn *tls.Conn, s scope) error {
 		OriginalRunnerRosterRoot:             proof.rosterRoot,
 		OriginalConditionalPrecommitVerified: proof.conditional,
 		OriginalFourPolkaWitnessesVerified:   proof.conditional,
-		OriginalExecutedBlockVerified:       proof.executed,
-		OriginalExecutedStateRoot:           proof.executedRoot,
-		OriginalExecutedBlockHash:           proof.executedHash}
+		OriginalExecutedBlockVerified:        proof.executed,
+		OriginalExecutedStateRoot:            proof.executedRoot,
+		OriginalExecutedBlockHash:            proof.executedHash}
 	if json.NewEncoder(conn).Encode(response) != nil {
 		return rejected
 	}
@@ -379,6 +379,7 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string, through
 func probeConditional(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, conditional *pqwire.GHRunnerConditionalPhaseBundle) (report, error) {
 	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, conditional, nil)
 }
+
 // The executed packet is opt-in and cannot be sent by any existing
 // CI workflow or public CLI mode. All three authenticated remote pins
 // must be configured before this helper may succeed.
@@ -529,7 +530,7 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		ExternalValidatorRosterPinned:              false,
 		OriginalRunnerPrecommitQCSHA256:            precommitDigestText,
 		OriginalExecutedBlockVerified:              proof.executed,
-		FlyReexecutedSignedWalletTransfer:           proof.executed,
+		FlyReexecutedSignedWalletTransfer:          proof.executed,
 		OriginalExecutedBlockHashSHA256:            executedHashText,
 		OriginalExecutedStateRootSHA256:            executedStateText}, nil
 }
