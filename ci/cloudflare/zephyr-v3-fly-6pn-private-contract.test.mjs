@@ -342,7 +342,9 @@ test('independent peer readback refuses pagination, collisions, renamed keys and
 test('a successful addWireGuardPeer mutation receipt cannot masquerade as an independent provider inventory',()=>{
   const key=publicKey(),p=plan();
   const receipt=verifyPrivatePeerReceipt(p,key,{data:{addWireGuardPeer:{
-    network:p.network,pubkey:key,peerip:'fdaa:6:7985:a7b:ce2:0:a:402',
+    // This is the PROVIDER's gateway key, never the input GH client key.
+    network:p.network,pubkey:Buffer.alloc(32,9).toString('base64'),
+    peerip:'fdaa:6:7985:a7b:ce2:0:a:402',
     endpointip:'iad1.gateway.6pn.dev'
   }}});
   assert.equal(receipt.peerRevokedVerified,false);
