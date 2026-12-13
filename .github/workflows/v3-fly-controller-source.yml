@@ -34,7 +34,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Real ephemeral locally signed GitHub OIDC JWT and mock Fly machine adversarial controller tests
-        run: node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs ci/cloudflare/zephyr-v3-gh-fly-direct.test.mjs
+        run: node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs ci/cloudflare/zephyr-v3-fly-peer-readonly.test.mjs ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs ci/cloudflare/zephyr-v3-gh-fly-direct.test.mjs
       - name: Require existing Fly credential only on shared Worker, never V3 controller
         shell: bash
         run: |
