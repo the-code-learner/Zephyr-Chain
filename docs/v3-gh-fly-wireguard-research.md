@@ -263,3 +263,29 @@ validators, nonrollbackable global signer custody and public PQ HTTPS
 release gates remain open.
 
 **V3 future-only; CORTEX unchanged; MAINNET NO-GO.**
+
+### 13 December 2026 — fixed Fly Machines REST 6PN inventory, read-only OIDC proposal
+
+The `v3-fly-6pn-readonly.yml` protected-main OIDC route also requires a
+**second, fixed read-only** request inside the same private Postmaster broker:
+`GET https://api.machines.dev/v1/apps?org_slug=personal`. The original
+signed GitHub worker identity still cannot invoke `start`, `execute`,
+`cleanup`, or any arbitrary Fly REST/GraphQL query. This does not
+introduce a Fly credential in GitHub or the public controller.
+
+The broker validates an exact bounded `total_apps` count and matching
+complete `apps[]`, unique strictly bounded app names and a syntactically
+valid **network on every app**, including unrelated apps. Missing or
+contradictory network membership fails closed. It exposes **only**
+`fly_6pn_app_inventory_shape_verified:true` if the complete response is
+well-formed: never counts, names, private network IDs, private addresses,
+CORTEX inventory, Fly raw errors or access tokens. The controller and
+original GitHub CI independently require that boolean, also requiring
+the original fixed `personal.paidPlan` result.
+
+This is evidence that the authorized Fly token can *read the currently
+reported REST inventory shape*; it **does not** authenticate a globally
+linearizable point-in-time organization snapshot, confer create/peer
+permissions, or prove that any custom 6PN currently exists. A separately
+source/nonce-bound before-and-after inventory remains required for any
+future mutating experiment. Production V3-only, MAINNET NO-GO.
