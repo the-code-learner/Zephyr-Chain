@@ -294,6 +294,7 @@ jobs:
       - uses: actions/download-artifact@v6
         with:
           pattern: v3-gh-exec-signed-proposal
+          merge-multiple: true
           path: public
       - name: Verify genuine original signed proposer and four independently executed PREVOTEs, publish canonical 3/4 QC
         working-directory: v3/pq-go127
