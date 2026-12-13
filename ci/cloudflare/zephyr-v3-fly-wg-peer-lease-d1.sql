@@ -1,5 +1,6 @@
 -- ADDITIVE migration for the dedicated Zephyr V3 Fly D1 database ONLY.
 -- NEVER apply to CORTEX, Postmaster, JOBS_DB, V2 state or any other binding.
+-- The lease admission window expires; the revocation obligation NEVER does.
 -- This is an administrative one-peer-per-original-run lease fence, NOT
 -- authorization for a Fly mutation, proof of Fly inventory, BFT signer CAS,
 -- or a post-quantum production identity.
@@ -40,7 +41,11 @@ CREATE TABLE IF NOT EXISTS zephyr_v3_fly_wg_peer_leases (
   CHECK(peer_name='zephyr-v3-wg-'||substr(source_sha,1,12)||'-'||
     substr(run_id,-10)||'-'||substr(run_attempt,-6)||'-'||substr(nonce,1,16)),
   CHECK(deadline_ms>created_ms AND deadline_ms-created_ms<=720000),
-  CHECK(last_phase_ms>=created_ms AND last_phase_ms<=deadline_ms),
+  -- A deadline stops NEW peer admissions, never emergency revoke:
+  -- revoking an ambiguous/outstanding Fly peer after TTL is REQUIRED to
+  -- avoid a permanently stranded provider key and stuck D1 account.
+  CHECK(last_phase_ms>=created_ms AND
+    (state IN ('REVOKE_PENDING','REVOKED') OR last_phase_ms<=deadline_ms)),
   CHECK(
     (state IN ('RESERVED','ADD_UNCERTAIN') AND
       gateway_pubkey IS NULL AND active_readback_ms IS NULL AND
@@ -124,7 +129,6 @@ WHEN NEW.revision!=OLD.revision+1 OR
         NEW.active_readback_ms>NEW.deadline_ms)) OR
      (NEW.state='REVOKED' AND
        (NEW.removed_readback_ms<NEW.last_phase_ms OR
-        NEW.removed_readback_ms>NEW.deadline_ms OR
         (NEW.active_readback_ms IS NOT NULL AND
          NEW.removed_readback_ms<NEW.active_readback_ms)))
 BEGIN
