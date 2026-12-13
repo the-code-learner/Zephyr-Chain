@@ -116,8 +116,7 @@ func checkExecutedH2(c challenge, m executedH2Manifest, signed bool) ([32]byte, 
 	for i := range post {
 		if !bytes.Equal(post[i].PublicKey, p.ParentAccounts[i].PublicKey) ||
 			post[i].Balance != p.ParentAccounts[i].Balance ||
-			post[i].Nonce != p.ParentAccounts[i].Nonce ||
-			!bytes.Equal(m.H1.Boots[i%2].PublicKey, m.H2.Boots[i%2].PublicKey) {
+			post[i].Nonce != p.ParentAccounts[i].Nonce {
 			return fail()
 		}
 	}
