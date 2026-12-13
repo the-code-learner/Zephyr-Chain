@@ -77,8 +77,8 @@ func makeWANVerifiedPrecommitFixture(t *testing.T, reservePrevote bool) wanPreco
 		Round: candidate.Proposal.Round, Target: target,
 		RosterRoot: h.RosterRoot, Roster: candidate.ActiveRoster,
 		TransportSigner: f.validatorA[1].PublicKey().Bytes(),
-		InnerExporter: sha256.Sum256([]byte("original hybrid TLS exporter, not Fly Proxy")),
-		Challenge: sha256.Sum256([]byte("original live sender unique receiver challenge")),
+		InnerExporter:   sha256.Sum256([]byte("original hybrid TLS exporter, not Fly Proxy")),
+		Challenge:       sha256.Sum256([]byte("original live sender unique receiver challenge")),
 	}
 	receiptTarget, err := ExperimentalWANPrevoteReceiptTarget(pin, wire)
 	if err != nil {
