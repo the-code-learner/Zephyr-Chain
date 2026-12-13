@@ -370,3 +370,30 @@ test('one transient absent GraphQL app may recover on second READ, never duplica
  const cleaned=await (await handle(post('cleanup'),e,{fetcher:fly.fetcher})).json();
  assert.equal(cleaned.app_deleted_verified,true);
 });
+
+test('paid Fly source and direct workflows reject OLD production broker/controller before ANY billable action',()=>{
+  const read=path=>readFileSync(path,'utf8');
+  const source=read('scripts/v3-gh-fly-controller.sh');
+  const direct=read('scripts/v3-gh-fly-direct-controller.sh');
+  const workflowSource=read('.github/workflows/v3-fly-machine-source.yml');
+  const workflowDirect=read('.github/workflows/v3-gh-fly-direct.yml');
+  for(const [name,content] of [['source script',source],['direct script',direct],
+    ['source workflow',workflowSource],['direct workflow',workflowDirect]]){
+    assert.match(content,/\.fly_6pn_source_contract_v1_ready==true/,
+      name+' must fail closed if old deployed controller advertises no isolated 6PN contract');
+  }
+  assert.ok(workflowSource.indexOf('fly_6pn_source_contract_v1_ready==true')<
+    workflowSource.indexOf('v3-gh-fly-controller.sh start'));
+  assert.ok(workflowDirect.indexOf('fly_6pn_source_contract_v1_ready==true')<
+    workflowDirect.indexOf('v3-gh-fly-direct-controller.sh start'));
+  for(const workflow of [workflowSource,workflowDirect]){
+    assert.match(workflow,/default: false/);
+    assert.match(workflow,/cancel-in-progress: false/);
+  }
+  // Old v14 controller's real response has no attestation bit; tests must
+  // not simulate rollout by treating missing/false as equivalent to true.
+  for(const old of [{shared_fly_broker_v3_verified:true},
+    {shared_fly_broker_v3_verified:true,fly_6pn_source_contract_v1_ready:false}]){
+    assert.notEqual(old.fly_6pn_source_contract_v1_ready,true);
+  }
+});
