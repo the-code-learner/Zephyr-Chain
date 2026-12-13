@@ -28,10 +28,14 @@ function scopeAllowed(c) {
 }
 export function exactPrivate6PNPlan(context) {
   if(!scopeAllowed(context))reject('SOURCE_CONTEXT');
-  const run=context.runID.slice(-10),n=context.nonce.slice(0,8);
-  const network=NETWORK_PREFIX+run+'-'+n;
-  const appName=APP_PREFIX+run+'-'+n;
-  const peerName=PEER_PREFIX+run+'-'+n;
+  // Bind names to the actual source revision AND GitHub attempt, not just
+  // the run ID and a 32-bit nonce fragment. Max 61 chars on all prefixes.
+  // The full 128-bit nonce and SHA remain in isPlan's exact context check.
+  const scope=[context.sourceSHA.slice(0,12),context.runID.slice(-10),
+    context.runAttempt.slice(-6),context.nonce.slice(0,16)].join('-');
+  const network=NETWORK_PREFIX+scope;
+  const appName=APP_PREFIX+scope;
+  const peerName=PEER_PREFIX+scope;
   if(BAD_NETWORK.has(network)||!network.startsWith(NETWORK_PREFIX)||
      network===appName||network.length>63||network.length<20)
     reject('NETWORK_NAME');
@@ -57,9 +61,10 @@ function isPlan(p) {
 }
 export function exactPrivateAppCreateBody(plan) {
   if(!isPlan(plan))reject('BAD_PLAN');
-  // Existing Fly REST POST /v1/apps accepts "network" only at app creation.
-  // Omission would join the organization default network and expose CORTEX.
-  return Object.freeze({name:plan.appName,org_slug:EXACT_ORG,network:plan.network});
+  // Machines REST POST /v1/apps documents "app_name" in the create body.
+  // Inventory GET uses "name", which is NOT the create request key.
+  // Explicit "network" is mandatory: implicit default could expose CORTEX.
+  return Object.freeze({app_name:plan.appName,org_slug:EXACT_ORG,network:plan.network});
 }
 export function verifyExactPrivate6PNInventory(plan,inventory,phase) {
   if(!isPlan(plan))reject('BAD_PLAN');
@@ -75,7 +80,9 @@ export function verifyExactPrivate6PNInventory(plan,inventory,phase) {
   const seen=new Set();
   for(const a of inventory.apps){
     if(!object(a)||typeof a.name!=='string'||a.name.length>150||
-       seen.has(a.name))reject('APP_INVENTORY_UNVERIFIED');
+       typeof a.network!=='string'||a.network.length>63||
+       !/^[a-z][a-z0-9-]*$/.test(a.network)||seen.has(a.name))
+      reject('APP_INVENTORY_UNVERIFIED');
     seen.add(a.name);
     if(a.name===plan.appName){
       own++;
@@ -112,7 +119,8 @@ function decodePublicKey(x) {
 function validGlobalOrgID(x) {
   // GraphQL organization ID must not be a Fly REST numeric internal ID.
   return typeof x==='string'&&x.length>=4&&x.length<=256&&
-    /^[A-Za-z0-9_+=-]+$/.test(x)&&!/^[0-9]+$/.test(x);
+    /^[A-Za-z0-9_+=-]+$/.test(x)&&!/^[0-9]+$/.test(x)&&
+    !['personal','default','cortex'].includes(x);
 }
 export const FIXED_6PN_PEER_MUTATION=
   'mutation($input: AddWireGuardPeerInput!) { addWireGuardPeer(input: $input) { network peerip endpointip pubkey } }';
@@ -132,6 +140,14 @@ export function exactPrivatePeerMutationSpec(plan,globalOrgID,publicKey) {
     sourceOnly:true,mainnetAuthorized:false
   });
 }
+// Reject syntactically invalid IPv6: a loose fdaa: regex is not proof of
+// a routable Fly 6PN peer address. This is purely local URL parsing.
+function validFly6PNIPv6(candidate) {
+  if(typeof candidate!=='string'||candidate.length<7||candidate.length>45||
+     !/^fdaa:/i.test(candidate)||!/^[a-f0-9:]+$/i.test(candidate))return false;
+  try {return new URL('http://['+candidate+']/').hostname.startsWith('[fdaa:');}
+  catch{return false;}
+}
 export function verifyPrivatePeerReceipt(plan,publicKey,packet) {
   if(!isPlan(plan))reject('BAD_PLAN');
   decodePublicKey(publicKey);
@@ -140,7 +156,7 @@ export function verifyPrivatePeerReceipt(plan,publicKey,packet) {
     reject('PEER_PROVIDER_ERRORS');
   const peer=packet.data?.addWireGuardPeer;
   if(!object(peer)||peer.network!==plan.network||peer.pubkey!==publicKey||
-     typeof peer.peerip!=='string'||!/^fdaa:[0-9a-f:]{3,48}$/i.test(peer.peerip)||
+     !validFly6PNIPv6(peer.peerip)||
      typeof peer.endpointip!=='string'||peer.endpointip.length>253||
      !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.gateway\.6pn\.dev$/.test(peer.endpointip))
     reject('PEER_NOT_EXACTLY_PROVEN');
