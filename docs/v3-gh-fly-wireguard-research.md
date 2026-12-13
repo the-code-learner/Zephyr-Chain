@@ -584,3 +584,46 @@ the existing Fly secret or create a Fly app/Machine/peer. Subsequent paid
 Fly experiments remain protected by **manual main-branch
 workflow_dispatch launch_fly=true**. Never report this same-host lab as a
 remote GitHub-Fly devnet, or as mainnet GO. **MAINNET NO-GO.**
+
+
+### Live global Fly GraphQL organization ID two-query cross-check (13 December 2026)
+
+Fly's published AddWireGuardPeerInput and RemoveWireGuardPeerInput both
+require a GraphQL **organizationId: ID!**, not the REST numeric ID,
+human-readable personal slug, user input, or WireGuard network name.
+Consequently the original protected-main-push, non-mutating Fly
+network-readonly workflow now makes TWO separate private fixed GraphQL
+requests:
+
+1. organization(slug: "personal") { id slug paidPlan }, requiring
+   exactly one non-numeric canonical global ID of bounded length and a
+   boolean paidPlan.
+2. organization(slug: "personal") { id slug wireGuardPeers { totalCount
+   nodes { name network pubkey } } }, requiring the SAME exact global
+   ID, a complete bounded peer inventory, canonical unique public keys,
+   and no peer or app collision on the original-run private 6PN.
+
+The existing Machines REST app-list check also remains mandatory.
+Original manually protected Fly source/remote TCP workflows use this
+same private global-ID check at both network-inspect phases, including
+after saving the exact Zephyr app and before allocating any Machine/IP.
+
+Only the boolean fly_6pn_org_global_id_crosscheck_verified exits
+Postmaster's private broker. The underlying global org ID, GraphQL
+query data, CORTEX app/peer inventory, Fly bearer token, original
+public keys and any provider error strings must NOT enter the
+controller's response, logs, artifacts or GitHub Actions output.
+A signed GH OIDC identity is still scoped to the original protected
+workflow, repo, commit, run, attempt and nonce. The main-push
+network-readonly flow makes only fixed queries, never a Fly mutation.
+
+**Limitations:** a valid, consistent global ID is a REQUIRED *input
+shape* for a later original-run WireGuard peer-create/remove
+experiment, not a Fly permission grant, guarantee of org-wide
+isolation, proof of access to the private 6PN, proof of a real remote
+peer, or an authentication of consensus validators. The two
+provider snapshots are not atomic and the ID must never be treated
+as a secret or as authorization alone. The real peer-create/revoke
+transaction, independently stored runner-generated public-key
+readback, UDP handshake and PQ TLS/ML-DSA remain unexecuted.
+**MAINNET NO-GO.**
