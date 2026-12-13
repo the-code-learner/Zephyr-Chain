@@ -224,6 +224,10 @@ class OriginalRunPeerLeaseTest(unittest.TestCase):
         self.expect_refused(lambda: self.db.execute(
             "UPDATE zephyr_v3_fly_jobs SET state='CLEANED' WHERE id=?", (a["app_job_id"],)
         ))
+        self.expect_refused(lambda: self.db.execute(
+            "UPDATE zephyr_v3_fly_jobs SET state='CLEANUP_PENDING' WHERE id=?",
+            (a["app_job_id"],)
+        ))
         self.move(a, "RESERVED", 1, "ADD_UNCERTAIN", 1_000_120)
         self.move(a, "ADD_UNCERTAIN", 2, "ACTIVE", 1_000_130,
                   active_readback_ms=1_000_140, gateway_pubkey=client_key(9))
@@ -235,8 +239,16 @@ class OriginalRunPeerLeaseTest(unittest.TestCase):
             "UPDATE zephyr_v3_fly_jobs SET state='CLEANED' WHERE id=?", (a["app_job_id"],)
         ))
         self.expect_refused(lambda: self.move(a, "REVOKE_PENDING", 4, "REVOKED", 1_000_160))
+        self.expect_refused(lambda: self.move(
+            a, "REVOKE_PENDING", 4, "REVOKED", 1_000_160,
+            removed_readback_ms=1_000_100
+        ))
         self.move(a, "REVOKE_PENDING", 4, "REVOKED", 1_000_160,
                   removed_readback_ms=1_000_170)
+        self.db.execute(
+            "UPDATE zephyr_v3_fly_jobs SET state='CLEANUP_PENDING' WHERE id=?",
+            (a["app_job_id"],),
+        )
         self.db.execute(
             "UPDATE zephyr_v3_fly_jobs SET state='CLEANED' WHERE id=?", (a["app_job_id"],)
         )
