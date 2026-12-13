@@ -337,3 +337,74 @@ This is a provider-agnostic **two-layer authenticated transport
 experiment**: production V3 nodes/wallets MUST NOT depend on Fly,
 Cloudflare, the lab x509 pin or shared IPv4. The eventual native
 6PN WireGuard alternative remains an independent research gate.
+
+## Verified protected-main GH↔Fly original-process LIVE proof — 13 December 2026
+
+**SUCCESS — source-verified genuine two-provider application data, not a local
+simulation.** Reviewed PR [#390](https://github.com/the-code-learner/Zephyr-Chain/pull/390)
+passed **13/13** PR workflow checks and merged as protected-main SHA
+`24ca34bdde3d977213a91eee4d64743a3d84ebbe`.
+Real manual-dispatched [GitHub Actions run 49132307106](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49132307106)
+had two successful jobs including original two-provider application job
+`151138433848`. Its source-only, **public nonsecret** proof artifact
+`v3-gh-fly-direct-hybrid-fips204-proof` has GitHub Actions artifact ID
+**16684215789** (workflow uploads for seven days).
+
+Original GitHub-hosted Linux Go 1.27.4 process connected to original
+independently provider-executed Fly Machine through Fly's FREE
+`shared_v4` (provider Fly Proxy terminates an OUTER public WebPKI
+TLS1.3/X25519MLKEM768 channel, not a raw TCP passthrough).
+The GH client then negotiated a **second** strictly pinned
+end-to-end TLS1.3/X25519MLKEM768 session with the original Fly Go
+process. Fly verified real original GH FIPS204 ML-DSA-65
+PREVOTE bound to source SHA, run/attempt, fresh nonce and **INNER
+TLS exporter**. Fly generated a genuinely independent ephemeral
+ML-DSA-65 key and signed purpose-isolated WITNESS incorporating
+the original GH signed PREVOTE. The original GH process verified the
+second signature and same inner exporter. GitHub accepted live report:
+`DirectGHFlyTCP=false` (explicit Fly Proxy),
+`FlyProxyOuterTLSUsed=true`,
+`FlySharedIPv4Used=true`,
+`OuterTLS13HybridWebPKIVerified=true`,
+`InnerEndToEndHybridTLSVerified=true`,
+`RealCrossProviderApplicationExchange=true`,
+`OriginalGHMLDSAPrevoteVerifiedByFly=true`,
+`OriginalFlyMLDSAWitnessVerifiedByGH=true`,
+`TLSSessionExporterBound=true`,
+`FlyGeneratedIndependentEphemeralKey=true`,
+`CloudflareDataRelayUsed=false`,
+`MainnetAuthorized=false`,
+`ExecutedBFTFinalityVerified=false` and
+`IndependentOperatorsVerified=false`.
+Runner log explicitly says **PASS: REAL GH-to-Fly two-provider application
+TCP over Fly shared IPv4 OUTER hybrid TLS and separate INNER pinned
+end-to-end TLS1.3/X25519MLKEM768**.
+
+The original short-lived Fly VM is independently verified via Fly API:
+app HTTP **201**, Machine HTTP **200**, VM `stopped` exit code
+**0**, owned app removed and provider GET HTTP **404**. Dedicated Zephyr
+Cloudflare D1 verified **16 total jobs, all `CLEANED` with 16/16
+HTTP404**, no WireGuard peer lease ever created. Fly shared IPv4 was
+removed with the original app. No token copied to GitHub. Cloudflare
+Worker deployment changed *only* two already-owned Zephyr .mjs parts
+inside shared Postmaster Worker, leaving other 27 module bodies byte
+identical, all 23 bindings, CORTEX routes, DurableObject and secrets
+preserved. Isolated Zephyr Worker got the corresponding controller
+revision and retained its two bindings.
+
+The temporary protected-main one-shot dispatcher
+`v3-fly-nested-proxy-live-once.yml` has now been retired in the
+follow-up source cleanup. Re-running paid Fly experiments requires an
+explicitly approved `workflow_dispatch` with `launch_fly:true`, so
+normal push or PR cannot accidentally launch a paid VM.
+
+**Residual P0 mainnet gates:** NO original GH↔Fly WireGuard 6PN
+handshake or peer revocation was performed; this was Fly Proxy +
+end-to-end nested TLS. The research-only short-lived Ed25519
+x509 test pin is **not** PQ public WebPKI. Software-generated one-off
+ML-DSA PREVOTE/WITNESS are **not** a multi-height executed
+PRECOMMIT/QC BFT consensus, independent validator operators,
+persistent remotely nonrollbackable signer custody or public
+trusted H0 genesis. No wallet PQ production proof; no mainnet GO.
+Future protocol remains only V3; Fly is an interchangeable lab host,
+not required for nodes or wallets.
