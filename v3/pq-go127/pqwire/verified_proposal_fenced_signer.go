@@ -203,7 +203,7 @@ func (s *ExperimentalVerifiedCandidateSigner) signVerifiedPhase(
 	if phase == PurposePrevote && current.State.HasPrevote &&
 		current.State.LastPrevoteRound >= candidate.Proposal.Round ||
 		phase == PurposePrecommit && current.State.HasPrecommit &&
-		current.State.LastPrecommitRound >= candidate.Proposal.Round {
+			current.State.LastPrecommitRound >= candidate.Proposal.Round {
 		return Evidence{}, ErrExperimentalProposalAdmission
 	}
 	var nextState ExperimentalConservativeLock
