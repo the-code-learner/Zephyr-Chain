@@ -6,6 +6,7 @@ on:
       - 'ci/cloudflare/zephyr-v3-fly-controller.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/zephyr-v3-fly-6pn-readonly.test.mjs'
+      - 'ci/cloudflare/zephyr-v3-fly-peer-readonly.test.mjs'
       - 'scripts/v3-fly-6pn-readonly-capability.sh'
       - '.github/workflows/v3-fly-6pn-readonly.yml'
       - 'docs/v3-gh-fly-wireguard-research.md'
@@ -38,7 +39,7 @@ jobs:
       - name: Node 6PN read-only negative tests plus existing original Fly source guards
         run: |
           set -euo pipefail
-          node --test ci/cloudflare/zephyr-v3-fly-6pn-readonly.test.mjs ci/cloudflare/zephyr-v3-fly-controller.test.mjs ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs ci/cloudflare/zephyr-v3-gh-fly-direct.test.mjs
+          node --test ci/cloudflare/zephyr-v3-fly-6pn-readonly.test.mjs ci/cloudflare/zephyr-v3-fly-peer-readonly.test.mjs ci/cloudflare/zephyr-v3-fly-controller.test.mjs ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs ci/cloudflare/zephyr-v3-gh-fly-direct.test.mjs
       - name: Shell syntax and forbid Fly secrets or mutations on this GH source-only route
         run: |
           set -euo pipefail
