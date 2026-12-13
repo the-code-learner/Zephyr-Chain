@@ -80,6 +80,31 @@ func experimentalLocalPinsDigest(
 		return [32]byte{}, ErrExperimentalLocalWAL
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	// Every provisioned height must extend the SAME independently pinned
+	// parent/tip lineage, not merely contain two plausible checkpoints.
+	// Without this check, H+1 can be separately valid yet descend from
+	// a different H block even though the same original key signed H.
+	// This research-only WAL does not implement epoch/roster handover.
+	if keys[0] != genesis.State.Height {
+		return [32]byte{}, ErrExperimentalLocalWAL
+	}
+	for i, height := range keys {
+		p := pins[height]
+		if p.Parent.ActiveEpoch != genesis.State.Epoch ||
+			p.Tip.ActiveEpoch != genesis.State.Epoch {
+			return [32]byte{}, ErrExperimentalLocalWAL
+		}
+		if i == 0 {
+			continue
+		}
+		previousHeight := keys[i-1]
+		previous := pins[previousHeight]
+		if previousHeight == math.MaxUint64 || height != previousHeight+1 ||
+			p.Parent != previous.Tip ||
+			p.ParentStateRoot != previous.TipStateRoot {
+			return [32]byte{}, ErrExperimentalLocalWAL
+		}
+	}
 	h := sha256.New()
 	h.Write([]byte("zephyr/v3/local-fenced-wal/pins/1"))
 	h.Write([]byte{0})
