@@ -124,7 +124,9 @@ WHEN NEW.revision!=OLD.revision+1 OR
         NEW.active_readback_ms>NEW.deadline_ms)) OR
      (NEW.state='REVOKED' AND
        (NEW.removed_readback_ms<NEW.last_phase_ms OR
-        NEW.removed_readback_ms>NEW.deadline_ms))
+        NEW.removed_readback_ms>NEW.deadline_ms OR
+        (NEW.active_readback_ms IS NOT NULL AND
+         NEW.removed_readback_ms<NEW.active_readback_ms)))
 BEGIN
   SELECT RAISE(ABORT,'V3_WG_NO_GO_NONMONOTONIC_OR_UNVERIFIED_TRANSITION');
 END;
@@ -138,12 +140,12 @@ BEGIN
   SELECT RAISE(ABORT,'V3_WG_NO_GO_LEASE_AUDIT_MUST_SURVIVE');
 END;
 
--- A provider-cleanup path must not finalize the parent app as CLEANED
--- while its EXACT original GH client may still hold a Fly WireGuard peer.
+-- A provider-cleanup path must not even START parent-app cleanup while
+-- its EXACT original GH client may still hold a Fly WireGuard peer.
 -- Existing source-smoke never inserts a peer lease, so remains unchanged.
-CREATE TRIGGER IF NOT EXISTS zephyr_v3_fly_wg_revoke_before_app_cleaned
+CREATE TRIGGER IF NOT EXISTS zephyr_v3_fly_wg_revoke_before_app_cleanup
 BEFORE UPDATE OF state ON zephyr_v3_fly_jobs
-WHEN NEW.state='CLEANED' AND
+WHEN NEW.state IN ('CLEANUP_PENDING','CLEANED') AND
   EXISTS (SELECT 1 FROM zephyr_v3_fly_wg_peer_leases
           WHERE app_job_id=OLD.id AND state!='REVOKED')
 BEGIN
