@@ -348,3 +348,35 @@ slug in real REST GET responses; if this happens the current gate
 **fails closed and cleans the test app**, pending explicit source-bound
 provider ownership verification. Source CI and mock receipts do not
 prove provider admission, a real WireGuard tunnel or mainnet finality.
+
+
+### 13 December 2026 — runtime capability attestation for the protected Fly launch fence
+
+The source-only private Postmaster broker can now advertise
+`fly_6pn_source_contract_v1_ready:true` **only** after a local
+zero-provider-call self-check exercises its compiled exact-original-run
+`allowedCommand()` predicate: the precise source/run/attempt/nonce
+`{name,org_slug,network}` must be allowed, while the same create
+request without `network` or with `network:"default"` must be denied.
+The broker's exact owned-app provider GET sanitizer must return only
+`{name,network,organization_slug}` and must remove unrelated fields.
+Any malformed scope, exception or different behavior reports false.
+
+The isolated Zephyr controller independently binds the private
+capability's OIDC-validated source/run/attempt to the request and
+requires the new boolean to be **exactly true**, before it reports its
+own `backend-capability` as ready. It fails closed on missing, null,
+false, mismatched source or unexpected provider/broker behavior.
+This bit makes the future protected-main manual `launch_fly` release
+fence enforceable without copying Fly credentials onto GitHub.
+
+This flag is only evidence that **both deployed source components** have
+the expected local original-run allowlist and sanitization; it is
+**not** an attestation from Fly that its custom 6PN is available,
+exclusive, fully provisioned or bound to real WireGuard peers.
+Actual app creation still requires provider HTTP201, exact saved-network
+GET before any Machine or IPv4, and exact-app HTTP404 teardown.
+Rollout remains prohibited until all original Postmaster/CORTEX modules
+and 23 bindings can be independently preserved and verified. Neither
+a staged controller version, a successful GitHub test, nor a user-paid
+Fly budget sets the deployed flag. Mainnet NO-GO.
