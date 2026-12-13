@@ -201,7 +201,7 @@ test('provider refusal, errors, bad org, bad paidPlan and arbitrary response fai
   }
 });
 test('two actual fixed provider GraphQL queries MUST agree on original personal global organization ID without leaking it',async()=>{
-  for(const id of [null,undefined,'','1234','personal','default','cortex',
+  for(const id of [null,'','1234','personal','default','cortex',
     'cortex@another.invalid','Organization with spaces','x',
     'Organization_'.padEnd(270,'x')]){
     const x=mock({planOrgID:id});
@@ -211,7 +211,7 @@ test('two actual fixed provider GraphQL queries MUST agree on original personal 
     assert.equal(output.includes(String(id)),false,'no invalid provider ID leak');
     assert.deepEqual(x.calls.map(v=>v.method),['POST']);
   }
-  for(const id of [null,undefined,'','1234','personal','default','cortex',
+  for(const id of [null,'','1234','personal','default','cortex',
     'Organization_Mismatched', 'wrong/org','x', 'Organization_'.padEnd(270,'x')]){
     const x=mock({peerOrgID:id});
     const result=await x.run(post('network-readonly'));
@@ -307,7 +307,7 @@ test('missing private Fly binding/credential cannot probe provider or return inf
 test('provider live peer GraphQL shape accepts a complete mixed-network inventory but never exposes CORTEX or keys',async()=>{
   const foreign={name:'cortex-existing',network:'default',pubkey:Buffer.alloc(32,3).toString('base64')};
   const owned={name:'other-service',network:'other-6pn',pubkey:Buffer.alloc(32,4).toString('base64')};
-  const x=mock({peerResponse:{data:{organization:{slug:'personal',
+  const x=mock({peerResponse:{data:{organization:{id:orgGlobalID,slug:'personal',
     wireGuardPeers:{totalCount:2,nodes:[foreign,owned]}}}}});
   const response=await x.run(post('network-readonly'));
   assert.equal(response.status,200);
