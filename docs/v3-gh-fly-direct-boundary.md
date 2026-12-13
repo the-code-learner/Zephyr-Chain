@@ -271,3 +271,11 @@ All source-only CI and non-Fly GitHub test jobs remain enabled.
 This fence makes no secret available on GitHub, causes no new Cloudflare
 deploy, creates no Fly resource and does not change current mainnet
 NO-GO.
+
+The GH source and direct workflows also distinguish **preflight refusal**
+from an **attempted Fly start**: a missing/false 6PN source-contract flag
+prevents the start step and skips cleanup (no app was ever created); a
+start that ran and then failed must still trigger bounded exact-app
+delete/HTTP404 reconciliation. This prevents a false incident and
+unnecessary Fly cleanup requests on an intentionally blocked run, while
+preserving fail-closed cleanup after any ambiguous provider mutation.
