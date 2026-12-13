@@ -55,6 +55,7 @@ type scope struct {
 	ExecutedParentPin       pqwire.ExperimentalCheckpoint
 	ExecutedParentStateRoot [32]byte
 	ExecutedTipStateRoot    [32]byte
+	ExecutedTipBlockHash    [32]byte
 }
 
 func (s scope) ok() bool {
