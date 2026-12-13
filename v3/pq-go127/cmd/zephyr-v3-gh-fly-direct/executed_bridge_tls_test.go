@@ -186,6 +186,7 @@ func TestV3GHFlyExecutedH1RequiresRemoteOperatorPinsBeforeInnerTLS(t *testing.T)
 		t.Fatal("Fly accepted missing independently expected post-state root")
 	}
 	s.ExecutedTipStateRoot = tip
+	s.ExecutedTipBlockHash = b.Candidate.Proposal.Target
 	proof, err := verifyOriginalExecutedBridgeProof(s, &b)
 	if err != nil || !proof.executed || !proof.conditional ||
 		proof.executedRoot != tip || proof.executedHash != b.Candidate.Proposal.Target ||
@@ -196,6 +197,11 @@ func TestV3GHFlyExecutedH1RequiresRemoteOperatorPinsBeforeInnerTLS(t *testing.T)
 	s.ExecutedTipStateRoot[0] ^= 1
 	if _, err := verifyOriginalExecutedBridgeProof(s, &b); err == nil {
 		t.Fatal("Fly accepted false independently pinned executed final root")
+	}
+	s.ExecutedTipStateRoot = tip
+	s.ExecutedTipBlockHash[0] ^= 1
+	if _, err := verifyOriginalExecutedBridgeProof(s, &b); err == nil {
+		t.Fatal("Fly accepted a different H1 block despite matching account state root")
 	}
 }
 
@@ -222,6 +228,7 @@ func TestV3GHFlyOriginalExecutedH1RealInnerHybridTLSExporterAndFlyMLDSAWitness(t
 			s := scope{SHA: strings.Repeat("a", 40), Run: "12345", Attempt: "1", RequireGHRunnerPolka: true, RequireExecutedProof: true}
 			b, parent, start, tip := testExecutedFlyOriginalH1(t, s)
 			s.ExecutedParentPin, s.ExecutedParentStateRoot, s.ExecutedTipStateRoot = parent, start, tip
+			s.ExecutedTipBlockHash = b.Candidate.Proposal.Target
 			certB64, keyB64, certPEM := fixturePEM(t)
 			cfg, err := serverConfig(certB64, keyB64)
 			if err != nil {
@@ -385,6 +392,7 @@ func TestV3GHFlyExecutedPublicArtifactPreflightDoesNotSelfPinOrAcceptAmbiguousJS
 	s := scope{SHA: strings.Repeat("a", 40), Run: "12345", Attempt: "1", RequireGHRunnerPolka: true, RequireExecutedProof: true}
 	b, parent, start, tip := testExecutedFlyOriginalH1(t, s)
 	s.ExecutedParentPin, s.ExecutedParentStateRoot, s.ExecutedTipStateRoot = parent, start, tip
+			s.ExecutedTipBlockHash = b.Candidate.Proposal.Target
 	raw, err := json.Marshal(b)
 	if err != nil {
 		t.Fatal(err)

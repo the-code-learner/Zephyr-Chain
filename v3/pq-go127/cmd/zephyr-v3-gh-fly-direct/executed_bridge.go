@@ -23,7 +23,8 @@ const executedPacketBindingDomain = "zephyr/v3/gh-fly-direct/verified-executed-H
 // between the executed H1 public bundle and original Fly Go inner hybrid TLS.
 // The *received* candidate does not grant itself trusted genesis, account
 // state or tip authority. A separately authenticated control-plane must
-// have provisioned all three exact pins before this method may succeed.
+// have provisioned all FOUR exact pins (parent checkpoint/state, tip state/hash)
+// before this method may succeed.
 //
 // Crucially, current physical Fly runServer sets RequireExecutedProof=false:
 // NO real Fly deployment can activate this pathway until a separate reviewed
@@ -36,7 +37,8 @@ func verifyOriginalExecutedBridgeProof(
 		s.ExecutedParentPin.BlockHash == ([32]byte{}) ||
 		s.ExecutedParentPin.ActiveRosterRoot == ([32]byte{}) ||
 		s.ExecutedParentStateRoot == ([32]byte{}) ||
-		s.ExecutedTipStateRoot == ([32]byte{}) {
+		s.ExecutedTipStateRoot == ([32]byte{}) ||
+		s.ExecutedTipBlockHash == ([32]byte{}) {
 		return originalBridgeProof{}, rejected
 	}
 	// Bound the canonical public serialization BEFORE paying for FIPS204
@@ -52,6 +54,7 @@ func verifyOriginalExecutedBridgeProof(
 	)
 	if err != nil || executed.ExecutedBlockHash == ([32]byte{}) ||
 		executed.ExecutedStateRoot == ([32]byte{}) ||
+		executed.ExecutedBlockHash != s.ExecutedTipBlockHash ||
 		executed.OriginalRosterRoot != s.ExecutedParentPin.ActiveRosterRoot {
 		return originalBridgeProof{}, rejected
 	}
