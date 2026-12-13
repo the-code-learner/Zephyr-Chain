@@ -1,0 +1,34 @@
+# Temporary formatter escrow for this source-only PR. No write permission,
+# no credentials, no network/Cloudflare/Fly; remove before merging.
+name: V3 temporary Go source formatter escrow (remove before merge)
+on:
+  pull_request:
+    paths:
+      - 'v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/**'
+      - '.github/workflows/v3-temporary-gofmt-source-verifier.yml'
+permissions:
+  contents: read
+jobs:
+  public-source-canonical-format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Produce canonical Go sources and print BASE64 ONLY PUBLIC CODE (not secrets)
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -w v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/main.go v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/proxy_nested_test.go
+          printf 'V3_GOFMT_MAIN='
+          base64 -w0 v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/main.go
+          echo
+          printf 'V3_GOFMT_PROXY_TEST='
+          base64 -w0 v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/proxy_nested_test.go
+          echo
+          echo 'PUBLIC_V3_SOURCE_FORMAT_ESCROW_DONE'
