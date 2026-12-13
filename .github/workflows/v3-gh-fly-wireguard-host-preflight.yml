@@ -67,6 +67,6 @@ jobs:
       - name: Original GH runner verifies LOCAL WireGuard setup without configured remote peer
         shell: bash
         run: bash scripts/v3-gh-fly-wireguard-host-preflight.sh
-      - name: TWO netns prove kernel WireGuard partition/recovery PLUS strict hybrid TLS and bilateral FIPS204 (NO Fly)
+      - name: TWO netns prove kernel WireGuard recovery, TWO mutual PQ sessions and FOUR live x509/downgrade/replay/tamper refusals (NO Fly)
         shell: bash
         run: bash scripts/v3-gh-fly-wireguard-two-netns-lab.sh
