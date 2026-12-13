@@ -218,7 +218,7 @@ export function verifyIndependentPrivate6PNPeerInventory(plan,originalPublicKey,
     exactNamedPeerInCompleteInventory:true,
     solePeerInExactCustomNetwork:true,
     originalGHWireGuardPublicKeyMatches:true,
-    independentReadbackAuthenticationExternal:true,
+    providerReadbackAuthenticated:false,
     actualTunnelVerified:false,executedBFTFinalityVerified:false,
     mainnetAuthorized:false
   });
