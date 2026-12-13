@@ -474,10 +474,18 @@ func runLive(args []string, out, stderr io.Writer) int {
 			return 2
 		}
 		// Require three genuine SAME-original-key PRECOMMIT signatures,
-		// not one or more coordinator-signed replacement votes.
+		// not one or more coordinator-signed replacement votes. Parse
+		// public ZPQ3 wires before constructing the indexed phase QC.
+		originalCommits := make([]pqwire.Evidence, 3)
+		for i := range originalCommits {
+			originalCommits[i], err = pqwire.ParseBinary(commits[i])
+			if err != nil {
+				return 2
+			}
+		}
 		commitQC, err := pqwire.BuildExperimentalPhaseCertificate(
 			pqwire.PurposePrecommit, c.network(), 0, 1, 0,
-			c.target(), root, roster, commits[:3],
+			c.target(), root, roster, originalCommits,
 		)
 		if err != nil {
 			return 2
