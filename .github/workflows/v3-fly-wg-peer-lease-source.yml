@@ -1,0 +1,55 @@
+name: V3 Fly 6PN original-run WireGuard peer lease CAS and teardown (NO Fly)
+
+on:
+  pull_request:
+    paths:
+      - 'ci/cloudflare/zephyr-v3-fly-d1.sql'
+      - 'ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql'
+      - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
+      - '.github/workflows/v3-fly-wg-peer-lease-source.yml'
+      - 'docs/v3-gh-fly-wireguard-research.md'
+  push:
+    branches: [main]
+    paths:
+      - 'ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql'
+      - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
+      - '.github/workflows/v3-fly-wg-peer-lease-source.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-wg-peer-lease-sqlite-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  source-only-d1-lease-cas:
+    name: Adversarial SQLite original-GH peer lease transitions, anti-replay, no CORTEX (NO Fly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prove source-only D1 lease schema targets ONLY the Zephyr database
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f ci/cloudflare/zephyr-v3-fly-d1.sql
+          test -f ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql
+          ! grep -Eiq 'FLY_API_TOKEN|FLY_READONLY_TOKEN|https?://|wrangler d1 execute|cloudflare.request|flyctl' \
+            ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql \
+            ci/cloudflare/test_zephyr_v3_wg_peer_lease.py
+          grep -q 'zephyr_v3_fly_wg_revoke_before_app_cleaned' \
+            ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql
+          grep -q 'zephyr_v3_fly_wg_one_nonrevoked' \
+            ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql
+          echo 'PASS: D1 source-only migration is dedicated to Zephyr V3; no Fly or shared Worker mutations.'
+      - name: Prove SQLite exact OIDC-run D1 atomic lease and adversarial cleanup transitions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/cloudflare/test_zephyr_v3_wg_peer_lease.py
+          python3 ci/cloudflare/test_zephyr_v3_wg_peer_lease.py -v
+          echo 'PASS: original-run peer cannot re-arm or be double-admitted; provider crypto/WAN and mainnet remain UNPROVEN.'
