@@ -3,6 +3,7 @@ name: V3 GH Fly 6PN WireGuard host prerequisite proof (NO Fly)
 on:
   pull_request:
     paths:
+      - 'v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/**'
       - 'scripts/v3-gh-fly-wireguard-host-preflight.sh'
       - 'scripts/v3-gh-fly-wireguard-two-netns-lab.sh'
       - '.github/workflows/v3-gh-fly-wireguard-host-preflight.yml'
@@ -27,11 +28,27 @@ jobs:
   github-hosted-wireguard-local-only:
     name: GitHub independent host WireGuard interface and ephemeral key proof (NO Fly API)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Compile EXACT original V3 strict hybrid TLS/ML-DSA test binary (no Fly access)
+        working-directory: v3/pq-go127
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-sourceguard -root .
+          go test ./cmd/zephyr-v3-gh-fly-direct -count=1 -timeout=3m
+          test -z "$(gofmt -l cmd/zephyr-v3-gh-fly-direct/*.go)"
+          go test -c -o "$RUNNER_TEMP/zephyr-v3-netns-live.test" ./cmd/zephyr-v3-gh-fly-direct
+          test -f "$RUNNER_TEMP/zephyr-v3-netns-live.test"
+          test -x "$RUNNER_TEMP/zephyr-v3-netns-live.test"
       - name: Static source guard and shell syntax (NO Fly secret)
         shell: bash
         run: |
@@ -50,6 +67,6 @@ jobs:
       - name: Original GH runner verifies LOCAL WireGuard setup without configured remote peer
         shell: bash
         run: bash scripts/v3-gh-fly-wireguard-host-preflight.sh
-      - name: TWO netns prove real WireGuard TCP, partition refusal and same-key encrypted recovery (NO Fly)
+      - name: TWO netns prove kernel WireGuard partition/recovery PLUS strict hybrid TLS and bilateral FIPS204 (NO Fly)
         shell: bash
         run: bash scripts/v3-gh-fly-wireguard-two-netns-lab.sh
