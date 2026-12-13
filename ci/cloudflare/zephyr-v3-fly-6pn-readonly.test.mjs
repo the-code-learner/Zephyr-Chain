@@ -13,6 +13,7 @@ const jwks='https://token.actions.githubusercontent.com/.well-known/jwks';
 const provider='https://api.fly.io/graphql';
 const apps='https://api.machines.dev/v1/apps?org_slug=personal';
 const query='query { organization(slug: "personal") { slug paidPlan } }';
+const peerQuery='query { organization(slug: "personal") { slug wireGuardPeers { totalCount nodes { name network pubkey } } } }';
 const sha='a'.repeat(40),nonce='5'.repeat(32),token='FlyV1 fm2_'+'k'.repeat(70);
 const kp=generateKeyPairSync('rsa',{modulusLength:2048});
 const pub={...kp.publicKey.export({format:'jwk'}),kid:'read-only-test',use:'sig',alg:'RS256'};
@@ -38,7 +39,8 @@ function post(path,body=context(),auth=jwt()){
 }
 const json=(o,status=200)=>new Response(JSON.stringify(o),{status,headers:{'content-type':'application/json'}});
 function mock({paidPlan=true,providerResponse=null,providerStatus=200,
-  inventoryResponse=undefined,inventoryStatus=200,tokenPresent=true}={}){
+  inventoryResponse=undefined,inventoryStatus=200,
+  peerResponse=undefined,peerStatus=200,tokenPresent=true}={}){
   const calls=[];
   const fly=async(url,opt)=>{
     if(url===jwks)return json({keys:[pub]});
@@ -58,6 +60,11 @@ function mock({paidPlan=true,providerResponse=null,providerStatus=200,
     assert.equal(url,provider);
     assert.equal(opt.method,'POST');
     assert.equal(opt.headers['Content-Type'],'application/json');
+    if(opt.body===JSON.stringify({query:peerQuery})){
+      const body=peerResponse===undefined?{data:{organization:{slug:'personal',
+        wireGuardPeers:{totalCount:0,nodes:[]}}}}:peerResponse;
+      return typeof body==='string'?new Response(body,{status:peerStatus}):json(body,peerStatus);
+    }
     assert.equal(opt.body,JSON.stringify({query}));
     const body=providerResponse===null?{data:{organization:{slug:'personal',paidPlan}}}:providerResponse;
     return typeof body==='string'?new Response(body,{status:providerStatus}):json(body,providerStatus);
@@ -82,16 +89,19 @@ test('exact signed protected main push can read ONLY Fly personal paidPlan, neve
     assert.equal(out.fly_paid_plan_flag,plan);
     assert.equal(out.fly_account_is_in_trial_verified,false);
     assert.equal(out.fly_6pn_app_inventory_shape_verified,true);
+    assert.equal(out.fly_6pn_peer_inventory_shape_verified,true);
     assert.equal(out.fly_dedicated_ipv4_permission_verified,false);
     assert.equal(out.custom_6pn_permission_verified,false);
     assert.equal(out.fly_resources_created,false);
     assert.equal(out.mainnet_authorized,false);
     assert.equal(out.executed_bft_finality_verified,false);
-    assert.deepEqual(x.calls.map(c=>c.method),['POST','GET']);
+    assert.deepEqual(x.calls.map(c=>c.method),['POST','GET','POST']);
     assert.equal(x.calls[0].query,JSON.stringify({query}));
     assert.equal(x.calls[1].url,apps);
     assert.equal(x.calls[1].query,undefined);
-    for(const privateField of ['unrelated-cortex','old-other-network','total_apps','FLY_READONLY_TOKEN'])
+    assert.equal(x.calls[2].url,provider);
+    assert.equal(x.calls[2].query,JSON.stringify({query:peerQuery}));
+    for(const privateField of ['unrelated-cortex','old-other-network','total_apps','FLY_READONLY_TOKEN','wireGuardPeers','pubkey'])
       assert.equal(JSON.stringify(out).includes(privateField),false);
     assert.equal(JSON.stringify(out).includes('fm2_'),false);
     assert.equal(JSON.stringify(out).includes('organizationId'),false);
@@ -229,4 +239,70 @@ test('missing private Fly binding/credential cannot probe provider or return inf
     assert.equal(url,jwks);return json({keys:[pub]});
   }});
   assert.equal(noBinding.status,503);
+});
+
+
+test('provider live peer GraphQL shape accepts a complete mixed-network inventory but never exposes CORTEX or keys',async()=>{
+  const foreign={name:'cortex-existing',network:'default',pubkey:Buffer.alloc(32,3).toString('base64')};
+  const owned={name:'other-service',network:'other-6pn',pubkey:Buffer.alloc(32,4).toString('base64')};
+  const x=mock({peerResponse:{data:{organization:{slug:'personal',
+    wireGuardPeers:{totalCount:2,nodes:[foreign,owned]}}}}});
+  const response=await x.run(post('network-readonly'));
+  assert.equal(response.status,200);
+  const out=await response.json();
+  assert.equal(out.fly_6pn_peer_inventory_shape_verified,true);
+  assert.deepEqual(x.calls.map(c=>c.method),['POST','GET','POST']);
+  for(const secret of ['cortex-existing','other-service',foreign.pubkey,owned.pubkey,
+    'wireGuardPeers','other-6pn','totalCount'])
+    assert.equal(JSON.stringify(out).includes(secret),false);
+  assert.equal(out.custom_6pn_permission_verified,false);
+  assert.equal(out.fly_resources_created,false);
+  assert.equal(out.mainnet_authorized,false);
+});
+test('Fly real peer GraphQL readback fails closed on truncated, unpinned, malformed and ambiguous inventories',async()=>{
+  const key=Buffer.alloc(32,5).toString('base64');
+  const foreign={name:'unrelated-CORTEX',network:'default',pubkey:key};
+  const valid={data:{organization:{slug:'personal',wireGuardPeers:{
+    totalCount:1,nodes:[foreign]}}}};
+  const changePeer=props=>({data:{organization:{slug:'personal',wireGuardPeers:{
+    totalCount:1,nodes:[{...foreign,...props}]}}}});
+  const cases=[
+    null,[],{},'BROKEN', 'x'.repeat(66000),
+    {errors:[{message:'private CORTEX settings'}],data:valid.data},
+    {...valid,extensions:{provider:'untrusted'}},
+    {data:{organization:null}},
+    {data:{organization:{slug:'CORTEX',wireGuardPeers:valid.data.organization.wireGuardPeers}}},
+    {data:{organization:{slug:'personal',wireGuardPeers:null}}},
+    {data:{organization:{slug:'personal',wireGuardPeers:{totalCount:1,nodes:[]}}}},
+    {data:{organization:{slug:'personal',wireGuardPeers:{totalCount:0,nodes:[foreign]}}}},
+    {data:{organization:{slug:'personal',wireGuardPeers:{totalCount:201,nodes:[]}}}},
+    {data:{organization:{slug:'personal',wireGuardPeers:{totalCount:1.5,nodes:[foreign]}}}},
+    {data:{organization:{slug:'personal',wireGuardPeers:{totalCount:1,nodes:[foreign],pageInfo:{hasNextPage:true}}}}},
+    {data:{organization:{slug:'personal',wireGuardPeers:{totalCount:2,nodes:[foreign,foreign]}}}},
+    changePeer({pubkey:Buffer.alloc(32).toString('base64')}),
+    changePeer({pubkey:'bad'}),
+    changePeer({name:''}),
+    changePeer({name:'untrusted name'}),
+    changePeer({network:null}),
+    changePeer({network:''}),
+    changePeer({network:'CORTEX'}),
+    changePeer({network:'bad/network'}),
+    changePeer({extra:'unverified'})
+  ];
+  for(const peerResponse of cases){
+    const x=mock({peerResponse});
+    const response=await x.run(post('network-readonly'));
+    assert.equal(response.status,503,JSON.stringify(peerResponse)?.slice(0,100));
+    const out=JSON.stringify(await response.json());
+    assert.equal(out.includes(key),false);
+    assert.equal(out.includes('CORTEX'),false);
+    assert.equal(out.includes('FlyV1'),false);
+    assert.equal(out.includes('wireGuardPeers'),false);
+    assert.deepEqual(x.calls.map(c=>c.method),['POST','GET','POST']);
+  }
+  for(const peerStatus of [201,301,401,403,429,500,503]){
+    const x=mock({peerStatus});
+    assert.equal((await x.run(post('network-readonly'))).status,503);
+    assert.deepEqual(x.calls.map(c=>c.method),['POST','GET','POST']);
+  }
 });
