@@ -88,9 +88,9 @@ func makeLocalWANPolkaFixture(t *testing.T) wanPolkaFixture {
 // durable one-use challenge/fenced journal before any phase transition.
 func TestV3WANPolkaActuallyTransmittedUnderInnerHybridTLS(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		mutation  string
-		allow     bool
+		name     string
+		mutation string
+		allow    bool
 	}{
 		{name: "authentic three-of-four and original channel-bound sender", allow: true},
 		{name: "valid QC but original receipt signed by different enrolled member", mutation: "different-signer"},
