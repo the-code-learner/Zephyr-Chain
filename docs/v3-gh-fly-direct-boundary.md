@@ -1,5 +1,7 @@
 # Zephyr V3 — DIRECT GitHub Actions ↔ Fly.io original TCP peer source lab
 
+> **Incremental physical WAN milestone:** the original four-GitHub-runner 3/4 ML-DSA PREVOTE quorum transfer and independent Fly Go verification are specified in [v3-four-original-gh-signers-to-real-fly-polka.md](v3-four-original-gh-signers-to-real-fly-polka.md). Older paragraphs below describe the earlier single-PREVOTE run, not the new proposed run.
+
 **12 December 2026 | P0 #327/#290 | MAINNET NO-GO**
 
 ## Architecture: Cloudflare is administrative ONLY

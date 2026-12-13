@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -146,7 +147,7 @@ func TestV3FourOriginalRunnerPolkaRealInnerHybridTLSFlyAdmission(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			client, err := tls.DialWithDialer(nil, "tcp", ln.Addr().String(), clientCFG)
+			client, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", ln.Addr().String(), clientCFG)
 			if err != nil {
 				t.Fatal(err)
 			}
