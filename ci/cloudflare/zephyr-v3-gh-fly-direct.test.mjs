@@ -66,6 +66,7 @@ function db() {
 function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=false,missingIPRegion=false,globalIPLabel=false,appInvisible=false,appInitiallyInvisible=false,appWrongName=false,appReadMalformed=false,appReadErrorMessage=null,graphqlErrorMessage=null,graphqlBadBody=false,graphqlBadHTTP=false,tamperService=false,wrongImage=false,missingApp=true,
  appSavedStatus=200,appSavedWrongNetwork=false,appSavedMissingNetwork=false,
  appSavedWrongName=false,appSavedWrongOrg=false,appSavedMissingOrg=false,
+ ownedInventoryWrongNetwork=false,
  preForeignApp=false,postForeignApp=false,preForeignPeer=false,postForeignPeer=false,
  malformedAppInventory=false,malformedPeerInventory=false}={}){
  const calls=[],inspections=[];
@@ -80,7 +81,7 @@ function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=fals
     inspections.push({url,method:opt.method});
     if(malformedAppInventory)return respond({total_apps:2,apps:[]});
     const apps=[{name:'unrelated-cortex',network:'default'}];
-    if(created)apps.push({name,network});
+    if(created)apps.push({name,network:ownedInventoryWrongNetwork?'default':network});
     if(created?postForeignApp:preForeignApp)apps.push({name:'foreign-cortex',network});
     return respond({total_apps:apps.length,apps});
   }
@@ -193,6 +194,31 @@ test('direct saved app fails foreign-network readback and deletes app BEFORE pub
      'dedicated paid v4 allocation not attempted after scoped collision');
  }
 });
+test('direct original Fly app GET network omitted: complete independent 6PN inventory is still mandatory',async()=>{
+ const fly=mockFly({appSavedMissingNetwork:true}),e=env(fly);
+ const response=await handle(post('start'),e,{fetcher:fly.fetcher});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.equal(data.machine_created_verified,true);
+ assert.equal(data.fly_raw_tcp_passthrough_configured,true);
+ assert.equal(data.mainnet_authorized,false);
+ assert.equal(fly.inspections.filter(x=>x.url==='https://api.machines.dev/v1/apps?org_slug=personal').length>=2,true);
+ assert.ok(fly.calls.some(x=>x.url.endsWith('/machines')&&x.method==='POST'));
+ const clean=await handle(post('cleanup'),e,{fetcher:fly.fetcher});
+ assert.equal(clean.status,200);
+ assert.equal((await clean.json()).app_deleted_verified,true);
+});
+test('direct omitted GET 6PN but independent inventory says default: fail closed before IPv4 and VM',async()=>{
+ const fly=mockFly({appSavedMissingNetwork:true,ownedInventoryWrongNetwork:true}),e=env(fly);
+ const response=await handle(post('start'),e,{fetcher:fly.fetcher});
+ assert.equal(response.status,503);
+ const data=await response.json();
+ assert.equal(data.state,'ZEPHYR_V3_FLY_6PN_SCOPED_POSTCREATE_UNVERIFIED');
+ assert.equal(data.app_cleanup_http_404_verified,true);
+ assert.equal(data.fly_machine_launched,false);
+ assert.equal(fly.calls.some(x=>x.url.includes('/ip_assignments')),false);
+ assert.equal(fly.calls.some(x=>x.url.endsWith('/machines')),false);
+});
 test('real original source-only Fly smoke is unchanged: no public TCP or env and exact original workflow',()=>{
  const old=machinePayload(sha);
  assert.deepEqual(old.config.services,[]);assert.equal(old.skip_service_registration,true);
@@ -266,7 +292,7 @@ test('valid GH DIRECT OIDC allows exactly scoped source command, one paid IPv4, 
 });
 test('Fly app saved in wrong or unverified 6PN is deleted before ANY paid IPv4 or Machine',async()=>{
  for(const option of [{appSavedStatus:404},{appSavedStatus:500},
-   {appSavedWrongNetwork:true},{appSavedMissingNetwork:true},
+   {appSavedWrongNetwork:true},
    {appSavedWrongName:true},{appSavedWrongOrg:true},{appSavedMissingOrg:true}]){
    const fly=mockFly(option),e=env(fly);
    const response=await handle(post('start'),e,{fetcher:fly.fetcher});
