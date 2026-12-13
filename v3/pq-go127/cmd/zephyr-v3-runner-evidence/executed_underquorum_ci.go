@@ -16,20 +16,20 @@ import (
 const executedUnderquorumProtocol = "zephyr/v3/ci/original-gh-two-of-four-executed-prevotes/1"
 
 type executedGHUnderquorumProof struct {
-	Protocol             string
-	SourceSHA            string
-	RunID                string
-	Attempt              string
-	CandidateHash        [32]byte
-	ActiveRosterRoot     [32]byte
-	OriginalSlots        []int
-	OriginalSignedBoots  []pqwire.GHRunnerSignedBoot
-	OriginalSignedVotes  [][]byte
-	InsufficientTwoOfFour bool
+	Protocol                   string
+	SourceSHA                  string
+	RunID                      string
+	Attempt                    string
+	CandidateHash              [32]byte
+	ActiveRosterRoot           [32]byte
+	OriginalSlots              []int
+	OriginalSignedBoots        []pqwire.GHRunnerSignedBoot
+	OriginalSignedVotes        [][]byte
+	InsufficientTwoOfFour      bool
 	IndependentGenesisVerified bool
 	IndependentCustodyVerified bool
-	RealWANPartitionVerified bool
-	MainnetAuthorized bool
+	RealWANPartitionVerified   bool
+	MainnetAuthorized          bool
 }
 
 // This calculation rechecks the full real scheduled-original-proposer
