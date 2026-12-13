@@ -432,6 +432,98 @@ func runLive(args []string, out, stderr io.Writer) int {
 		}
 		fmt.Fprintln(out, "PASS: four original GH VM public signed boot witnesses and genuine 3/4 PREVOTE polka exported for Fly verification; no custody, BFT or mainnet")
 		return 0
+	case "live-export-gh-fly-conditional":
+		// Publish only original-key, same-run PUBLIC two-phase evidence.
+		// This is an offline input for a future Fly verifier, NOT a Fly
+		// launch or evidence that these bytes crossed a WAN connection.
+		if *slot != -1 || *qcPath == "" || *witnessPath != "" {
+			return 2
+		}
+		receipts, roster, _, err := readLiveReceipts(c, *receiptDir)
+		if err != nil {
+			return 2
+		}
+		qcWire, err := readLiveQC(*qcPath)
+		if err != nil {
+			return 2
+		}
+		expectedQC, err := buildLivePolka(c, receipts, roster)
+		if err != nil || !bytes.Equal(expectedQC, qcWire) {
+			return 2
+		}
+		var commits, witnesses [][]byte
+		for i := 0; i < 4; i++ {
+			commit, err := readLiveWire(*receiptDir, "precommit", i)
+			if err != nil {
+				return 2
+			}
+			witness, err := readLiveWire(*receiptDir, "polka-witness", i)
+			if err != nil {
+				return 2
+			}
+			commits = append(commits, commit)
+			witnesses = append(witnesses, witness)
+		}
+		if _, err := verifyLiveConditionalEvidence(
+			c, receipts, roster, qcWire, commits, witnesses,
+		); err != nil {
+			return 2
+		}
+		root, err := pqwire.RosterCommitment(c.network(), 0, roster)
+		if err != nil {
+			return 2
+		}
+		// Require three genuine SAME-original-key PRECOMMIT signatures,
+		// not one or more coordinator-signed replacement votes. Parse
+		// public ZPQ3 wires before constructing the indexed phase QC.
+		originalCommits := make([]pqwire.Evidence, 3)
+		for i := range originalCommits {
+			originalCommits[i], err = pqwire.ParseBinary(commits[i])
+			if err != nil {
+				return 2
+			}
+		}
+		commitQC, err := pqwire.BuildExperimentalPhaseCertificate(
+			pqwire.PurposePrecommit, c.network(), 0, 1, 0,
+			c.target(), root, roster, originalCommits,
+		)
+		if err != nil {
+			return 2
+		}
+		commitWire, err := commitQC.MarshalBinary()
+		if err != nil {
+			return 2
+		}
+		bundle := pqwire.GHRunnerConditionalPhaseBundle{
+			Polka: pqwire.GHRunnerPolkaBundle{
+				SourceSHA: c.Commit, RunID: c.RunID,
+				Attempt: c.Attempt, PrevoteQC: qcWire,
+				Hosts: make([]pqwire.GHRunnerSignedBoot, 4),
+			},
+			PrecommitQC: commitWire, PolkaWitnesses: witnesses,
+		}
+		for i, receipt := range receipts {
+			vote, err := pqwire.ParseBinary(receipt.PrevoteZPQ)
+			if err != nil {
+				return 2
+			}
+			bundle.Polka.Hosts[i] = pqwire.GHRunnerSignedBoot{
+				Slot: i, BootID: receipt.BootID,
+				PublicKey: vote.PublicKey, HostZPQ: receipt.HostZPQ,
+			}
+		}
+		if _, _, _, err := pqwire.VerifyOriginalGHRunnerConditionalPhases(
+			bundle, c.Commit, c.RunID, c.Attempt,
+		); err != nil {
+			return 2
+		}
+		encoded, err := json.Marshal(bundle)
+		if err != nil || len(encoded) > 100000 ||
+			writeLiveBytes(*output, append(encoded, '\n')) != nil {
+			return 2
+		}
+		fmt.Fprintln(out, "PASS: public original GH four-host PREVOTE, signed polka acknowledgements and canonical 3/4 PRECOMMIT QC exported; no Fly transport, execution, custody or mainnet GO")
+		return 0
 	case "live-precommit":
 		if *slot < 0 || *slot > 3 || *witnessPath == "" ||
 			os.Getenv("GH_SLOT") != strconv.Itoa(*slot) {
