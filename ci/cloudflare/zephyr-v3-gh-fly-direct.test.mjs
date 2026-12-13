@@ -384,6 +384,9 @@ test('paid Fly source and direct workflows reject OLD production broker/controll
   }
   assert.ok(workflowSource.indexOf('fly_6pn_source_contract_v1_ready==true')<
     workflowSource.indexOf('v3-gh-fly-controller.sh start'));
+  assert.match(workflowSource,/id: launched/);
+  assert.match(workflowSource,/steps\.launched\.outcome == 'success' \|\| steps\.launched\.outcome == 'failure'/);
+  assert.match(workflowDirect,/steps\.started\.outcome == 'success' \|\| steps\.started\.outcome == 'failure'/);
   assert.ok(workflowDirect.indexOf('fly_6pn_source_contract_v1_ready==true')<
     workflowDirect.indexOf('v3-gh-fly-direct-controller.sh start'));
   for(const workflow of [workflowSource,workflowDirect]){
