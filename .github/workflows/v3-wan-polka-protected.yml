@@ -1,0 +1,57 @@
+name: V3 original-signer WAN polka and execution-fenced PRECOMMIT source gate
+
+on:
+  pull_request:
+    paths:
+      - 'v3/pq-go127/pqwire/wan_*.go'
+      - 'v3/pq-go127/pqwire/verified_proposal_fenced_signer.go'
+      - '.github/workflows/v3-wan-polka-protected.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'v3/pq-go127/pqwire/wan_*.go'
+      - 'v3/pq-go127/pqwire/verified_proposal_fenced_signer.go'
+      - '.github/workflows/v3-wan-polka-protected.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-wan-protected-polka-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-only-executed-phase-gate:
+    name: 3-of-4 ML-DSA PREVOTE -> original signer protected CAS PRECOMMIT (NO Fly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Require exact Go formatting before cryptographic checks
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l ./pqwire/wan_*.go ./pqwire/verified_proposal_fenced_signer.go)"
+      - name: Forbid classical signer and TLS downgrade in V3 non-test source
+        working-directory: v3/pq-go127
+        run: go run ./cmd/zephyr-v3-sourceguard -root .
+      - name: Real four-key ML-DSA signed 3/4 polka, original sender inner-TLS receipt and CAS PRECOMMIT adversarial race tests
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go test -race -count=2 ./pqwire -run '^TestWAN' -timeout=5m
+          go test -race -count=1 ./pqwire -run '^TestV3VerifiedProposalSigner' -timeout=5m
+      - name: Record truthful research boundary
+        run: |
+          echo 'PASS means SOURCE-ONLY real ML-DSA four-key QC verification and in-memory mock protected CAS.'
+          echo 'NO remote providers, no actual GH-Fly QC, no hardware-backed nonrollbackable custody.'
+          echo 'NO executed 4-host BFT finality, no public PQ WebPKI, MAINNET NO-GO.'
