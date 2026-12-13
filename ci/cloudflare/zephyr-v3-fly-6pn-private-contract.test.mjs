@@ -227,7 +227,7 @@ test('independent complete peer inventory must pin original name, network and GH
     exactNamedPeerInCompleteInventory:true,
     solePeerInExactCustomNetwork:true,
     originalGHWireGuardPublicKeyMatches:true,
-    independentReadbackAuthenticationExternal:true,
+    providerReadbackAuthenticated:false,
     actualTunnelVerified:false,executedBFTFinalityVerified:false,
     mainnetAuthorized:false
   });
