@@ -67,3 +67,33 @@ The V3 controller does not require `FLY_V3_TOKEN`. It forwards only authenticate
 This Fly VM executes test code locally and exits. It cannot participate in independent operator consensus, external genesis or remote monotonic signer custody. The peer experiment is **loopback within one Fly VM**, not GitHub-to-Fly mutual hybrid TLS, live PREVOTE/PRECOMMIT BFT, WAL/failure recovery, independent three-provider fault domains or trusted production TLS. Success on Fly only establishes that real source-pinned V3 cryptographic tests ran on a genuine, externally inspected Fly Machine. Existing GitHub→Cloudflare signed receipt WAN evidence is a separate milestone. **One future production V3 protocol replaces V2; mainnet NO-GO.**
 
 Source tests: `node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs`, `bash -n scripts/v3-gh-fly-controller.sh`, standalone SQLite D1 unique lease regression, Go 1.27.4 Docker source image preflight. Existing Zephyr V2, CORTEX and unrelated Cloudflare Worker versions must remain unchanged.
+
+## 13 December 2026: real Fly GET app vs complete 6PN inventory
+
+Real protected-main GitHub Actions run [49125847330](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49125847330)
+passed original signed GH OIDC and source broker capability, received real
+Fly app creation HTTP 201, then **refused a Machine** with
+`ZEPHYR_V3_FLY_APP_6PN_PROVIDER_READBACK_UNVERIFIED`. Its exact app
+was subsequently deleted and Fly independently returned 404. The test
+did not produce cross-host data traffic, a validator or a BFT QC.
+
+The Fly provider documents that the complete organization app list,
+not only one-app GET, is needed to retrieve an app's custom private
+network: see [Fly custom private networks](https://fly.io/docs/networking/custom-private-networks/)
+and [Machines List Apps](https://docs.machines.dev/apps/Apps_list).
+The isolated V3 controller now tolerates **only an omitted/null
+network field** in the exact-app GET, never an explicitly different
+network, **and still refuses any paid VM** unless the separately
+authenticated, complete org-wide app AND WireGuard peer inventories
+prove one exact original-run app, its exact custom 6PN, no foreign app
+or WireGuard peer attached to that 6PN, and independently checked Fly
+GraphQL org identity. A wrong name or organization slug in the
+GET always fails closed. Missing GET network is not considered proof;
+the full org roster remains authoritative. Tests include both a
+missing-field positive with full independent Fly inventory and a
+missing-field negative with provider roster in the default network,
+which must clean up without any new VM or IPv4.
+
+This is control-plane correction ONLY. Live Fly Machine execution and
+cross-provider crypto are separately unproven until an actual GH run
+passes and independently verifies provider receipt and cleanup.

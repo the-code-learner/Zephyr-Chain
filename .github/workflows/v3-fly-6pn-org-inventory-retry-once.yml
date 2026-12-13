@@ -1,0 +1,58 @@
+# One-shot GH-hosted runner -> actual Fly Machine source test.
+# This runs ONLY when THIS file is first merged to protected main.
+# Requires prior isolated V3 controller deployment matching audited PR.
+# The shared Postmaster/CORTEX Worker and its Fly secret remain untouched.
+name: V3 corrected 6PN independent-roster live GH to Fly one-shot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v3-fly-6pn-org-inventory-retry-once.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-corrected-6pn-fly-retry-once
+  cancel-in-progress: false
+
+jobs:
+  dispatch-original-v3-only-live-source:
+    if: github.repository == 'the-code-learner/Zephyr-Chain' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require exact protected main source and safe original workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'the-code-learner/Zephyr-Chain'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$GITHUB_EVENT_NAME" = push
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -f .github/workflows/v3-fly-machine-source.yml
+          grep -q '^  workflow_dispatch:' .github/workflows/v3-fly-machine-source.yml
+          grep -q 'Fly control plane must confirm machine with exit code zero' .github/workflows/v3-fly-machine-source.yml
+          grep -q 'Always reconcile/delete exact-owned Fly app' .github/workflows/v3-fly-machine-source.yml
+          grep -q '6PN membership' ci/cloudflare/zephyr-v3-fly-controller.mjs
+          echo 'PASS: original main source enforces separate COMPLETE org app and WG peer 6PN inventory, never raw missing GET admission.'
+      - name: Launch ONE existing GH OIDC to real Fly Machine source smoke with exact-owned 404 cleanup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api -X POST \
+            -H 'Accept: application/vnd.github+json' \
+            'repos/the-code-learner/Zephyr-Chain/actions/workflows/v3-fly-machine-source.yml/dispatches' \
+            -f ref=main \
+            -f 'inputs[launch_fly]=true' > /dev/null
+          echo 'DISPATCHED: exact original GH OIDC signed source -> existing Zephyr controller -> one temporary real Fly Machine.'
+          echo 'NO GO: only provider-confirmed source execution plus cleanup can prove Fly Machine, NOT GH-Fly signed WAN or BFT.'

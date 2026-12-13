@@ -546,8 +546,15 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       const observed=await fly(env,request.headers.get('authorization'),c,o.nonce,
         'GET','/'+name,undefined,options);
       const network=exactRunPrivateNetwork(c,o.nonce);
+      // Fly documents the COMPLETE app listing as the authority for
+      // custom 6PN membership. Exact-app GET may omit the network field.
+      // Absence is NOT proof: the mandatory independently authenticated
+      // full org app + peer inventories immediately below must verify
+      // exact original-run membership and zero CORTEX/foreign overlap
+      // before ANY paid Machine or IPv4 allocation.
+      const savedNetwork=observed.json?.network;
       if(observed.status!==200||observed.json?.name!==name||
-         observed.json?.network!==network||
+         (savedNetwork!==null&&savedNetwork!==undefined&&savedNetwork!==network)||
          observed.json?.organization_slug!=='personal'){
         const cleanup=await clean(env,await row(env,id),request.headers.get('authorization'),c,now,options);
         return reply(503,'ZEPHYR_V3_FLY_APP_6PN_PROVIDER_READBACK_UNVERIFIED',{
@@ -555,8 +562,9 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
           fly_machine_launched:false
         });
       }
-      // A single saved-app GET proves only the app's own membership.
-      // Independently re-read the *complete* Fly org app+peer inventories
+      // The exact-app GET alone is NOT sufficient, especially if it
+      // omitted network. Independently re-read the *complete* org app+peer
+      // inventories: their exact network name proves the original 6PN.
       // before allocating a paid public IPv4 or creating any Machine.
       // In particular reject foreign CORTEX apps on this exact custom 6PN.
       const membership=await checkScoped6PNMembership(
