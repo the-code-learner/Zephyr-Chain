@@ -121,7 +121,20 @@ jobs:
               const found=data.artifacts.filter(a=>
                 a.name==='v3-gh-exec-signed-proposal' && !a.expired &&
                 a.workflow_run?.id===context.runId && a.workflow_run?.head_sha===source);
-              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length===1){
+                // Actions artifact-list and downloader indices can disagree
+                // immediately after a genuine original VM finishes upload.
+                // Keep the SAME exact run/head/ID, never take another run.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                const {data:ready}=await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,repo,run_id:context.runId,per_page:100
+                });
+                const stable=ready.artifacts.filter(a=>a.id===found[0].id&&
+                  !a.expired&&a.workflow_run?.id===context.runId&&
+                  a.workflow_run?.head_sha===source);
+                if(stable.length!==1)continue;
+                core.setOutput('id',String(found[0].id));return;
+              }
               if(found.length>1)throw Error('duplicate original-proposer signature');
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
@@ -148,7 +161,20 @@ jobs:
               });
               const found=data.artifacts.filter(a=>a.name===name&&!a.expired&&
                 a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
-              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length===1){
+                // Actions artifact-list and downloader indices can disagree
+                // immediately after a genuine original VM finishes upload.
+                // Keep the SAME exact run/head/ID, never take another run.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                const {data:ready}=await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,repo,run_id:context.runId,per_page:100
+                });
+                const stable=ready.artifacts.filter(a=>a.id===found[0].id&&
+                  !a.expired&&a.workflow_run?.id===context.runId&&
+                  a.workflow_run?.head_sha===source);
+                if(stable.length!==1)continue;
+                core.setOutput('id',String(found[0].id));return;
+              }
               if(found.length>1)throw Error('duplicate signed original 2-of-4 no-QC proof');
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
@@ -202,7 +228,20 @@ jobs:
               const found=data.artifacts.filter(a=>
                 a.name==='v3-gh-exec-polka'&&!a.expired&&
                 a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
-              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length===1){
+                // Actions artifact-list and downloader indices can disagree
+                // immediately after a genuine original VM finishes upload.
+                // Keep the SAME exact run/head/ID, never take another run.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                const {data:ready}=await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,repo,run_id:context.runId,per_page:100
+                });
+                const stable=ready.artifacts.filter(a=>a.id===found[0].id&&
+                  !a.expired&&a.workflow_run?.id===context.runId&&
+                  a.workflow_run?.head_sha===source);
+                if(stable.length!==1)continue;
+                core.setOutput('id',String(found[0].id));return;
+              }
               if(found.length>1)throw Error('duplicate executed-block polka');
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
@@ -250,7 +289,20 @@ jobs:
               const {data}=await github.rest.actions.listWorkflowRunArtifacts({owner,repo,run_id:context.runId,per_page:100});
               const found=data.artifacts.filter(a=>a.name==='v3-gh-h2-unsigned-candidate'&&!a.expired&&
                 a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
-              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length===1){
+                // Actions artifact-list and downloader indices can disagree
+                // immediately after a genuine original VM finishes upload.
+                // Keep the SAME exact run/head/ID, never take another run.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                const {data:ready}=await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,repo,run_id:context.runId,per_page:100
+                });
+                const stable=ready.artifacts.filter(a=>a.id===found[0].id&&
+                  !a.expired&&a.workflow_run?.id===context.runId&&
+                  a.workflow_run?.head_sha===source);
+                if(stable.length!==1)continue;
+                core.setOutput('id',String(found[0].id));return;
+              }
               if(found.length>1)throw Error('duplicate same-run H2 v3-gh-h2-unsigned-candidate');
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
@@ -299,7 +351,20 @@ jobs:
               const {data}=await github.rest.actions.listWorkflowRunArtifacts({owner,repo,run_id:context.runId,per_page:100});
               const found=data.artifacts.filter(a=>a.name==='v3-gh-h2-signed-proposal'&&!a.expired&&
                 a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
-              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length===1){
+                // Actions artifact-list and downloader indices can disagree
+                // immediately after a genuine original VM finishes upload.
+                // Keep the SAME exact run/head/ID, never take another run.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                const {data:ready}=await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,repo,run_id:context.runId,per_page:100
+                });
+                const stable=ready.artifacts.filter(a=>a.id===found[0].id&&
+                  !a.expired&&a.workflow_run?.id===context.runId&&
+                  a.workflow_run?.head_sha===source);
+                if(stable.length!==1)continue;
+                core.setOutput('id',String(found[0].id));return;
+              }
               if(found.length>1)throw Error('duplicate same-run H2 v3-gh-h2-signed-proposal');
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
@@ -338,7 +403,20 @@ jobs:
               const {data}=await github.rest.actions.listWorkflowRunArtifacts({owner,repo,run_id:context.runId,per_page:100});
               const found=data.artifacts.filter(a=>a.name==='v3-gh-h2-polka'&&!a.expired&&
                 a.workflow_run?.id===context.runId&&a.workflow_run?.head_sha===source);
-              if(found.length===1){core.setOutput('id',String(found[0].id));return;}
+              if(found.length===1){
+                // Actions artifact-list and downloader indices can disagree
+                // immediately after a genuine original VM finishes upload.
+                // Keep the SAME exact run/head/ID, never take another run.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                const {data:ready}=await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,repo,run_id:context.runId,per_page:100
+                });
+                const stable=ready.artifacts.filter(a=>a.id===found[0].id&&
+                  !a.expired&&a.workflow_run?.id===context.runId&&
+                  a.workflow_run?.head_sha===source);
+                if(stable.length!==1)continue;
+                core.setOutput('id',String(found[0].id));return;
+              }
               if(found.length>1)throw Error('duplicate same-run H2 v3-gh-h2-polka');
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
@@ -416,7 +494,11 @@ jobs:
                 if(found.length!==1)break;
                 ids.push(found[0].id);
               }
-              if(ids.length===4){core.setOutput('ids',ids.join(','));return;}
+              if(ids.length===4){
+                // Wait for cross-API artifact visibility after the last upload.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                core.setOutput('ids',ids.join(','));return;
+              }
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
             throw Error('four original boot identities missing');
@@ -457,6 +539,7 @@ jobs:
               const found=[0,1].map(x=>matching('v3-gh-exec-prevote-'+x));
               if(found.some(v=>v.length>1))throw Error('duplicate original early PREVOTE');
               if(found.every(v=>v.length===1)){
+                await new Promise(resolve=>setTimeout(resolve,5000));
                 core.setOutput('ids',found.map(v=>v[0].id).join(','));
                 return;
               }
@@ -516,7 +599,11 @@ jobs:
                 if(found.length!==1)break;
                 ids.push(found[0].id);
               }
-              if(ids.length===4){core.setOutput('ids',ids.join(','));return;}
+              if(ids.length===4){
+                // Wait for cross-API artifact visibility after the last upload.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                core.setOutput('ids',ids.join(','));return;
+              }
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
             throw Error('four original executed-block PREVOTEs missing');
@@ -567,7 +654,11 @@ jobs:
                 if(found.length!==1)break;
                 ids.push(found[0].id);
               }
-              if(ids.length===4){core.setOutput('ids',ids.join(','));return;}
+              if(ids.length===4){
+                // Wait for cross-API artifact visibility after the last upload.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                core.setOutput('ids',ids.join(','));return;
+              }
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
             throw Error('four same-run original key v3-gh-exec-precommit artifacts missing');
@@ -617,7 +708,11 @@ jobs:
                 if(found.length!==1)break;
                 ids.push(found[0].id);
               }
-              if(ids.length===4){core.setOutput('ids',ids.join(','));return;}
+              if(ids.length===4){
+                // Wait for cross-API artifact visibility after the last upload.
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                core.setOutput('ids',ids.join(','));return;
+              }
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
             throw Error('four same-run original key v3-gh-h2-prevote artifacts missing');
