@@ -57,7 +57,21 @@ A bounded remote polka is accepted only when:
 cd v3/pq-go127
 go test ./pqwire -run '^TestWAN' -count=1 -v
 go test -race ./pqwire -run '^TestWAN' -count=2
+go test -race ./cmd/zephyr-v3-gh-fly-direct -run '^TestV3WANPolka' -count=2
 ```
+
+A separate [original inner-TLS channel test](../v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/wan_polka_tls_test.go)
+additionally opens a real local TCP socket with the same strict original
+TLS1.3/X25519MLKEM768 channel configuration used by the GitHub↔Fly
+research peer. The receiving side issues a **fresh challenge** after
+handshake; the other side sends the complete 3/4 FIPS204 QC and a
+separate sender-signed receipt tied to that exact negotiated **inner**
+exporter. The receiving side independently verifies the roster and
+pinned sender. Negative sessions carry valid signatures from the
+wrong sender, a different TLS exporter, a replayed challenge or
+only two PREVOTEs. All are refused. Both test processes remain
+**inside one CI runner**; this does not create four physical hosts or
+a new actual Fly interaction.
 
 All positive tests sign genuine ML-DSA-65 votes with four distinct
 temporary software keys. Negative tests reject two-of-four PREVOTEs,
