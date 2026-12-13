@@ -557,12 +557,19 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       // provider network, credentials, IP and underlying provider body.
       // The exact-app GET is NOT trusted as a substitute for the complete
       // independent org app+peer inventory below. No Machine on any error.
+      // Fly's individual-app GET may omit organization as well as network.
+      // Null is UNKNOWN, not accepted ownership: only the independently
+      // authenticated COMPLETE personal-org app roster and separate Fly
+      // GraphQL org/peer inventory after-create can authorize a Machine.
+      // Any explicit non-personal org is refused immediately. This Worker
+      // never invents or infers app membership from the GET omission.
+      const savedOrg=observed.json?.organization_slug;
       const singleAppReadbackFailure=
         observed.status!==200?'GET_HTTP_UNVERIFIED':
         observed.json?.name!==name?'GET_EXACT_APP_NAME_UNVERIFIED':
         (savedNetwork!==null&&savedNetwork!==undefined&&savedNetwork!==network)?
           'GET_EXPLICIT_WRONG_6PN':
-        observed.json?.organization_slug!=='personal'?
+        (savedOrg!==null&&savedOrg!==undefined&&savedOrg!=='personal')?
           'GET_ORGANIZATION_SLUG_UNVERIFIED':null;
       if(singleAppReadbackFailure!==null){
         const cleanup=await clean(env,await row(env,id),request.headers.get('authorization'),c,now,options);
@@ -573,9 +580,10 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
           fly_machine_launched:false
         });
       }
-      // The exact-app GET alone is NOT sufficient, especially if it
-      // omitted network. Independently re-read the *complete* org app+peer
-      // inventories: their exact network name proves the original 6PN.
+      // Exact-app GET alone is NOT sufficient, especially if it omitted
+      // network OR organization. A complete independently authenticated
+      // original personal-org app inventory + global GraphQL org ID +
+      // WireGuard peer roster is mandatory for BOTH missing GET fields.
       // before allocating a paid public IPv4 or creating any Machine.
       // In particular reject foreign CORTEX apps on this exact custom 6PN.
       const membership=await checkScoped6PNMembership(
