@@ -100,6 +100,14 @@ function allowedCommand(x,c){
   return false;
 }
 function safeResult(method,path,raw){
+  // The broker already OIDC-allowlisted GET on the exact owned app; expose
+  // only bounded membership proof, never the provider app object or CORTEX.
+  if(method==='GET'&&/^\/zephyr-v3-fly-[0-9]{1,10}-[a-f0-9]{8}$/.test(path)){
+    const name=typeof raw?.name==='string'&&raw.name.length<=63?raw.name:null;
+    const network=typeof raw?.network==='string'&&raw.network.length<=63?raw.network:null;
+    const organization_slug=raw?.organization?.slug==='personal'?'personal':null;
+    return {name,network,organization_slug};
+  }
   if(method==='POST'&&path.endsWith('/machines'))
     return {id:typeof raw?.id==='string'&&MID.test(raw.id)?raw.id:null};
   if(method==='GET'&&path.includes('/machines/')){
