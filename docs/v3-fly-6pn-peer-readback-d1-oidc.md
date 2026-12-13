@@ -77,3 +77,39 @@ No mutation is authorized by this source-only gate.
 
 V3 must be the sole future production version; V2 remains
 reference/regression only. **MAINNET NO-GO.**
+
+
+## Explicitly gated GH manual live pre-add step (still no peer creation)
+
+The pre-existing original protected-main GitHub Actions workflow
+.github/workflows/v3-fly-machine-source.yml has an explicit manual
+workflow_dispatch input launch_fly=true. When someone authorizes it,
+the normal, existing D1-fenced workflow can create its ONE Zephyr-only
+Fly source-smoke app and VM. Immediately after the controller confirms
+that original resource, a new **read-only** step now:
+
+1. Installs the standard WireGuard key-generation utility on the
+   genuine original GH-hosted runner, creates ONE ephemeral client
+   private key with umask 077 and derives its canonical public key.
+   The private key never crosses the runner, Cloudflare or Fly.
+2. Invokes scripts/v3-gh-fly-peer-readonly.sh before-add with the
+   original nonce and that public key. The script independently
+   obtains a signed GitHub OIDC token for the exact run, requires
+   complete provider vacancy and matching D1 RUNNING ownership,
+   verifies a sanitized receipt and refuses all raw provider material.
+3. On success OR failure, the workflow's pre-existing **always**
+   exact-app cleanup still requires independent Fly HTTP404 before
+   success is reported. The final **always** step deletes the exact
+   runner-local WireGuard private key, public key and sanitized receipt
+   with an absence check. Existing unrelated keys or routes are
+   untouched. No WireGuard interface, gateway, public IP, or provider
+   WireGuard peer is ever created by this new step.
+
+This manual step does not run on PR/push. It **does not authorize or
+perform Fly app/VM creation by itself**; that remains controlled by the
+original manual launch_fly=true gate and the existing job-scoped D1
+one-active constraint. Until that separate original manual workflow
+is actually invoked and succeeds, the new before-add test is only
+source+mock verified, not a physical GH↔Fly network test.
+
+**MAINNET NO-GO.**
