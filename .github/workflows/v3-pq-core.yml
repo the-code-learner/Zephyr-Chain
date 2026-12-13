@@ -75,6 +75,8 @@ jobs:
         run: go build ./cmd/zephyr-v3-lab-signer
       - name: Four REAL separate OS processes on TCP sign 3-of-4 ML-DSA PREVOTE/PRECOMMIT QCs
         run: go test -race -count=2 ./cmd/zephyr-v3-lab-signer -run '^TestV3' -timeout=6m
+      - name: Four original V3 hybrid TLS Linux PIDs lose 2-of-4, reject QC, rejoin SAME ML-DSA key and execute H1-H2
+        run: go test -race -v -count=2 ./cmd/zephyr-v3-lab-signer -run '^TestV3HybridTLS2of4StoppedNoQCRecoveredSameKeyH1H2$' -timeout=5m
       - name: Four actual ML-DSA PIDs recover consecutive timeout QCs over mutually authenticated hybrid TLS
         run: go test -race -count=1 ./cmd/zephyr-v3-lab-signer -run '^TestV3HybridFourPIDBatchTimeoutCatchupAndExecutedVote$' -timeout=5m
       - name: Bounded canonical V3 wire fuzz corpus
