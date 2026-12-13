@@ -62,12 +62,12 @@ func verifyOriginalExecutedBridgeProof(
 	var binding [32]byte
 	copy(binding[:], h.Sum(nil))
 	return originalBridgeProof{
-		prevoteSHA: executed.PrevoteQCSHA256,
+		prevoteSHA:   executed.PrevoteQCSHA256,
 		precommitSHA: executed.PrecommitQCSHA256,
-		rosterRoot: executed.OriginalRosterRoot,
-		binding: binding,
-		conditional: true,
-		executed: true,
+		rosterRoot:   executed.OriginalRosterRoot,
+		binding:      binding,
+		conditional:  true,
+		executed:     true,
 		executedHash: executed.ExecutedBlockHash,
 		executedRoot: executed.ExecutedStateRoot,
 	}, nil
