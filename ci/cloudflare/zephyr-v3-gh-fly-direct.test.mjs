@@ -299,6 +299,12 @@ test('Fly app saved in wrong or unverified 6PN is deleted before ANY paid IPv4 o
    assert.equal(response.status,503,JSON.stringify(option));
    const data=await response.json();
    assert.equal(data.state,'ZEPHYR_V3_FLY_APP_6PN_PROVIDER_READBACK_UNVERIFIED');
+   const expectedClass=option.appSavedStatus!==undefined&&option.appSavedStatus!==200?
+     'GET_HTTP_UNVERIFIED':option.appSavedWrongNetwork?
+     'GET_EXPLICIT_WRONG_6PN':option.appSavedWrongName?
+     'GET_EXACT_APP_NAME_UNVERIFIED':'GET_ORGANIZATION_SLUG_UNVERIFIED';
+   assert.equal(data.app_readback_failure_class,expectedClass);
+   assert.equal(data.app_get_http_status,option.appSavedStatus??200);
    assert.equal(data.fly_machine_launched,false);
    assert.equal(data.app_cleanup_http_404_verified,true);
    assert.deepEqual(fly.calls.map(c=>c.method),['POST','GET','DELETE','GET']);
