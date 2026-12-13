@@ -226,10 +226,16 @@ test('private broker exact-run network-inspect independently verifies complete a
      }
      assert.equal(url,'https://api.fly.io/graphql');
      assert.equal(opt.method,'POST');
-     assert.equal(opt.body,JSON.stringify({query:'query { organization(slug: "personal") { slug wireGuardPeers { totalCount nodes { name network pubkey } } } }'}));
+     const gql=JSON.parse(opt.body);
+     if(gql.query==='query { organization(slug: "personal") { id slug paidPlan } }')
+       return reply({data:{organization:{
+         id:'Organization_ZephyrPrivateNonNumericTest',
+         slug:item.wrongOrg?'wrong':'personal',paidPlan:false}}});
+     assert.equal(opt.body,JSON.stringify({query:'query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }'}));
      const peers=item.foreignPeer?[{name:'unrelated-cortex-peer',network,pubkey}]:[];
      if(item.malformedPeer)peers.push({name:'unverified',network:'',pubkey});
-     return reply({data:{organization:{slug:item.wrongOrg?'wrong':'personal',
+     return reply({data:{organization:{
+       id:'Organization_ZephyrPrivateNonNumericTest',slug:'personal',
        wireGuardPeers:{totalCount:peers.length,nodes:peers}}}});
    };
    const result=await handleZephyrV3FlyBroker(
@@ -247,7 +253,8 @@ test('private broker exact-run network-inspect independently verifies complete a
      assert.equal(output.exact_owned_app_count,item.own);
      assert.equal(output.exact_network_foreign_apps_absent,true);
      assert.equal(output.exact_network_wireguard_peers_absent,true);
-     assert.deepEqual(calls.map(x=>x.method),['GET','POST']);
+     assert.equal(output.fly_6pn_org_global_id_crosscheck_verified,true);
+     assert.deepEqual(calls.map(x=>x.method),['POST','GET','POST']);
    }else assert.ok(calls.length>=1);
  }
 });
