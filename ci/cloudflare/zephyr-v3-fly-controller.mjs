@@ -354,6 +354,56 @@ async function checkScoped6PNMembership(env,authorization,c,o,phase){
     fly_machine_launched:false
   });
 }
+// Signed original workflow and dedicated original-run RUNNING D1 job only.
+// Independent provider queries are fixed and strictly bounded inside the
+// existing shared Fly broker. The broker sees the submitted GH CLIENT public
+// key solely for equality to the saved provider peer, never for a mutation.
+function validOriginalGHWireGuardPublicKey(x){
+  if(typeof x!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(x))return false;
+  try{
+    const b=atob(x);
+    return b.length===32&&btoa(b)===x&&[...b].some(c=>c.charCodeAt(0)!==0);
+  }catch{return false;}
+}
+async function checkScopedOriginalRunClientPeer(env,authorization,c,o){
+  if(typeof env?.FLY_SHARED_INTERNAL?.fetch!=='function')
+    return reply(503,'ZEPHYR_V3_FLY_SHARED_WORKER_NOT_BOUND');
+  let r;
+  try{
+    r=await env.FLY_SHARED_INTERNAL.fetch(new Request(
+      'https://zephyr-v3-private.invalid/_zephyr/v3/fly/v1/peer-inspect',{
+        method:'POST',headers:{authorization,'content-type':'application/json'},
+        body:JSON.stringify(o),signal:AbortSignal.timeout(14500)
+      }));
+  }catch{return reply(503,'ZEPHYR_V3_FLY_ORIGINAL_PEER_PROVIDER_UNVERIFIED');}
+  if(r.status!==200)return reply(503,'ZEPHYR_V3_FLY_ORIGINAL_PEER_PROVIDER_UNVERIFIED');
+  let packet;
+  try{packet=JSON.parse(await limitedBodyText(r.body,4096));}
+  catch{return reply(503,'ZEPHYR_V3_FLY_ORIGINAL_PEER_PROVIDER_UNVERIFIED');}
+  const added=o.phase==='after-add';
+  if(packet?.kind!=='zephyr-v3-fly-original-client-peer-inventory-readonly-v1'||
+     packet.sourceSHA!==c.sha||packet.runID!==c.run||
+     packet.runAttempt!==c.attempt||packet.phase!==o.phase||
+     packet.exact_owned_app_count!==1||
+     packet.fly_6pn_org_global_id_crosscheck_verified!==true||
+     packet.exact_network_foreign_apps_absent!==true||
+     (added?packet.original_run_client_peer_readback_verified!==true:
+       packet.original_run_client_peer_absent_verified!==true)||
+     packet.mainnetAuthorized!==false||
+     packet.executedBFTFinalityVerified!==false)
+    return reply(503,'ZEPHYR_V3_FLY_ORIGINAL_PEER_PROVIDER_UNVERIFIED');
+  return reply(200,added?
+    'ZEPHYR_V3_FLY_ORIGINAL_CLIENT_PEER_READBACK_VERIFIED':
+    'ZEPHYR_V3_FLY_ORIGINAL_CLIENT_PEER_ABSENT_VERIFIED',{
+      phase:o.phase,
+      original_run_client_peer_readback_verified:added,
+      original_run_client_peer_absent_verified:!added,
+      original_gh_client_key_custody_verified:false,
+      actual_wireguard_udp_handshake_verified:false,
+      fly_6pn_org_global_id_crosscheck_verified:true,
+      fly_resources_created:false
+    });
+}
 // No D1 state or mutating Fly action: the protected push workflow asks for
 // only one scoped, read-only GraphQL organisation plan flag. No org ID,
  // token, inventory or arbitrary provider body ever leaves the broker.
@@ -407,7 +457,8 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
         shared_worker_service_binding_configured:typeof env?.FLY_SHARED_INTERNAL?.fetch==='function',
         shared_fly_broker_v3_verified:false});
   }
-  if(!['start','status','cleanup','backend-capability','network-readonly'].includes(suffix)||request.method!=='POST')
+  if(!['start','status','cleanup','backend-capability','network-readonly',
+       'peer-readonly'].includes(suffix)||request.method!=='POST')
     return reply(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');
   if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')
     return reply(415,'ZEPHYR_V3_FLY_JSON_ONLY');
@@ -426,7 +477,20 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       reply(413,'ZEPHYR_V3_FLY_BODY_TOO_LARGE'):
       reply(400,'ZEPHYR_V3_FLY_BAD_SOURCE_CONTEXT');
   }
-  if(!inputAllowed(o,c))return reply(400,'ZEPHYR_V3_FLY_BAD_SOURCE_CONTEXT');
+  const originalContext=suffix==='peer-readonly'&&o&&typeof o==='object'&&
+    !Array.isArray(o)?Object.fromEntries(Object.entries(o).filter(
+      ([k])=>k!=='phase'&&k!=='client_pubkey')):o;
+  if(!inputAllowed(originalContext,c))
+    return reply(400,'ZEPHYR_V3_FLY_BAD_SOURCE_CONTEXT');
+  if(suffix==='peer-readonly'){
+    const exactKeys=c.direct===true?
+      'cert_b64,client_pubkey,key_b64,mode,nonce,phase,runAttempt,runID,sourceSHA':
+      'client_pubkey,nonce,phase,runAttempt,runID,sourceSHA';
+    if(!o||Object.keys(o).sort().join(',')!==exactKeys||
+       !['before-add','after-add','after-remove'].includes(o.phase)||
+       !validOriginalGHWireGuardPublicKey(o.client_pubkey))
+      return reply(403,'ZEPHYR_V3_FLY_ORIGINAL_PEER_INPUT_DENIED');
+  }
   if(c.networkReadOnly===true){
     if(suffix!=='network-readonly')return reply(403,'ZEPHYR_V3_FLY_READ_ONLY_ACTION_REFUSED');
     return checkNetworkReadOnlyCapability(env,request.headers.get('authorization'),c,o);
@@ -546,6 +610,15 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
     if(!job||job.source_sha!==c.sha||job.run_id!==c.run||
        job.attempt!==c.attempt||job.nonce!==o.nonce||job.app_name!==name)
       return reply(404,'ZEPHYR_V3_FLY_RUN_NOT_FOUND');
+    if(suffix==='peer-readonly'){
+      if(job.state!=='RUNNING'||job.create_app_http!==201||
+         ![200,201].includes(job.create_machine_http)||
+         typeof job.machine_id!=='string'||!MID.test(job.machine_id)||
+         now>job.deadline_ms)
+        return reply(409,'ZEPHYR_V3_FLY_ORIGINAL_PEER_READBACK_JOB_NOT_ADMITTED');
+      return checkScopedOriginalRunClientPeer(
+        env,request.headers.get('authorization'),c,o);
+    }
     if(suffix==='cleanup'){
       if(job.state==='CLEANED'){
         const check=await fly(env,request.headers.get('authorization'),c,o.nonce,'GET','/'+name,undefined,options);
