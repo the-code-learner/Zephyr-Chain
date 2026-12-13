@@ -12,9 +12,10 @@ const shared='https://private-broker.invalid/_zephyr/v3/fly/v1/';
 const jwks='https://token.actions.githubusercontent.com/.well-known/jwks';
 const provider='https://api.fly.io/graphql';
 const apps='https://api.machines.dev/v1/apps?org_slug=personal';
-const query='query { organization(slug: "personal") { slug paidPlan } }';
-const peerQuery='query { organization(slug: "personal") { slug wireGuardPeers { totalCount nodes { name network pubkey } } } }';
+const query='query { organization(slug: "personal") { id slug paidPlan } }';
+const peerQuery='query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }';
 const sha='a'.repeat(40),nonce='5'.repeat(32),token='FlyV1 fm2_'+'k'.repeat(70);
+const orgGlobalID='Organization_ZephyrPrivateNonNumericTest';
 const kp=generateKeyPairSync('rsa',{modulusLength:2048});
 const pub={...kp.publicKey.export({format:'jwk'}),kid:'read-only-test',use:'sig',alg:'RS256'};
 const now=()=>Math.floor(Date.now()/1000);
@@ -41,7 +42,8 @@ const json=(o,status=200)=>new Response(JSON.stringify(o),{status,headers:{'cont
 function mock({paidPlan=true,providerResponse=null,providerStatus=200,
   inventoryResponse=undefined,inventoryStatus=200,
   peerResponse=undefined,peerStatus=200,tokenPresent=true,
-  scopeAppCollision=false,scopePeerCollision=false}={}){
+  scopeAppCollision=false,scopePeerCollision=false,
+  planOrgID=orgGlobalID,peerOrgID=orgGlobalID}={}){
   const calls=[];
   const fly=async(url,opt)=>{
     if(url===jwks)return json({keys:[pub]});
@@ -70,12 +72,12 @@ function mock({paidPlan=true,providerResponse=null,providerStatus=200,
         name:'foreign-cortex',network:exactRunPrivateNetwork(
           {sha,run:'987654321',attempt:'1'},nonce),
         pubkey:Buffer.alloc(32,3).toString('base64')}]:[];
-      const body=peerResponse===undefined?{data:{organization:{slug:'personal',
+      const body=peerResponse===undefined?{data:{organization:{id:peerOrgID,slug:'personal',
         wireGuardPeers:{totalCount:peer.length,nodes:peer}}}}:peerResponse;
       return typeof body==='string'?new Response(body,{status:peerStatus}):json(body,peerStatus);
     }
     assert.equal(opt.body,JSON.stringify({query}));
-    const body=providerResponse===null?{data:{organization:{slug:'personal',paidPlan}}}:providerResponse;
+    const body=providerResponse===null?{data:{organization:{id:planOrgID,slug:'personal',paidPlan}}}:providerResponse;
     return typeof body==='string'?new Response(body,{status:providerStatus}):json(body,providerStatus);
   };
   const sharedEnv={FLY_READONLY_TOKEN:tokenPresent?token:undefined};
@@ -98,6 +100,7 @@ test('exact signed protected main push can read ONLY Fly personal paidPlan, neve
     assert.equal(out.fly_paid_plan_flag,plan);
     assert.equal(out.fly_account_is_in_trial_verified,false);
     assert.equal(out.fly_6pn_app_inventory_shape_verified,true);
+    assert.equal(out.fly_6pn_org_global_id_crosscheck_verified,true);
     assert.equal(out.fly_6pn_peer_inventory_shape_verified,true);
     assert.equal(out.fly_6pn_original_scope_vacant,true);
     assert.equal(out.fly_dedicated_ipv4_permission_verified,false);
@@ -115,6 +118,7 @@ test('exact signed protected main push can read ONLY Fly personal paidPlan, neve
       assert.equal(JSON.stringify(out).includes(privateField),false);
     assert.equal(JSON.stringify(out).includes('fm2_'),false);
     assert.equal(JSON.stringify(out).includes('organizationId'),false);
+    assert.equal(JSON.stringify(out).includes(orgGlobalID),false);
   }
 });
 test('read-only OIDC identity cannot be upgraded to create/status/cleanup/capabilities',async()=>{
@@ -195,6 +199,32 @@ test('provider refusal, errors, bad org, bad paidPlan and arbitrary response fai
     assert.equal(out.includes('paidPlan'),false);
     assert.equal(x.calls.length,1);
   }
+});
+test('two actual fixed provider GraphQL queries MUST agree on original personal global organization ID without leaking it',async()=>{
+  for(const id of [null,undefined,'','1234','personal','default','cortex',
+    'cortex@another.invalid','Organization with spaces','x',
+    'Organization_'.padEnd(270,'x')]){
+    const x=mock({planOrgID:id});
+    const result=await x.run(post('network-readonly'));
+    assert.equal(result.status,503,JSON.stringify({id}));
+    const output=JSON.stringify(await result.json());
+    assert.equal(output.includes(String(id)),false,'no invalid provider ID leak');
+    assert.deepEqual(x.calls.map(v=>v.method),['POST']);
+  }
+  for(const id of [null,undefined,'','1234','personal','default','cortex',
+    'Organization_Mismatched', 'wrong/org','x', 'Organization_'.padEnd(270,'x')]){
+    const x=mock({peerOrgID:id});
+    const result=await x.run(post('network-readonly'));
+    assert.equal(result.status,503,JSON.stringify({id}));
+    const output=JSON.stringify(await result.json());
+    assert.equal(output.includes(orgGlobalID),false);
+    assert.deepEqual(x.calls.map(v=>v.method),['POST','GET','POST']);
+  }
+  // Distinct structurally valid but not equal IDs must be rejected.
+  const x=mock({planOrgID:'Organization_another_valid_id',
+    peerOrgID:'Organization_yet_another'});
+  assert.equal((await x.run(post('network-readonly'))).status,503);
+  assert.deepEqual(x.calls.map(v=>v.method),['POST','GET','POST']);
 });
 test('Fly REST app inventory shape must be exact and complete before sanctioned sanitized boolean',async()=>{
   const base={name:'unrelated-cortex',network:'default'};
