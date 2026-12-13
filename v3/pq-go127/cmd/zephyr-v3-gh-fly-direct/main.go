@@ -1,5 +1,8 @@
 // V3 research-only GH -> Fly original application TLS and FIPS204 peer proof.
-// Fly Proxy is raw TCP pass-through; Cloudflare is NOT in the data path.
+// Fly Proxy TLS handler terminates OUTER TLS over shared IPv4; its
+// TCP payload is a NEW independent TLS 1.3/X25519MLKEM768 channel
+// all the way from original GitHub PID to original Fly PID.
+// Cloudflare is administrative-only, NOT a data relay or TLS terminator.
 // Ephemeral GH-provisioned Ed25519 test TLS key is NOT PQ x509 nor custody.
 package main
 
@@ -22,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/zephyr-chain/zephyr-chain/v3/pq-go127/pqwire"
@@ -78,6 +82,8 @@ type report struct {
 	TLSSessionExporterBound, FlyGeneratedIndependentEphemeralKey                       bool
 	CloudflareDataRelayUsed, IndependentOperatorsVerified, ExecutedBFTFinalityVerified bool
 	GloballyNonrollbackableSignerCustody, MainnetAuthorized                            bool
+	FlyProxyOuterTLSUsed, FlySharedIPv4Used, OuterTLS13HybridWebPKIVerified            bool
+	InnerEndToEndHybridTLSVerified, RealCrossProviderApplicationExchange               bool
 }
 
 // GitHub creates a fresh short-lived self-signed TEST certificate + private
@@ -128,6 +134,28 @@ func clientConfig(certPEM []byte) (*tls.Config, error) {
 			return nil
 		}}, nil
 }
+
+// flyOuterTLSConfig verifies ONLY the publicly routed Fly Proxy outer
+// transport. End-to-end trust requires the entirely separate pinned
+// hybrid TLS session negotiated with original Fly Go inside this tunnel.
+// No caller-controlled CA bypass, P-256 leaf override or classical KEM.
+func flyOuterTLSConfig(host string) (*tls.Config, error) {
+	if !validFlyAddr.MatchString(host + ":443") {
+		return nil, rejected
+	}
+	return &tls.Config{
+		ServerName: host, MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if cs.Version != tls.VersionTLS13 || cs.CurveID != tls.X25519MLKEM768 ||
+				cs.DidResume || len(cs.VerifiedChains) == 0 || len(cs.PeerCertificates) == 0 {
+				return rejected
+			}
+			return cs.PeerCertificates[0].VerifyHostname(host)
+		},
+	}, nil
+}
+
 func hybrid(conn *tls.Conn, client bool) ([32]byte, error) {
 	cs := conn.ConnectionState()
 	if !cs.HandshakeComplete || cs.Version != tls.VersionTLS13 || cs.CurveID != tls.X25519MLKEM768 ||
@@ -242,7 +270,7 @@ func runServer(s scope, certB64, keyB64, bind string) error {
 	}
 	return rejected
 }
-func probe(ctx context.Context, s scope, certPEM []byte, address string) (report, error) {
+func probe(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool) (report, error) {
 	if !s.ok() || !validFlyAddr.MatchString(address) || os.Getenv("GITHUB_ACTIONS") != "true" ||
 		os.Getenv("RUNNER_OS") != "Linux" || os.Getenv("GITHUB_REPOSITORY") != "the-code-learner/Zephyr-Chain" ||
 		os.Getenv("GITHUB_SHA") != s.SHA || os.Getenv("GITHUB_RUN_ID") != s.Run || os.Getenv("GITHUB_RUN_ATTEMPT") != s.Attempt {
@@ -252,14 +280,49 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string) (report
 	if err != nil {
 		return report{}, rejected
 	}
-	raw, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 7 * time.Second}, Config: cfg}).DialContext(ctx, "tcp", address)
-	if err != nil {
-		return report{}, rejected
-	}
-	conn, ok := raw.(*tls.Conn)
-	if !ok {
-		_ = raw.Close()
-		return report{}, rejected
+	var conn *tls.Conn
+	if throughFlyProxy {
+		// Real GitHub runner -> public Fly shared IPv4 TLS handler.
+		// Verify the outer public Fly domain with the system WebPKI.
+		// This edge WebPKI authentication is NOT post-quantum signatures
+		// and MUST NOT be a substitute for inner pinned ML-DSA/TLS proof.
+		host := strings.TrimSuffix(address, ":443")
+		outerConfig, err := flyOuterTLSConfig(host)
+		if err != nil {
+			return report{}, rejected
+		}
+		outerRaw, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 7 * time.Second},
+			Config: outerConfig}).DialContext(ctx, "tcp", address)
+		if err != nil {
+			return report{}, rejected
+		}
+		outer, ok := outerRaw.(*tls.Conn)
+		if !ok {
+			_ = outerRaw.Close()
+			return report{}, rejected
+		}
+		defer outer.Close()
+		// Fly's single TLS handler sends the decrypted opaque payload to
+		// port 8080 without HTTP parsing. The INNER TLS handshake goes
+		// through that opaque stream end-to-end to Fly Go, with its OWN
+		// ephemeral pinned GH-provisioned research-only certificate.
+		conn = tls.Client(outer, cfg)
+		_ = conn.SetDeadline(time.Now().Add(14 * time.Second))
+		if conn.HandshakeContext(ctx) != nil {
+			return report{}, rejected
+		}
+	} else {
+		raw, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 7 * time.Second},
+			Config: cfg}).DialContext(ctx, "tcp", address)
+		if err != nil {
+			return report{}, rejected
+		}
+		var ok bool
+		conn, ok = raw.(*tls.Conn)
+		if !ok {
+			_ = raw.Close()
+			return report{}, rejected
+		}
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(14 * time.Second))
@@ -297,10 +360,13 @@ func probe(ctx context.Context, s scope, certPEM []byte, address string) (report
 		verify(fly, s, pqwire.PurposeWitness, target("witness", s, nonce, exporter, wire)) != nil {
 		return report{}, rejected
 	}
-	return report{Protocol: "zephyr/v3/direct-gh-fly/one-height-software-research", SourceSHA: s.SHA, RunID: s.Run, RunAttempt: s.Attempt,
-		DirectGHFlyTCP: true, NegotiatedHybridTLS: true, PinnedGHProvisionedTestCertificate: true,
+	return report{Protocol: "zephyr/v3/gh-fly/nested-end-to-end-hybrid-tls-research", SourceSHA: s.SHA, RunID: s.Run, RunAttempt: s.Attempt,
+		DirectGHFlyTCP: !throughFlyProxy, NegotiatedHybridTLS: true, PinnedGHProvisionedTestCertificate: true,
 		OriginalGHMLDSAPrevoteVerifiedByFly: true, OriginalFlyMLDSAWitnessVerifiedByGH: true,
-		TLSSessionExporterBound: true, FlyGeneratedIndependentEphemeralKey: true}, nil
+		TLSSessionExporterBound: true, FlyGeneratedIndependentEphemeralKey: true,
+		FlyProxyOuterTLSUsed: throughFlyProxy, FlySharedIPv4Used: throughFlyProxy,
+		OuterTLS13HybridWebPKIVerified: throughFlyProxy,
+		InnerEndToEndHybridTLSVerified: true, RealCrossProviderApplicationExchange: throughFlyProxy}, nil
 }
 func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zephyr-v3-gh-fly-direct", flag.ContinueOnError)
@@ -334,7 +400,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "PASS: Fly directly authenticated GH ML-DSA PREVOTE over source-bound hybrid TLS (NO BFT FINALITY)")
 		return 0
 	}
-	if *mode != "probe" || *out != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "v3-gh-fly-direct-report.json") ||
+	if (*mode != "probe" && *mode != "probe-proxy") || *out != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "v3-gh-fly-direct-report.json") ||
 		*certFile != filepath.Join(os.Getenv("RUNNER_TEMP"), "zephyr-v3-gh-fly-direct-cert.pem") {
 		return 2
 	}
@@ -348,7 +414,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	var verified report
 	for i := 0; i < 18; i++ {
-		verified, err = probe(context.Background(), s, certPEM, *addr)
+		verified, err = probe(context.Background(), s, certPEM, *addr, *mode == "probe-proxy")
 		if err == nil {
 			break
 		}
@@ -370,7 +436,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if _, err := file.Write(append(data, '\n')); err != nil || file.Sync() != nil {
 		return 1
 	}
-	fmt.Fprintln(stdout, "PASS: REAL GH-to-Fly DIRECT raw TCP TLS1.3/X25519MLKEM768 with original GH PREVOTE and independent Fly ML-DSA WITNESS. Cloudflare was administrative-only. MAINNET NO-GO.")
+	if *mode == "probe-proxy" {
+		fmt.Fprintln(stdout, "PASS: REAL GH-to-Fly two-provider application TCP over Fly shared IPv4 OUTER hybrid TLS and separate INNER pinned end-to-end TLS1.3/X25519MLKEM768, original GH ML-DSA PREVOTE and Fly ML-DSA WITNESS bound to INNER exporter. Fly Proxy used, Cloudflare admin-only, NO BFT.")
+	} else {
+		fmt.Fprintln(stdout, "PASS: REAL GH-to-Fly DIRECT raw TCP hybrid TLS and bilateral ML-DSA. Cloudflare admin-only, NO BFT.")
+	}
 	return 0
 }
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }

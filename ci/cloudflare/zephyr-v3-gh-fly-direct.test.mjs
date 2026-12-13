@@ -127,8 +127,8 @@ function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=fals
     assert.equal(opt.headers.Authorization.includes('Bearer '),false);
    assert.equal(opt.headers['Content-Type'],'application/json');
    assert.equal(opt.redirect,'manual');
-   assert.deepEqual(data.variables,{input:{appId:name,type:'v4',region:''}});
-   assert.equal(data.query,'mutation($input: AllocateIPAddressInput!) { allocateIpAddress(input: $input) { ipAddress { id address type region createdAt } } }');
+   assert.deepEqual(data.variables,{input:{appId:name,type:'shared_v4',region:''}});
+   assert.equal(data.query,'mutation($input: AllocateIPAddressInput!) { allocateIpAddress(input: $input) { app { sharedIpAddress } } }');
    assert.equal(JSON.stringify(data).includes(cert),false);
    assert.equal(JSON.stringify(data).includes(privateKey),false);
    if(badIP)return respond({errors:[{message:'403'}]},403);
@@ -136,16 +136,17 @@ function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=fals
    if(graphqlBadBody)return new Response('broken-graphql-body',{status:200});
    if(graphqlErrorMessage!==null)return respond({errors:[{message:graphqlErrorMessage}]},200);
    if(graphqlError)return respond({errors:[{message:'unverified Fly GraphQL allocation'}]},200);
-   const ipAddress={id:'ipv4-test-id',
-     address:privateIP?'10.1.2.3':'209.71.93.224',type:'v4',
-     createdAt:'2026-12-12T00:00:00Z'};
-   if(!missingIPRegion)ipAddress.region=regionalIP?'iad':globalIPLabel?'global':'';
-   return respond({data:{allocateIpAddress:{ipAddress}}});
+   const app={sharedIpAddress:privateIP?'10.1.2.3':'209.71.93.224'};
+   // A regional/dedicated/malformed GraphQL receipt is not a shared IPv4.
+   if(regionalIP)app.region='iad';
+   if(missingIPRegion)delete app.sharedIpAddress;
+   if(globalIPLabel)app.sharedIpAddress='209.71.93.224';
+   return respond({data:{allocateIpAddress:{app}}});
   }
   if(url.endsWith('/machines')&&opt.method==='POST')return respond({id:'f123456789ab'},201);
   if(url.endsWith('/machines/f123456789ab')&&opt.method==='GET'){
    const vm=directMachinePayload(sha,'987654321','1',cert,privateKey);
-   const services=tamperService?[{protocol:'tcp',internal_port:8080,ports:[{port:443,handlers:['tls']}]}]:vm.config.services;
+   const services=tamperService?[{protocol:'tcp',internal_port:8080,ports:[{port:443,handlers:[]}]}]:vm.config.services;
    return respond({id:'f123456789ab',name:vm.name,region:'iad',state:'stopped',
     config:{...vm.config,services,image:wrongImage?'untrusted:latest':vm.config.image},
     events:[{request:{exit_event:{exit_code:0}}}]});
@@ -200,7 +201,9 @@ test('direct original Fly app GET network omitted: complete independent 6PN inve
  assert.equal(response.status,200);
  const data=await response.json();
  assert.equal(data.machine_created_verified,true);
- assert.equal(data.fly_raw_tcp_passthrough_configured,true);
+ assert.equal(data.fly_raw_tcp_passthrough_configured,false);
+  assert.equal(data.fly_proxy_outer_tls_handler_configured,true);
+  assert.equal(data.fly_shared_v4_configured,true);
  assert.equal(data.mainnet_authorized,false);
  assert.equal(fly.inspections.filter(x=>x.url==='https://api.machines.dev/v1/apps?org_slug=personal').length>=2,true);
  assert.ok(fly.calls.some(x=>x.url.endsWith('/machines')&&x.method==='POST'));
@@ -225,7 +228,9 @@ test('direct original Fly app GET omitted org; exact personal-org app+peer roste
  assert.equal(response.status,200);
  const data=await response.json();
  assert.equal(data.machine_created_verified,true);
- assert.equal(data.fly_raw_tcp_passthrough_configured,true);
+ assert.equal(data.fly_raw_tcp_passthrough_configured,false);
+  assert.equal(data.fly_proxy_outer_tls_handler_configured,true);
+  assert.equal(data.fly_shared_v4_configured,true);
  assert.equal(data.mainnet_authorized,false);
  assert.ok(fly.inspections.filter(x=>x.url==='https://api.machines.dev/v1/apps?org_slug=personal').length>=2);
  const cleaned=await handle(post('cleanup'),e,{fetcher:fly.fetcher});
@@ -251,7 +256,7 @@ test('real original source-only Fly smoke is unchanged: no public TCP or env and
  assert.equal(old.config.env,undefined);
  const direct=directMachinePayload(sha,'987654321','1',cert,privateKey);
  assert.equal(direct.skip_service_registration,false);
- assert.deepEqual(direct.config.services,[{protocol:'tcp',internal_port:8080,ports:[{port:443,handlers:[]}]}]);
+ assert.deepEqual(direct.config.services,[{protocol:'tcp',internal_port:8080,ports:[{port:443,handlers:['tls']}]}]);
  assert.equal(direct.config.restart.policy,'no');assert.equal(direct.config.auto_destroy,false);
  assert.deepEqual(direct.config.init.exec.slice(0,3),['/usr/bin/timeout','480','/bin/sh']);
  assert.ok(direct.config.init.exec.join(' ').includes('go run ./cmd/zephyr-v3-sourceguard -root .'));
@@ -277,7 +282,7 @@ test('workflow source OIDC is exact: unrelated repo, V2, PR, source-only workflo
  assert.equal((await handle(post('start',scope(),jwt(c(),evil)),e,{fetcher:fly.fetcher})).status,401);
  assert.equal(fly.calls.length,0);
 });
-test('valid GH DIRECT OIDC allows exactly scoped source command, one paid IPv4, original Fly VM, 404 cleanup',async()=>{
+test('valid GH OIDC permits exactly one FREE shared IPv4 proxy outer TLS + pinned original Fly VM, 404 cleanup',async()=>{
  const fly=mockFly(),e=env(fly);
  const cap=await (await handle(post('backend-capability'),e,{fetcher:fly.fetcher})).json();
  assert.equal(cap.state,'ZEPHYR_V3_FLY_SHARED_BROKER_CAPABILITY_VERIFIED');
@@ -286,7 +291,9 @@ test('valid GH DIRECT OIDC allows exactly scoped source command, one paid IPv4, 
  assert.equal(fly.calls.length,0);
  const start=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
  assert.equal(start.state,'ZEPHYR_V3_FLY_DIRECT_MACHINE_CREATED_API');
- assert.equal(start.fly_raw_tcp_passthrough_configured,true);
+ assert.equal(start.fly_raw_tcp_passthrough_configured,false);
+  assert.equal(start.fly_proxy_outer_tls_handler_configured,true);
+  assert.equal(start.fly_shared_v4_configured,true);
  assert.equal(start.public_app_hostname,fly.name+'.fly.dev');
  assert.equal(start.mainnet_authorized,false);
  assert.equal(fly.calls.length,5);
@@ -299,7 +306,7 @@ test('valid GH DIRECT OIDC allows exactly scoped source command, one paid IPv4, 
  assert.equal(fly.calls[2].url,'https://api.fly.io/graphql');
  assert.deepEqual(fly.calls[2].data.variables,{name:fly.name});
  assert.equal(fly.calls[2].data.query,'query($name: String!) { app(name: $name) { name } }');
- assert.deepEqual(fly.calls[3].data.variables,{input:{appId:fly.name,type:'v4',region:''}});
+ assert.deepEqual(fly.calls[3].data.variables,{input:{appId:fly.name,type:'shared_v4',region:''}});
  assert.equal(fly.calls[3].data.query.includes('allocateIpAddress'),true);
  assert.equal(JSON.stringify(fly.calls[4].data).includes('FLY_READONLY_TOKEN'),false);
  assert.equal((await handle(post('start'),e,{fetcher:fly.fetcher})).status,409);
@@ -424,11 +431,11 @@ test('wrong preconfigured x509, arbitrary IP type, extra application ports/handl
  assert.equal(r.status,403);
  assert.equal(fly.calls.length,0);
  const injectionCases=[
-  {path:'/'+fly.name+'/ip_assignments',body:{type:'shared_v4'}},
-  {path:'/'+fly.name+'/ip_assignments',body:{type:'v4',region:'evil'}},
-  {path:'/'+fly.name+'/graphql',body:{type:'v4'}},
-  {path:'/cortex-production/ip_assignments',body:{type:'v4'}},
-  {path:'/'+fly.name+'/ip_assignments',body:{type:'v4',query:'mutation { deleteApp }'}}
+  {path:'/'+fly.name+'/ip_assignments',body:{type:'v4'}},
+  {path:'/'+fly.name+'/ip_assignments',body:{type:'shared_v4',region:'evil'}},
+  {path:'/'+fly.name+'/graphql',body:{type:'shared_v4'}},
+  {path:'/cortex-production/ip_assignments',body:{type:'shared_v4'}},
+  {path:'/'+fly.name+'/ip_assignments',body:{type:'shared_v4',query:'mutation { deleteApp }'}}
  ];
  for(const item of injectionCases){
   const forged={...scope(),method:'POST',...item};
@@ -440,7 +447,7 @@ test('wrong preconfigured x509, arbitrary IP type, extra application ports/handl
  assert.equal(fly.calls.length,0,'untrusted GraphQL/API injection must never reach provider');
 });
 
-test('direct V3 refuses regional or unproven Fly IPv4 DNS routing before any Machine; global label still permitted',async()=>{
+test('direct V3 refuses foreign or missing Fly shared IPv4 GraphQL fields before any Machine',async()=>{
  for(const option of [{regionalIP:true},{missingIPRegion:true}]){
   const fly=mockFly(option),e=env(fly);
   const out=await (await handle(post('start'),e,{fetcher:fly.fetcher})).json();
@@ -469,8 +476,22 @@ test('paid Fly workflows are manual opt-in only, with NO consumed auto-dispatche
  assert.ok(!contents.some(({name})=>name==='v3-fly-direct-dispatch-once-20261212.yml'),
    'consumed paid Fly dispatcher must be removed after exact #357 dispatch');
  for(const {name,body} of contents){
+   if(name==='v3-fly-nested-proxy-live-once.yml'){
+     // Precisely ONE user-requested paid experimental Fly execution:
+     // protected main push of its own file, original OIDC-bound job,
+     // shared-v4 (no paid dedicated IP) and mandatory 404 cleanup.
+     assert.match(body,/paths:\s*\n\s*- '\.github\/workflows\/v3-fly-nested-proxy-live-once\.yml'/);
+     assert.match(body,/github\.ref == 'refs\/heads\/main'/);
+     assert.match(body,/github\.event_name == 'push'/);
+     assert.match(body,/actions\/workflows\/v3-gh-fly-direct\.yml\/dispatches/);
+     assert.match(body,/inputs\[launch_fly\]=true/);
+     assert.match(body,/Always DELETE only this exact source\/nonce-owned Fly app/);
+     assert.match(body,/cancel-in-progress: false/);
+     assert.doesNotMatch(body,/FLY_API_TOKEN|FLY_READONLY_TOKEN|cortex-production/);
+     continue;
+   }
    assert.equal(body.includes('actions/workflows/v3-gh-fly-direct.yml/dispatches'),false,
-     'no automatic paid V3 GH Fly dispatch may exist in '+name);
+     'no other automatic paid V3 GH Fly dispatch may exist in '+name);
  }
  for(const paidFile of ['v3-gh-fly-direct.yml','v3-fly-machine-source.yml']){
    const workflow=contents.find(item=>item.name===paidFile)?.body;

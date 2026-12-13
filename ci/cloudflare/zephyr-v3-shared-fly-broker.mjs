@@ -87,7 +87,10 @@ function allowedCommand(x,c){
       b.network===exactRunPrivateNetwork(c,x.nonce);
   }
   if(x.method==='POST'&&x.path===base+'/ip_assignments'){
-    return c.direct===true&&x.body&&Object.keys(x.body).join(',')==='type'&&x.body.type==='v4';
+    // Shared, non-dedicated public IPv4 ONLY. The fly-proxy TLS handler
+    // routes the authenticated *outer* TLS connection. GH and Fly's
+    // original processes still prove an INDEPENDENT inner hybrid TLS.
+    return c.direct===true&&x.body&&Object.keys(x.body).join(',')==='type'&&x.body.type==='shared_v4';
   }
   if(x.method==='POST'&&x.path===midBase.slice(0,-1)){
     const expected=c.direct===true?directMachinePayload(c.sha,c.run,c.attempt,x.cert_b64,x.key_b64):machinePayload(c.sha);
@@ -148,7 +151,14 @@ function safeResult(method,path,raw){
   }
   return null; // No Fly secret, environment, app inventory or arbitrary provider body.
 }
-// Fly documents GraphQL allocateIpAddress for IPv4/IPv6 provisioning.
+// Official Fly GraphQL docs: only type=shared_v4 is free/shared.
+ // Unlike legacy dedicated raw-TCP allocation, response contains
+ // allocateIpAddress.app.sharedIpAddress rather than .ipAddress.
+ // Strict single-purpose broker: reject provider schema differences.
+ // Fly Proxy terminates an OUTER TLS layer; original GH and Fly
+ // processes separately negotiate INNER end-to-end hybrid TLS.
+ // No public raw TCP passthrough claim is made here.
+ // Fly documents GraphQL allocateIpAddress for IPv4/IPv6 provisioning.
 // The existing Machines REST app+Machine API remains untouched. This
 // is a FIXED single-purpose admin mutation, NOT an arbitrary GraphQL
 // proxy. It is called only after independent GitHub OIDC, exact
@@ -157,7 +167,7 @@ function safeResult(method,path,raw){
 // There is NEVER a Fly token, IP address or GraphQL provider error in
 // a public response or GitHub artifact. The same Fly token stays bound
 // solely to the private Postmaster Worker.
-const DIRECT_V4_GRAPHQL='mutation($input: AllocateIPAddressInput!) { allocateIpAddress(input: $input) { ipAddress { id address type region createdAt } } }';
+const DIRECT_V4_GRAPHQL='mutation($input: AllocateIPAddressInput!) { allocateIpAddress(input: $input) { app { sharedIpAddress } } }';
 // This read-only pinned-name query runs BEFORE the only mutating IP request.
 // REST app creation can precede GraphQL visibility; never assume HTTP 201
 // proves the separate GraphQL backend sees that exact app yet.
@@ -258,7 +268,7 @@ async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
   const prefix='/zephyr-v3-fly-';
   if(method!=='POST'||!path.startsWith(prefix)||!path.endsWith('/ip_assignments')||
      !/^\/zephyr-v3-fly-[0-9]{1,10}-[a-f0-9]{8}\/ip_assignments$/.test(path)||
-     !body||Object.keys(body).join(',')!=='type'||body.type!=='v4'){
+     !body||Object.keys(body).join(',')!=='type'||body.type!=='shared_v4'){
     return {status:null,json:null};
   }
   const exactApp=path.slice(1,-'/ip_assignments'.length);
@@ -267,7 +277,7 @@ async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
   // and NO Machine may follow an unverified/mismatched response.
   const visible=await ensureExactGraphQLAppVisible(token,fetcher,exactApp);
   if(visible.status!==200)return visible;
-  const input={appId:exactApp,type:'v4',region:''};
+  const input={appId:exactApp,type:'shared_v4',region:''};
   let response;
   try {
     response=await fetcher('https://api.fly.io/graphql',{
@@ -292,23 +302,21 @@ async function allocateExactDirectFlyIPv4(token,fetcher,method,path,body){
   if(Array.isArray(packet?.errors)&&packet.errors.length>0){
     return rejectedFlyIPv4(safeFlyGraphQLFailure(packet.errors),200);
   }
-  const address=packet?.data?.allocateIpAddress?.ipAddress;
+  const allocation=packet?.data?.allocateIpAddress;
+  const app=allocation?.app;
   if(!packet||typeof packet!=='object'||Array.isArray(packet)||
-     (packet.errors!==undefined&&( !Array.isArray(packet.errors)||packet.errors.length!==0))||
-     !address||typeof address.id!=='string'||address.id.length<1||address.id.length>200||
-     address.type!=='v4'||!routableIPv4(address.address)||
-     // GH dials <app>.fly.dev; Fly's regional IPs are NOT published in
-     // that hostname's DNS, even if they are otherwise public IPv4.
-     // A missing region cannot silently be treated as global either.
-     !Object.prototype.hasOwnProperty.call(address,'region')||
-     !(address.region===null||address.region===''||address.region==='global')){
-    // HTTP 200 with GraphQL errors/invalid data is NOT an allocated IP.
-    // Never invent a provider HTTP status, retry or launch a Machine.
+     Object.keys(packet).sort().join(',')!=='data'||
+     !packet.data||Object.keys(packet.data).join(',')!=='allocateIpAddress'||
+     !allocation||Object.keys(allocation).join(',')!=='app'||
+     !app||Object.keys(app).join(',')!=='sharedIpAddress'||
+     !routableIPv4(app.sharedIpAddress)){
+    // Reject empty GraphQL, a dedicated IP receipt, a private IP, an
+    // unexpected outer shape or *any* errors/extensions. No raw address
+    // is exported to GitHub or stored in D1.
     return rejectedFlyIPv4('GRAPHQL_ALLOCATION_RESULT_UNVERIFIED',200);
   }
-  // 201 is this BROKER'S success normalization of authenticated GraphQL
-  // HTTP200 plus exact v4 allocation response, not the GraphQL HTTP code.
-  // Never publish the assigned address, provider response or token.
+  // 201 is the BROKER's normalization of provider GraphQL HTTP 200,
+  // verified publicly routable SHARED IPv4 only. Never return the IP.
   return {status:201,json:null};
 }
 // Fixed provider query: the personal org's *GraphQL GLOBAL ID* is required

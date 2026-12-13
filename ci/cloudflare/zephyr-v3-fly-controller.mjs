@@ -151,8 +151,9 @@ function machinePayload(sha){
       guest:{cpu_kind:'shared',cpus:2,memory_mb:4096},
       restart:{policy:'no'},auto_destroy:false,services:[]}};
 }
-// New, strictly opt-in, ONLY source-bound GH-to-Fly raw-TCP research
-// machine. Original no-listener source-smoke machinePayload is unchanged.
+// New, strictly opt-in, ONLY source-bound GH-to-Fly nested hybrid TLS research
+// machine via Fly Proxy shared IPv4 outer TLS with a separate GH-Fly
+// end-to-end INNER TLS exporter. Original no-listener source-smoke unchanged.
 // Seed is an ephemeral GH-generated test TLS deployment secret passed only
 // over administrative GitHub OIDC->CF private broker->Fly Machines API.
 // NEVER interpret this classical test x509 key as PQ production custody.
@@ -181,7 +182,7 @@ function directMachinePayload(sha,run,attempt,certB64,keyB64){
         ZEPHYR_V3_DIRECT_ATTEMPT:String(attempt)},
       guest:{cpu_kind:'shared',cpus:2,memory_mb:4096},
       restart:{policy:'no'},auto_destroy:false,
-      services:[{protocol:'tcp',internal_port:8080,ports:[{port:443,handlers:[]}]}]}};
+      services:[{protocol:'tcp',internal_port:8080,ports:[{port:443,handlers:['tls']}]}]}};
 }
 // Private same-account service binding: the Fly secret lives ONLY inside
 // postmaster-v10-kaggle-autolaunch, never this V3 controller or GitHub.
@@ -597,13 +598,14 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
         });
       }
       if(c.direct===true){
-        // A public Fly Machine address is NOT automatically allocated by
-        // Machines API. Raw TCP on 443 requires a dedicated IPv4, not the
-        // shared IPv4 TLS-terminating proxy or the Machine's private 6PN.
-        // One exact-app IP allocation attempt; uncertainty triggers cleanup
-        // but never a duplicate billed allocation or another app.
+        // Machines API requires explicit public IP allocation. The fixed
+        // Fly shared_v4 is free and uses a TLS-terminating OUTER
+        // Fly Proxy. Original GH and Fly endpoints independently establish
+        // INNER TLS1.3 X25519MLKEM768 + exporter-bound ML-DSA.
+        // Exactly ONE IP attempt: uncertainty triggers cleanup and
+        // never a retry, dedicated IPv4, or second paid app.
         const ip=await fly(env,request.headers.get('authorization'),c,o.nonce,
-          'POST','/'+name+'/ip_assignments',{type:'v4'},options);
+          'POST','/'+name+'/ip_assignments',{type:'shared_v4'},options);
         if(ip.status!==201&&ip.status!==200){
           await patch(env,id,{state:'CLEANUP_PENDING',checked_ms:now});
           const cleanup=await clean(env,await row(env,id),request.headers.get('authorization'),c,now,options);
@@ -630,7 +632,8 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       await patch(env,id,{state:'RUNNING',machine_id:machine,
         machine_state:'pending',create_machine_http:made.status,checked_ms:now});
       return reply(200,c.direct===true?'ZEPHYR_V3_FLY_DIRECT_MACHINE_CREATED_API':'ZEPHYR_V3_FLY_MACHINE_CREATED_API',{
-        machine_created_verified:true,fly_raw_tcp_passthrough_configured:c.direct===true,
+        machine_created_verified:true,fly_raw_tcp_passthrough_configured:false,
+        fly_proxy_outer_tls_handler_configured:c.direct===true,fly_shared_v4_configured:c.direct===true,
         app_name:name,machine_id:machine,public_app_hostname:c.direct===true?name+'.fly.dev':null});
     }
     const job=await row(env,id);
@@ -681,16 +684,17 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       mismatches.push(config.auto_destroy===true?'AUTO_DESTROY_ENABLED':
         config.auto_destroy===null?'AUTO_DESTROY_NULL':'AUTO_DESTROY_INVALID');
     if(c.direct===true){
-      // Provider may omit empty handlers on raw TCP, but may NEVER add
-      // TLS/HTTP/PROXY handlers or alternate external/internal ports.
+      // Outer Fly Proxy may terminate TLS but may NEVER insert an HTTP
+      // parser, proxy protocol, remove TLS, alter 443/8080 or expose
+      // any second route. GH->Fly INNER TLS then owns app trust.
       const actual=config?.services;
       if(!Array.isArray(actual)||actual.length!==1||
          actual[0]?.protocol!=='tcp'||actual[0]?.internal_port!==8080||
          !Array.isArray(actual[0]?.ports)||actual[0].ports.length!==1||
          actual[0].ports[0]?.port!==443||
-         (actual[0].ports[0]?.handlers!==undefined&&
-           (!Array.isArray(actual[0].ports[0].handlers)||
-            actual[0].ports[0].handlers.length!==0)))
+         !Array.isArray(actual[0].ports[0].handlers)||
+         actual[0].ports[0].handlers.length!==1||
+         actual[0].ports[0].handlers[0]!=='tls')
         mismatches.push('SERVICES');
     }else if(config?.services!==undefined &&
       (!Array.isArray(config.services)||config.services.length!==0))
