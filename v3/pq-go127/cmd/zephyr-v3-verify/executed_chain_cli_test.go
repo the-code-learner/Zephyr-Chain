@@ -340,7 +340,7 @@ func TestV3ReadOnlyExecutedProofTrustedTipCannotAliasOrDowngradeToEquivocation(t
 			}
 		})
 	}
-	refuse("missing independent tip", append([]string(nil), args[:len(args)-4]...))
+	refuse("missing independent tip", append(append([]string(nil), args[:6]...), args[8:]...))
 	refuse("missing evidence file", append([]string(nil), args[:len(args)-2]...))
 	refuse("public proof cannot be its own trusted terminal", append(
 		append([]string(nil), args[:len(args)-3]...), proof,
@@ -363,13 +363,12 @@ func TestV3ReadOnlyExecutedProofTrustedTipCannotAliasOrDowngradeToEquivocation(t
 		x[7] = linked
 		refuse("symlinked independent terminal pin", x)
 	}
-	alias := filepath.Join(dir, "same-inode-tip.json")
-	if err := os.Link(tip, alias); err == nil {
+	// Hard-linking a protected final tip to the untrusted proof is refused
+	// by inode identity before attempting any expensive ML-DSA verification.
+	hardAlias := filepath.Join(dir, "proof-hardlink.json")
+	if err := os.Link(proof, hardAlias); err == nil {
 		x := append([]string(nil), args...)
-		x[7] = alias
-		// A second independent pin file may share a hardlink only if it is
-		// NOT also a proof; the self-alias case above is rejected instead.
-		// This alternate inode name is only otherwise equivalent to tip.
-		_ = x
+		x[7] = hardAlias
+		refuse("same-inode tip and proof hardlink", x)
 	}
 }
