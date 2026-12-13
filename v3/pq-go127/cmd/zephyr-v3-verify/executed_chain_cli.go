@@ -34,19 +34,19 @@ type executedBlocksDocument struct {
 // NOT real network finality, and neither pin file authenticates itself.
 type executedChainSuccessDocument struct {
 	successDocument
-	VerifiedTipHeight                     uint64 `json:"verified_tip_height"`
-	VerifiedTipBlockHash                  string `json:"verified_tip_block_hash_hex"`
-	VerifiedTipRosterRoot                 string `json:"verified_tip_roster_root_hex"`
-	VerifiedTipStateRoot                  string `json:"verified_tip_state_root_hex"`
-	VerifiedBlockCount                    int    `json:"verified_executed_block_count"`
-	ExecutedTransfersVerified             bool   `json:"deterministic_transfer_execution_verified"`
-	PrevotePrecommitQCsVerified           bool   `json:"prevote_precommit_quorums_verified"`
-	AuthorizedProposersVerified           bool   `json:"scheduled_proposer_signatures_verified"`
-	GenesisCouncilSignaturesVerified      bool   `json:"genesis_council_signatures_verified"`
-	ExternalTipPinMatched                 bool   `json:"external_tip_pin_matched"`
-	ExecutedBFTFinalityVerified           bool   `json:"executed_bft_finality_verified"`
-	IndependentOperatorCustodyVerified    bool   `json:"independent_operator_custody_verified"`
-	ProductionPostQuantumHTTPSVerified    bool   `json:"production_post_quantum_https_verified"`
+	VerifiedTipHeight                  uint64 `json:"verified_tip_height"`
+	VerifiedTipBlockHash               string `json:"verified_tip_block_hash_hex"`
+	VerifiedTipRosterRoot              string `json:"verified_tip_roster_root_hex"`
+	VerifiedTipStateRoot               string `json:"verified_tip_state_root_hex"`
+	VerifiedBlockCount                 int    `json:"verified_executed_block_count"`
+	ExecutedTransfersVerified          bool   `json:"deterministic_transfer_execution_verified"`
+	PrevotePrecommitQCsVerified        bool   `json:"prevote_precommit_quorums_verified"`
+	AuthorizedProposersVerified        bool   `json:"scheduled_proposer_signatures_verified"`
+	GenesisCouncilSignaturesVerified   bool   `json:"genesis_council_signatures_verified"`
+	ExternalTipPinMatched              bool   `json:"external_tip_pin_matched"`
+	ExecutedBFTFinalityVerified        bool   `json:"executed_bft_finality_verified"`
+	IndependentOperatorCustodyVerified bool   `json:"independent_operator_custody_verified"`
+	ProductionPostQuantumHTTPSVerified bool   `json:"production_post_quantum_https_verified"`
 }
 
 // This command cannot create transactions, keys, validators, ledger state,
@@ -120,20 +120,20 @@ func runExecutedChain(
 		return refuse("signed proposer, two-phase quorum, execution, roster or independent final pin mismatch")
 	}
 	report := executedChainSuccessDocument{
-		successDocument:                   genesisReport,
-		VerifiedTipHeight:                 expectedTip.Height,
-		VerifiedTipBlockHash:              hex.EncodeToString(expectedTip.BlockHash[:]),
-		VerifiedTipRosterRoot:             hex.EncodeToString(expectedTip.ActiveRosterRoot[:]),
-		VerifiedTipStateRoot:              hex.EncodeToString(stateRoot[:]),
-		VerifiedBlockCount:                len(proof.Blocks),
-		ExecutedTransfersVerified:         true,
-		PrevotePrecommitQCsVerified:       true,
-		AuthorizedProposersVerified:       true,
-		GenesisCouncilSignaturesVerified:  true,
-		ExternalTipPinMatched:             true,
-		ExecutedBFTFinalityVerified:       false,
-		IndependentOperatorCustodyVerified:false,
-		ProductionPostQuantumHTTPSVerified:false,
+		successDocument:                    genesisReport,
+		VerifiedTipHeight:                  expectedTip.Height,
+		VerifiedTipBlockHash:               hex.EncodeToString(expectedTip.BlockHash[:]),
+		VerifiedTipRosterRoot:              hex.EncodeToString(expectedTip.ActiveRosterRoot[:]),
+		VerifiedTipStateRoot:               hex.EncodeToString(stateRoot[:]),
+		VerifiedBlockCount:                 len(proof.Blocks),
+		ExecutedTransfersVerified:          true,
+		PrevotePrecommitQCsVerified:        true,
+		AuthorizedProposersVerified:        true,
+		GenesisCouncilSignaturesVerified:   true,
+		ExternalTipPinMatched:              true,
+		ExecutedBFTFinalityVerified:        false,
+		IndependentOperatorCustodyVerified: false,
+		ProductionPostQuantumHTTPSVerified: false,
 	}
 	report.Protocol = "zephyr/v3/ML-DSA-65/experimental/verify-executed-chain-only"
 	report.MainnetAuthorized = false
