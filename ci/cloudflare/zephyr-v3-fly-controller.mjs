@@ -553,11 +553,22 @@ async function handle(request,env,{fetcher=fetch,now=Date.now()}={}){
       // exact original-run membership and zero CORTEX/foreign overlap
       // before ANY paid Machine or IPv4 allocation.
       const savedNetwork=observed.json?.network;
-      if(observed.status!==200||observed.json?.name!==name||
-         (savedNetwork!==null&&savedNetwork!==undefined&&savedNetwork!==network)||
-         observed.json?.organization_slug!=='personal'){
+      // Finite *local* diagnostic only: redact original app, Fly org,
+      // provider network, credentials, IP and underlying provider body.
+      // The exact-app GET is NOT trusted as a substitute for the complete
+      // independent org app+peer inventory below. No Machine on any error.
+      const singleAppReadbackFailure=
+        observed.status!==200?'GET_HTTP_UNVERIFIED':
+        observed.json?.name!==name?'GET_EXACT_APP_NAME_UNVERIFIED':
+        (savedNetwork!==null&&savedNetwork!==undefined&&savedNetwork!==network)?
+          'GET_EXPLICIT_WRONG_6PN':
+        observed.json?.organization_slug!=='personal'?
+          'GET_ORGANIZATION_SLUG_UNVERIFIED':null;
+      if(singleAppReadbackFailure!==null){
         const cleanup=await clean(env,await row(env,id),request.headers.get('authorization'),c,now,options);
         return reply(503,'ZEPHYR_V3_FLY_APP_6PN_PROVIDER_READBACK_UNVERIFIED',{
+          app_readback_failure_class:singleAppReadbackFailure,
+          app_get_http_status:Number.isInteger(observed.status)?observed.status:null,
           app_cleanup_http_404_verified:cleanup.status===200,
           fly_machine_launched:false
         });
