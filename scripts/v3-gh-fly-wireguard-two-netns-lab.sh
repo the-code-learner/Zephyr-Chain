@@ -16,7 +16,7 @@ nsA="z3a$run"; nsB="z3b$run"; vethA="v3a$run"; vethB="v3b$run"
 tmp="$(mktemp -d "$RUNNER_TEMP/zephyr-v3-two-netns.XXXXXXXX")"
 keyA="/etc/wireguard/zephyr-v3-$run-a.key"
 keyB="/etc/wireguard/zephyr-v3-$run-b.key"
-haveA=0; haveB=0; haveVeth=0; haveRootA=0; haveRootB=0; serverPID=""
+haveA=0; haveB=0; haveVeth=0; haveRootA=0; haveRootB=0; serverPID=""; verified=0
 cleanup() {
   local result=$?
   trap - EXIT INT TERM
@@ -39,9 +39,24 @@ cleanup() {
   rm -f -- "$tmp"/a.key "$tmp"/b.key "$tmp"/a.pub "$tmp"/b.pub \
     "$tmp"/server.py "$tmp"/client.py "$tmp"/server.log || result=1
   rmdir -- "$tmp" || result=1
-  if sudo -n ip netns list | grep -Eq "^$nsA( |$)|^$nsB( |$)"; then
+  local nsAfter=""
+  if ! nsAfter="$(sudo -n ip netns list)"; then
+    echo 'P0 INCIDENT: cannot verify namespace teardown' >&2
+    result=1
+  elif printf '%s\n' "$nsAfter" | grep -Eq "^$nsA( |$)|^$nsB( |$)"; then
     echo 'P0 INCIDENT: runner still owns a lab network namespace' >&2
     result=1
+  fi
+  if [[ "$haveRootA" == 1 ]] && ! sudo -n test ! -e "$keyA"; then
+    echo 'P0 INCIDENT: first private key still exists' >&2
+    result=1
+  fi
+  if [[ "$haveRootB" == 1 ]] && ! sudo -n test ! -e "$keyB"; then
+    echo 'P0 INCIDENT: second private key still exists' >&2
+    result=1
+  fi
+  if [[ "$result" == 0 && "$verified" == 1 ]]; then
+    echo 'PASS: both exact-owned namespaces, interface pair, ephemeral key files and isolated test routes are deleted or absent.'
   fi
   exit "$result"
 }
@@ -59,7 +74,9 @@ wg pubkey < "$tmp/b.key" > "$tmp/b.pub"
 }
 # GitHub Ubuntu AppArmor permits wg private-key reads in /etc/wireguard,
 # not arbitrary RUNNER_TEMP; keep policy enabled, wipe exact files at EXIT.
-sudo -n install -d -m 0700 /etc/wireguard
+if ! sudo -n test -d /etc/wireguard; then
+  sudo -n install -d -m 0700 /etc/wireguard
+fi
 sudo -n test ! -e "$keyA" && sudo -n test ! -e "$keyB" || exit 1
 haveRootA=1; sudo -n install -m 0600 "$tmp/a.key" "$keyA"
 haveRootB=1; sudo -n install -m 0600 "$tmp/b.key" "$keyB"
@@ -92,6 +109,11 @@ sudo -n ip -n "$nsA" link set wg0 up
 sudo -n ip -n "$nsB" link set wg0 up
 sudo -n ip -n "$nsA" route add fdaa:4321:0:1::2/128 dev wg0
 sudo -n ip -n "$nsB" route add fdaa:4321:0:1::1/128 dev wg0
+[[ -z "$(sudo -n ip -n "$nsA" route show default)" &&
+   -z "$(sudo -n ip -n "$nsB" route show default)" ]] || {
+  echo 'NO-GO: lab namespace must not have a default host/internet route' >&2
+  exit 1
+}
 cat > "$tmp/server.py" <<'PY'
 import hashlib
 import socket
@@ -159,7 +181,8 @@ for ns in "$nsA" "$nsB"; do
     echo 'NO-GO: bidirectional encrypted tunnel bytes absent' >&2; exit 1;
   }
 done
+verified=1
 echo 'PASS: original GitHub runner made TWO genuine WireGuard kernel handshakes and authenticated bidirectional TCP over a tunnel between isolated Linux network namespaces.'
-echo 'PASS: keys were distinct and runner-local; only isolated test addresses, UDP sockets and IPv6 routes; trap removes exact namespaces and private keys.'
+echo 'PASS: keys stayed distinct and runner-local; all UDP sockets and test addresses/routes were confined to isolated network namespaces.'
 echo 'UNPROVEN: physical independent hosts, Fly peer permission/creation/teardown, GH-Fly UDP, hybrid TLS and ML-DSA-65 signer identity, any BFT finality.'
 echo 'MAINNET: NO-GO'
