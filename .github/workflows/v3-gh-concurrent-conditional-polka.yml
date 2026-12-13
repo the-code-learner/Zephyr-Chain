@@ -229,6 +229,16 @@ jobs:
             .mainnet_authorized==false and .direct_peer_hybrid_tls_verified==false and
             .independent_provider_operators_verified==false' \
             "$GITHUB_WORKSPACE/report/conditional-polka-source-only.json"
+      - name: Export same-original-key public 3/4 PREVOTE + conditional PRECOMMIT bundle for future physical Fly receiver (NO Fly)
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence live-export-gh-fly-conditional \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -dir "$GITHUB_WORKSPACE/public" \
+            -qc "$GITHUB_WORKSPACE/public/polka.zpc3" \
+            -out "$GITHUB_WORKSPACE/report/conditional-gh-fly-polka.json"
+          test -s "$GITHUB_WORKSPACE/report/conditional-gh-fly-polka.json"
       - name: Reproduce actual ML-DSA adverse QC and local-only private key custody tests
         working-directory: v3/pq-go127
         run: go test -race -count=2 ./cmd/zephyr-v3-runner-evidence -timeout=5m
@@ -236,6 +246,12 @@ jobs:
         with:
           name: v3-gh-live-original-key-conditional-report
           path: report/conditional-polka-source-only.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-live-original-key-conditional-two-phase-for-fly
+          path: report/conditional-gh-fly-polka.json
           if-no-files-found: error
           retention-days: 7
       - run: |
