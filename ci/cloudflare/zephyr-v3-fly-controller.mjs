@@ -340,6 +340,7 @@ async function checkScoped6PNMembership(env,authorization,c,o,phase){
      packet.sourceSHA!==c.sha||packet.runID!==c.run||
      packet.runAttempt!==c.attempt||packet.phase!==phase||
      packet.exact_owned_app_count!==(phase==='before-create'?0:1)||
+     packet.fly_6pn_org_global_id_crosscheck_verified!==true||
      packet.exact_network_foreign_apps_absent!==true||
      packet.exact_network_wireguard_peers_absent!==true||
      packet.mainnetAuthorized!==false||
@@ -347,6 +348,7 @@ async function checkScoped6PNMembership(env,authorization,c,o,phase){
     return reply(503,'ZEPHYR_V3_FLY_6PN_SCOPED_PROVIDER_UNVERIFIED');
   return reply(200,'ZEPHYR_V3_FLY_6PN_SCOPED_PROVIDER_VERIFIED',{
     phase,exact_owned_app_count:packet.exact_owned_app_count,
+    fly_6pn_org_global_id_crosscheck_verified:true,
     exact_network_foreign_apps_absent:true,
     exact_network_wireguard_peers_absent:true,
     fly_machine_launched:false
@@ -374,6 +376,7 @@ async function checkNetworkReadOnlyCapability(env,authorization,c,o){
      p.sourceSHA!==c.sha||p.runID!==c.run||
      p.runAttempt!==c.attempt||typeof p.fly_paid_plan_flag!=='boolean'||
      p.fly_6pn_app_inventory_shape_verified!==true||
+     p.fly_6pn_org_global_id_crosscheck_verified!==true||
      p.fly_6pn_peer_inventory_shape_verified!==true||
      p.fly_6pn_original_scope_vacant!==true||
      p.mainnetAuthorized!==false||p.executedBFTFinalityVerified!==false||
@@ -382,6 +385,7 @@ async function checkNetworkReadOnlyCapability(env,authorization,c,o){
   return reply(200,'ZEPHYR_V3_FLY_6PN_ORG_READ_ONLY_VERIFIED',{
     fly_paid_plan_flag:p.fly_paid_plan_flag,
     fly_6pn_app_inventory_shape_verified:true,
+    fly_6pn_org_global_id_crosscheck_verified:true,
     fly_6pn_peer_inventory_shape_verified:true,
     fly_6pn_original_scope_vacant:true,
     fly_account_is_in_trial_verified:false,

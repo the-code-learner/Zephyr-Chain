@@ -85,12 +85,19 @@ function mockFly({badIP=false,graphqlError=false,privateIP=false,regionalIP=fals
     return respond({total_apps:apps.length,apps});
   }
   if(url==='https://api.fly.io/graphql'&&opt.method==='POST'&&
+     data?.query==='query { organization(slug: "personal") { id slug paidPlan } }'){
+    inspections.push({url,method:opt.method,data});
+    return respond({data:{organization:{
+      id:'Organization_ZephyrPrivateNonNumericTest',slug:'personal',paidPlan:false}}});
+  }
+  if(url==='https://api.fly.io/graphql'&&opt.method==='POST'&&
      data?.query?.includes('wireGuardPeers')){
     inspections.push({url,method:opt.method,data});
     if(malformedPeerInventory)return respond({errors:[{message:'unverified'}]});
     const peers=(created?postForeignPeer:preForeignPeer)?
       [{name:'foreign-cortex',network,pubkey:Buffer.alloc(32,3).toString('base64')}]:[];
-    return respond({data:{organization:{slug:'personal',
+    return respond({data:{organization:{
+      id:'Organization_ZephyrPrivateNonNumericTest',slug:'personal',
       wireGuardPeers:{totalCount:peers.length,nodes:peers}}}});
   }
   calls.push({url,method:opt.method,data});

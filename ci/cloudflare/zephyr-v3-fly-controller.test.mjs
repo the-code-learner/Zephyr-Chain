@@ -83,13 +83,20 @@ function mockFly({create=201,machine=201,machineId='abcdef01234567',getMachine=2
       return json({total_apps:apps.length,apps});
     }
     if(url==='https://api.fly.io/graphql'&&method==='POST'){
-      inspections.push({method,url,body:JSON.parse(options.body)});
-      if(peerInventoryMalformed)return json({data:{organization:{slug:'personal',
+      const input=JSON.parse(options.body);
+      inspections.push({method,url,body:input});
+      if(input.query==='query { organization(slug: "personal") { id slug paidPlan } }')
+        return json({data:{organization:{
+          id:'Organization_ZephyrPrivateNonNumericTest',slug:'personal',paidPlan:false}}});
+      if(!input.query.includes('wireGuardPeers'))throw Error('UNEXPECTED_FLY_GRAPHQL_ORG_QUERY');
+      if(peerInventoryMalformed)return json({data:{organization:{
+        id:'Organization_ZephyrPrivateNonNumericTest',slug:'personal',
         wireGuardPeers:{totalCount:2,nodes:[]}}}});
       const network=exactRunPrivateNetwork({sha,run:'123456789',attempt:'1'},nonce);
       const peers=(created?postForeignPeer:preForeignPeer)?
         [{name:'foreign-cortex',network,pubkey:Buffer.alloc(32,3).toString('base64')}]:[];
-      return json({data:{organization:{slug:'personal',
+      return json({data:{organization:{
+        id:'Organization_ZephyrPrivateNonNumericTest',slug:'personal',
         wireGuardPeers:{totalCount:peers.length,nodes:peers}}}});
     }
     calls.push({url,method,body:options?.body?JSON.parse(options.body):null});
