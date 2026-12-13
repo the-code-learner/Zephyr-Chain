@@ -185,6 +185,10 @@ func TestV3LocalWALTwoIndependentOSProcessesRaceSingleOriginalKey(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := experimentalLocalPinsDigest(genesis, pins); err != nil {
+		t.Fatalf("invalid preprovisioned test anchor profile: genesis=%+v H10=%+v H11=%+v: %v",
+			genesis.State, pins[10], pins[11], err)
+	}
 	dir := t.TempDir()
 	w, err := ProvisionExperimentalLocalWAL(dir, genesis, pins)
 	if err != nil {
