@@ -418,7 +418,16 @@ func probeConditional(ctx context.Context, s scope, certPEM []byte, address stri
 func probeExecuted(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, b *pqwire.GHRunnerExecutedPhaseBundle) (report, error) {
 	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, nil, b)
 }
+// Test-only original H1->H2 verification over the already existing INNER
+// hybrid TLS channel. No CLI route, provider deployment or public trust pins
+// are enabled by introducing this helper.
+func probeExecutedTwoHeight(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, b *pqwire.GHRunnerExecutedTwoHeightBundle) (report, error) {
+	return probeProofTwoHeight(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, nil, nil, b)
+}
 func probeProof(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, runnerPolka *pqwire.GHRunnerPolkaBundle, conditional *pqwire.GHRunnerConditionalPhaseBundle, executed *pqwire.GHRunnerExecutedPhaseBundle) (report, error) {
+	return probeProofTwoHeight(ctx, s, certPEM, address, throughFlyProxy, ghKey, runnerPolka, conditional, executed, nil)
+}
+func probeProofTwoHeight(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, runnerPolka *pqwire.GHRunnerPolkaBundle, conditional *pqwire.GHRunnerConditionalPhaseBundle, executed *pqwire.GHRunnerExecutedPhaseBundle, h2 *pqwire.GHRunnerExecutedTwoHeightBundle) (report, error) {
 	if !originalGHRunner(s) || !validFlyAddr.MatchString(address) || ghKey == nil {
 		return report{}, rejected
 	}
@@ -432,13 +441,18 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		return report{}, rejected
 	}
 	var proof originalBridgeProof
-	if executed != nil {
-		if runnerPolka != nil || conditional != nil {
+	if h2 != nil {
+		if executed != nil || runnerPolka != nil || conditional != nil {
+			return report{}, rejected
+		}
+		proof, err = verifyOriginalExecutedTwoHeightBridgeProof(s, h2)
+	} else if executed != nil {
+		if runnerPolka != nil || conditional != nil || s.RequireExecutedH2 {
 			return report{}, rejected
 		}
 		proof, err = verifyOriginalExecutedBridgeProof(s, executed)
 	} else {
-		if s.RequireExecutedProof {
+		if s.RequireExecutedProof || s.RequireExecutedH2 {
 			return report{}, rejected
 		}
 		proof, err = verifyOriginalBridgeProof(s, runnerPolka, conditional)
@@ -512,7 +526,7 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 	if err != nil {
 		return report{}, rejected
 	}
-	if json.NewEncoder(conn).Encode(message{SHA: s.SHA, Run: s.Run, Attempt: s.Attempt, Nonce: nonce, Prevote: wire, OriginalRunnerPolka: runnerPolka, OriginalConditionalPolka: conditional, OriginalExecutedBlock: executed}) != nil {
+	if json.NewEncoder(conn).Encode(message{SHA: s.SHA, Run: s.Run, Attempt: s.Attempt, Nonce: nonce, Prevote: wire, OriginalRunnerPolka: runnerPolka, OriginalConditionalPolka: conditional, OriginalExecutedBlock: executed, OriginalExecutedTwoHeight: h2}) != nil {
 		return report{}, rejected
 	}
 	var ans answer
@@ -527,7 +541,12 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		ans.OriginalFourPolkaWitnessesVerified != proof.conditional ||
 		ans.OriginalExecutedBlockVerified != proof.executed ||
 		ans.OriginalExecutedStateRoot != proof.executedRoot ||
-		ans.OriginalExecutedBlockHash != proof.executedHash {
+		ans.OriginalExecutedBlockHash != proof.executedHash ||
+		ans.OriginalExecutedH2Verified != proof.executedH2 ||
+		ans.OriginalH2BlockHash != proof.h2Hash ||
+		ans.OriginalH2StateRoot != proof.h2Root ||
+		ans.OriginalH2PrevoteQCSHA256 != proof.h2PrevoteSHA ||
+		ans.OriginalH2PrecommitQCSHA256 != proof.h2PrecommitSHA {
 		return report{}, rejected
 	}
 	fly, err := pqwire.ParseBinary(ans.Witness)
@@ -543,6 +562,13 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 	if proof.executed {
 		executedHashText = fmt.Sprintf("%x", proof.executedHash)
 		executedStateText = fmt.Sprintf("%x", proof.executedRoot)
+	}
+	h2HashText, h2RootText, h2PrevoteText, h2PrecommitText := "", "", "", ""
+	if proof.executedH2 {
+		h2HashText = fmt.Sprintf("%x", proof.h2Hash)
+		h2RootText = fmt.Sprintf("%x", proof.h2Root)
+		h2PrevoteText = fmt.Sprintf("%x", proof.h2PrevoteSHA)
+		h2PrecommitText = fmt.Sprintf("%x", proof.h2PrecommitSHA)
 	}
 	return report{Protocol: "zephyr/v3/gh-fly/nested-end-to-end-hybrid-tls-research", SourceSHA: s.SHA, RunID: s.Run, RunAttempt: s.Attempt,
 		DirectGHFlyTCP: !throughFlyProxy, NegotiatedHybridTLS: true, PinnedGHProvisionedTestCertificate: true,
@@ -563,7 +589,12 @@ func probeProof(ctx context.Context, s scope, certPEM []byte, address string, th
 		OriginalExecutedBlockVerified:              proof.executed,
 		FlyReexecutedSignedWalletTransfer:          proof.executed,
 		OriginalExecutedBlockHashSHA256:            executedHashText,
-		OriginalExecutedStateRootSHA256:            executedStateText}, nil
+		OriginalExecutedStateRootSHA256:            executedStateText,
+		OriginalExecutedH2Verified:                 proof.executedH2,
+		OriginalH2BlockHashSHA256:                 h2HashText,
+		OriginalH2StateRootSHA256:                 h2RootText,
+		OriginalH2PrevoteQCSHA256:                 h2PrevoteText,
+		OriginalH2PrecommitQCSHA256:               h2PrecommitText}, nil
 }
 func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zephyr-v3-gh-fly-direct", flag.ContinueOnError)
