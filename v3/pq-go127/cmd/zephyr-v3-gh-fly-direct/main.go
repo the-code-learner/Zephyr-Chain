@@ -441,16 +441,17 @@ func probeConditional(ctx context.Context, s scope, certPEM []byte, address stri
 	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, conditional, nil)
 }
 
-// The executed packet is opt-in and cannot be sent by any existing
-// CI workflow or public CLI mode. All three authenticated remote pins
+// The executed packet requires a separately reviewed opt-in GH runner CLI
+// and off-path original source-run trust; existing Fly workflow never calls it. All three authenticated remote pins
 // must be configured before this helper may succeed.
 func probeExecuted(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, b *pqwire.GHRunnerExecutedPhaseBundle) (report, error) {
 	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, nil, b)
 }
 
-// Test-only original H1->H2 verification over the already existing INNER
-// hybrid TLS channel. No CLI route, provider deployment or public trust pins
-// are enabled by introducing this helper.
+// Research-only original H1->H2 verification over INNER hybrid TLS.
+// The opt-in GH workflow_dispatch CLI calls this only after original six-VM
+// public QC re-execution and separately signed operator H0/H1/H2 enrollment.
+// No deployment, production trust root or unsigned mainnet activation.
 func probeExecutedTwoHeight(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, b *pqwire.GHRunnerExecutedTwoHeightBundle) (report, error) {
 	return probeProofTwoHeight(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, nil, nil, b)
 }
