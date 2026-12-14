@@ -56,6 +56,12 @@ type scope struct {
 	ExecutedParentStateRoot [32]byte
 	ExecutedTipStateRoot    [32]byte
 	ExecutedTipBlockHash    [32]byte
+	// A separate reviewed opt-in for FULL H1->H2 verification. Both H2
+	// expected pins are provisioned independently, NEVER from a peer packet.
+	// The deployed Fly 'serve' CLI intentionally never enables this.
+	RequireExecutedH2      bool
+	ExecutedH2BlockHash    [32]byte
+	ExecutedH2StateRoot    [32]byte
 }
 
 func (s scope) ok() bool {
@@ -85,6 +91,7 @@ type message struct {
 	OriginalRunnerPolka      *pqwire.GHRunnerPolkaBundle
 	OriginalConditionalPolka *pqwire.GHRunnerConditionalPhaseBundle
 	OriginalExecutedBlock    *pqwire.GHRunnerExecutedPhaseBundle
+	OriginalExecutedTwoHeight *pqwire.GHRunnerExecutedTwoHeightBundle
 	Production               bool
 }
 type answer struct {
@@ -103,6 +110,11 @@ type answer struct {
 	OriginalExecutedBlockVerified        bool
 	OriginalExecutedStateRoot            [32]byte
 	OriginalExecutedBlockHash            [32]byte
+	OriginalExecutedH2Verified           bool
+	OriginalH2BlockHash                  [32]byte
+	OriginalH2StateRoot                  [32]byte
+	OriginalH2PrevoteQCSHA256            [32]byte
+	OriginalH2PrecommitQCSHA256          [32]byte
 }
 type report struct {
 	Protocol, SourceSHA, RunID, RunAttempt                                               string
@@ -121,6 +133,9 @@ type report struct {
 	ExternalValidatorRosterPinned                                                        bool
 	OriginalExecutedBlockVerified, FlyReexecutedSignedWalletTransfer                     bool
 	OriginalExecutedBlockHashSHA256, OriginalExecutedStateRootSHA256                     string
+	OriginalExecutedH2Verified                                                           bool
+	OriginalH2BlockHashSHA256, OriginalH2StateRootSHA256                                  string
+	OriginalH2PrevoteQCSHA256, OriginalH2PrecommitQCSHA256                                string
 }
 
 // GitHub creates a fresh short-lived self-signed TEST certificate + private
@@ -214,8 +229,8 @@ func read(conn *tls.Conn, v any) error {
 	// Executed H1 includes a full signed transfer, four complete
 	// original vote wires per phase, two indexed QCs and four witnesses.
 	// Still reject overlong frames before decoding/cryptographic work.
-	line, err := bufio.NewReader(io.LimitReader(conn, 300001)).ReadBytes('\n')
-	if err != nil || len(line) > 300000 || len(line) < 20 ||
+	line, err := bufio.NewReader(io.LimitReader(conn, 600001)).ReadBytes('\n')
+	if err != nil || len(line) > 600000 || len(line) < 20 ||
 		rejectAmbiguousBridgeJSON(line) != nil {
 		return rejected
 	}
