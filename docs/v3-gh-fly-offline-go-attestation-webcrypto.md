@@ -84,3 +84,12 @@ Go service or new Fly credential in GitHub is necessary. Cloudflare remains
 administrative only; actual V3 peer data plane and wallet consensus are separate.
 Independent operator/verifier custody, real B-run enrollment, durable external
 antirollback, separate A/B runtime scopes and executed WAN BFT remain required.
+
+## Follow-up — isolated real Cloudflare runtime verified (#435)
+
+The native Go→Cloudflare Web Crypto laboratory signature test now passed on a
+real zero-binding, temporary Worker (10/10 tests, signature and payload
+mutations rejected). See [recorded run and exact request hash](v3-gh-fly-native-cloudflare-runtime-probe.md).
+The probe was deleted and the production Worker remains unchanged. This
+supersedes only the unresolved *runtime compatibility* question above; all
+independent custody, B identity, D1, real WAN and mainnet gates remain open.
