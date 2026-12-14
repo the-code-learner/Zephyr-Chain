@@ -216,33 +216,3 @@ python3 -m unittest -v ci/cloudflare/test_zephyr_v3_h2_permit_claims.py
 
 Actual cross-provider GH↔Fly executed H1/H2, independently controlled
 genesis/custody and production PQ WebPKI are **still NO-GO**.
-
-## 14 December 2026 — Go-authenticated public D1 claim RECEIPT (source only)
-
-`operator_h2_verified_d1_receipt.go` adds
-`verifyProviderH2AndBuildD1ClaimReceipt`, which constructs a public,
-strictly shaped 14-field claim-record value **only after** the existing
-actual Go 1.27 FIPS204 `parseProviderTwoScopeH2Admission` has
-authenticated all original A-scope H0/H1/H2 state roots, signed wallet
-execution, >2/3 original PREVOTE/PRECOMMIT QCs and separately pinned
-operator signature, plus the later B-run ML-DSA `PurposeWitness`.
-It rechecks the exact signed public operator envelope and canonical
-deployment permit hash, uses separately pinned A and B requester keys
-and emits the valid-from/until dates from the **signed** permit.
-
-The returned JSON field names match the read-only source
-`zephyr-v3-h2-oidc-claim-source.mjs` D1 claim contract, which separately
-checks actual GitHub-issued B OIDC claims. Unit tests use **real
-synthetic FIPS 204** signatures, not a peer-declared `verified:true`,
-and deny foreign B runs, altered original proof, bad authority or stale
-permit before a receipt can be constructed.
-
-**Critical trust boundary:** A Go-verified JSON record is still
-**forgeable if copied over an unauthenticated process/HTTP boundary**.
-No new CLI, socket, Cloudflare route, Fly invocation, D1 mutation,
-private key or production trust authority has been added. Before
-any real deployment an independent provider-side Go verifier must
-securely deliver the *authenticated* result to the JWT-verifying
-Cloudflare controller; an arbitrary JS callback or HTTP-supplied record
-does NOT substitute for this. D1 has not been migrated and
-`serve-executed-h2` remains disabled. **Mainnet NO-GO.**
