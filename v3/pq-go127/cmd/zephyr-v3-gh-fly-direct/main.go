@@ -637,12 +637,32 @@ func run(args []string, stdout, stderr io.Writer) int {
 	addr := f.String("addr", "", "")
 	certFile := f.String("cert-file", "", "")
 	polkaFile := f.String("polka-file", "", "authenticated four-original-GH-runner public polka bundle")
+	approvalFile := f.String("approval-file", "", "separately reviewed offline H0/H1/H2 pins JSON, never a GitHub artifact")
+	operatorKeyFile := f.String("operator-key-file", "", "preexisting independently held ML-DSA-65 private key; offline only")
 	out := f.String("out", "", "")
 	if f.Parse(args) != nil || f.NArg() != 0 {
 		return 2
 	}
 	s := scope{SHA: *sha, Run: *rid, Attempt: *attempt}
 	if !s.ok() {
+		return 2
+	}
+	if *mode == "offline-operator-sign-h2" {
+		if *addr != "" || *certFile != "" || *polkaFile != "" ||
+			*approvalFile == "" || *operatorKeyFile == "" || *out == "" {
+			return 2
+		}
+		fingerprint, err := signOfflineOperatorH2Approval(s, *approvalFile, *operatorKeyFile, *out)
+		if err != nil {
+			fmt.Fprintln(stderr, "NO-GO: independently reviewed offline ML-DSA H0/H1/H2 approval refused")
+			return 2
+		}
+		fmt.Fprintln(stdout, fingerprint) // only PUBLIC fingerprint; never operator seed or admin pins
+		return 0
+	}
+	// An offline approval path is NEVER permissible in any CI/Fly/GH
+	// server, probe, issuance or transport mode.
+	if *approvalFile != "" || *operatorKeyFile != "" {
 		return 2
 	}
 	if *mode == "issue-key" {
