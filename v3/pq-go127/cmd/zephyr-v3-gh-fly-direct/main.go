@@ -363,7 +363,21 @@ func serveOne(conn *tls.Conn, s scope) error {
 	return nil
 }
 func runServer(s scope, certB64, keyB64, bind string) error {
-	if !s.ok() {
+	// Existing physical Fly controller remains H1/H2-DISABLED by default.
+	return runServerWithOperatorEnrollment(s, certB64, keyB64, bind, "", "")
+}
+
+// Only a separately reviewed administrative Fly config is allowed to supply
+// the independent operator key fingerprint AND the signer-authenticated
+// source-run-scoped H0/H1/H2 enrollment. Verify them before net.Listen.
+// The default Fly -mode=serve calls the disabled wrapper above.
+func runServerWithOperatorEnrollment(
+	s scope, certB64, keyB64, bind, externalOperatorKeySHA256, enrollmentB64 string,
+) error {
+	if !s.ok() || s.RequireExecutedProof || s.RequireExecutedH2 ||
+		s.OperatorPinEnrollmentVerified ||
+		s.OperatorPinAuthoritySHA256 != ([32]byte{}) ||
+		(externalOperatorKeySHA256 == "") != (enrollmentB64 == "") {
 		return rejected
 	}
 	cfg, err := serverConfig(certB64, keyB64)
@@ -379,6 +393,17 @@ func runServer(s scope, certB64, keyB64, bind string) error {
 	}
 	s.PinnedGHKeyHash = pin
 	s.RequireGHRunnerPolka = true
+	if externalOperatorKeySHA256 != "" {
+		// Never populate expected trust from peer bytes, report hashes or
+		// even the signed enrollment's own OperatorKey field. The first
+		// independent argument must be a pre-pinned provider authority.
+		s, err = parseProviderOperatorEnrollment(
+			s, externalOperatorKeySHA256, enrollmentB64,
+		)
+		if err != nil {
+			return rejected
+		}
+	}
 	base, err := net.Listen("tcp", bind)
 	if err != nil {
 		return rejected
