@@ -26,16 +26,16 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 	out := filepath.Join(dir, "public-operator-signed-enrollment.json")
 	authority := sha256.Sum256(operator.PublicKey().Bytes())
 	approval := offlineH2OperatorApproval{
-		Protocol: offlineOperatorApprovalProtocol,
+		Protocol:  offlineOperatorApprovalProtocol,
 		SourceSHA: s.SHA, RunID: s.Run, Attempt: s.Attempt,
 		GHRequesterSHA256: hex.EncodeToString(approved.PinnedGHKeyHash[:]),
-		H0BlockHash: hex.EncodeToString(approved.ExecutedParentPin.BlockHash[:]),
-		H0RosterRoot: hex.EncodeToString(approved.ExecutedParentPin.ActiveRosterRoot[:]),
-		H0StateRoot: hex.EncodeToString(approved.ExecutedParentStateRoot[:]),
-		H1BlockHash: hex.EncodeToString(approved.ExecutedTipBlockHash[:]),
-		H1StateRoot: hex.EncodeToString(approved.ExecutedTipStateRoot[:]),
-		H2BlockHash: hex.EncodeToString(approved.ExecutedH2BlockHash[:]),
-		H2StateRoot: hex.EncodeToString(approved.ExecutedH2StateRoot[:]),
+		H0BlockHash:       hex.EncodeToString(approved.ExecutedParentPin.BlockHash[:]),
+		H0RosterRoot:      hex.EncodeToString(approved.ExecutedParentPin.ActiveRosterRoot[:]),
+		H0StateRoot:       hex.EncodeToString(approved.ExecutedParentStateRoot[:]),
+		H1BlockHash:       hex.EncodeToString(approved.ExecutedTipBlockHash[:]),
+		H1StateRoot:       hex.EncodeToString(approved.ExecutedTipStateRoot[:]),
+		H2BlockHash:       hex.EncodeToString(approved.ExecutedH2BlockHash[:]),
+		H2StateRoot:       hex.EncodeToString(approved.ExecutedH2StateRoot[:]),
 	}
 	rawApproval, err := json.Marshal(approval)
 	if err != nil || os.WriteFile(approvalPath, rawApproval, 0600) != nil ||
