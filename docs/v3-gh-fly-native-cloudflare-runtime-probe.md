@@ -35,3 +35,36 @@ No permanent remote probe dependency is introduced into mandatory main CI.
 
 This tests native FIPS204 runtime interoperability, NOT live D1 CAS,
 independent verifier/operator custody, physical H2 execution or WAN BFT.
+
+## Recorded real Cloudflare runtime evidence — 14 December 2026
+
+[PR #435](https://github.com/the-code-learner/Zephyr-Chain/pull/435),
+reviewed probe source commit `43a6441b51ed3c5cf0f8bfab61fcae502ef8552f`,
+[GitHub Actions run 49400534715](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49400534715/job/152048810745).
+
+At 21:47:08 UTC, the original GH runner sent the public synthetic receipt
+produced by the real Go 1.27 FIPS204 signer to the separate Cloudflare
+runtime. The response verified the genuine ML-DSA-65 signature, rejected
+the mutated signature AND signed receipt payload, confirmed 1952-byte
+public key and 3309-byte signature sizes, and matched the exact request
+SHA-256:
+
+`f456dfb0c9a7b5b5632f8b505142d9d499bb65849f3004a86a2c042b7ffbdd12`
+
+The log records `REMOTE_FIPS204_LAB_PASS` and **10/10 tests passed**.
+The Worker had the same `2026-12-11` compatibility date as the
+Zephyr controller, `webcrypto_modern_algorithms` enabled, **zero
+bindings**, and an enforced 30-minute request expiry. Its only modules
+were the exact pure verifier and laboratory factory from that commit,
+plus an isolated entrypoint. Cloudflare API deletion succeeded; the
+subsequent inventory confirmed the probe absent and the production
+Zephyr controller still present. The one-off PR environment pointing to
+that deleted Worker has been removed. The optional diagnostic test and
+mandatory local tests remain reusable.
+
+**Conclusion:** real Cloudflare ML-DSA-65 Web Crypto can verify the exact
+Go signature/receipt contract. This closes the isolated native-runtime
+compatibility question, not production admission: the live controller
+flag/route and D1 remain unchanged. No real B OIDC or independent
+operator/verifier custody, physical H1→H2, Fly API call or BFT finality
+is asserted by this laboratory run. Mainnet NO-GO.
