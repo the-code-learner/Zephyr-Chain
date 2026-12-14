@@ -30,6 +30,7 @@ type twoScopeH2DeploymentValues struct {
 	SourceSHA, SourceRun, SourceAttempt string
 	DeploymentSHA, DeploymentRun, DeploymentAttempt string
 	SourceOperatorEnvelopeSHA256  [32]byte
+	SourceOriginalPacketSHA256    [32]byte
 	OperatorAuthoritySHA256       [32]byte
 	DeploymentRequesterSHA256     [32]byte
 	ValidFromUnix                 int64
@@ -178,6 +179,20 @@ func verifyTwoScopeH2ResearchGate(
 	if err != nil {
 		return fail()
 	}
+	// The separate future GH deployment transport requester must not be
+	// any original GH consensus validator, even if its own OIDC identity
+	// differs. This is not a substitute for independent host custody.
+	for _, boot := range original.H1.Boots {
+		if sha256.Sum256(boot.PublicKey) == deployment.PinnedGHKeyHash {
+			return fail()
+		}
+	}
+	originalRaw, err := json.Marshal(original)
+	if err != nil || len(originalRaw) == 0 ||
+		len(originalRaw) > maxOriginalExecutedTwoHeightTransportBytes {
+		return fail()
+	}
+	originalPacketHash := sha256.Sum256(originalRaw)
 	permit, err := decodeStrictTwoScopeH2Permit(publicDeploymentPermit)
 	if err != nil {
 		return fail()
@@ -191,6 +206,7 @@ func verifyTwoScopeH2ResearchGate(
 		v.DeploymentRun != deployment.Run ||
 		v.DeploymentAttempt != deployment.Attempt ||
 		v.SourceOperatorEnvelopeSHA256 != envelopeHash ||
+		v.SourceOriginalPacketSHA256 != originalPacketHash ||
 		v.OperatorAuthoritySHA256 != externallyPinnedOperatorSHA256 ||
 		v.DeploymentRequesterSHA256 != deployment.PinnedGHKeyHash ||
 		v.ValidFromUnix <= 0 ||
