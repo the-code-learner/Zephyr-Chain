@@ -104,7 +104,7 @@ jobs:
       - name: Offline operator-only ML-DSA signed H0-H1-H2 authority production of PUBLIC enrollment; prohibit CI-run signing and private seed leaks
         working-directory: v3/pq-go127
         run: go test -race -v -count=2 ./cmd/zephyr-v3-gh-fly-direct -run '^TestV3GHFlyOfflineOperatorH2' -timeout=5m
-      - name: Two DISTINCT original source and later deployment GH runs: signed ML-DSA-65 dual-scope operator permit, no self-approval/replay
+      - name: "Two DISTINCT original source and later deployment GH runs: signed ML-DSA-65 dual-scope operator permit, no self-approval/replay"
         working-directory: v3/pq-go127
         run: go test -race -v -count=2 ./cmd/zephyr-v3-gh-fly-direct -run '^TestV3GHFlyTwoScope' -timeout=5m
       - name: New Go1.27 source fully gofmt-canonical
