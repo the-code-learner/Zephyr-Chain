@@ -119,3 +119,47 @@ This PR deliberately does not add a Cloudflare D1 write, Fly Machine,
 new production secret, CORTEX route, additional live chain or public
 HTTPS trust assertion. Zephyr still requires a single V3 cutover after
 all actual independent consensus/governance/custody/PQ-WebPKI gates pass.
+
+## 14 December 2026 hardening — provider cryptographic preflight, still NO launch
+
+The source-only Go provider boundary `parseProviderTwoScopeH2Admission` in
+`operator_h2_two_scope_provider.go` now accepts three bounded, strictly
+base64-encoded **public** documents: the independent source-run A
+operator-signed enrollment, the complete original H1/H2 signed six-GH-VM
+packet and the separate B-deployment operator-signed permit. It checks
+canonical outer encoding, rejects oversized/trailing/ambiguous/unknown
+JSON and calls the same full FIPS204, wallet-state and dual-run verifier
+used by the offline operator signer. Its **trusted parameters** must
+come from separately authenticated GH OIDC source/deployment identities,
+two independent GH transport requester key pins and an out-of-band
+operator ML-DSA public-key fingerprint; public packet contents cannot
+establish or replace those authorities.
+
+To prevent a misleading physical trial, `-mode=serve-executed-h2` now
+**refuses unconditionally** at the process CLI. The older source-run-only
+enrollment mode could not enforce a distinct later B-run OIDC identity or
+atomic permit consumption. Existing local cryptographic/TLS test helpers
+remain available, but cannot be mistaken for an authorized listener.
+The historical source-only `-mode=serve` remains limited to its own
+H1 research path; it does not upgrade to H2.
+
+The new provider verifier is deliberately **read-only and stateless**.
+Two calls with the same genuine signed public permit both verify, which
+is an explicit test of the **remaining blocker**, not proof of
+replay safety. Before the listener can be re-enabled or any Fly
+API write added: check exact signed B-run OIDC at provider boundary,
+independently maintain trust pins, atomically consume the canonical
+permit digest exactly once in the **dedicated Zephyr D1**, and carry
+separate A-consensus and B-transport identities through the actual
+inner hybrid TLS runtime. The current Cloudflare Worker and shared broker
+remain untouched and still cannot launch executed H2.
+
+```bash
+cd v3/pq-go127
+go test -race -count=2 ./cmd/zephyr-v3-gh-fly-direct \
+  -run '^(TestV3GHFlyTwoScope|TestV3GHFlyProvider)' -timeout=5m
+```
+
+This does not provision operator trust, prove an independent genesis, run
+physical GH↔Fly BFT, ensure nonrollbackable global signing custody or
+resolve production PQ WebPKI. `#298`/`#327`/`#290`/`#42` remain NO-GO.
