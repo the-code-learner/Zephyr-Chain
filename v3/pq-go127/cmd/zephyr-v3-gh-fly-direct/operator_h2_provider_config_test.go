@@ -18,15 +18,15 @@ func TestV3GHFlyProviderAdminSignedH0H1H2EnrollmentStrictBeforeTLS(t *testing.T)
 		RequireGHRunnerPolka: true, PinnedGHKeyHash: approved.PinnedGHKeyHash,
 	}
 	pins := operatorTwoHeightPinValues{
-		Protocol: twoHeightPinEnrollmentProtocol,
+		Protocol:  twoHeightPinEnrollmentProtocol,
 		SourceSHA: initial.SHA, RunID: initial.Run, Attempt: initial.Attempt,
 		GHRequesterSHA256: initial.PinnedGHKeyHash,
-		H0: approved.ExecutedParentPin,
-		H0StateRoot: approved.ExecutedParentStateRoot,
-		H1BlockHash: approved.ExecutedTipBlockHash,
-		H1StateRoot: approved.ExecutedTipStateRoot,
-		H2BlockHash: approved.ExecutedH2BlockHash,
-		H2StateRoot: approved.ExecutedH2StateRoot,
+		H0:                approved.ExecutedParentPin,
+		H0StateRoot:       approved.ExecutedParentStateRoot,
+		H1BlockHash:       approved.ExecutedTipBlockHash,
+		H1StateRoot:       approved.ExecutedTipStateRoot,
+		H2BlockHash:       approved.ExecutedH2BlockHash,
+		H2StateRoot:       approved.ExecutedH2StateRoot,
 	}
 	auth, authorityHash := testSignOperatorTwoHeightPins(t, initial, pins)
 	raw, err := json.Marshal(auth)
