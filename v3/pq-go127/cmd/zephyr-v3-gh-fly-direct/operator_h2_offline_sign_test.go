@@ -21,6 +21,11 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	// Go's test temp directory permissions can be 0755; the actual
+	// offline operator contract MUST refuse that unsafe parent.
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal("cannot create genuine private operator signing directory:", err)
+	}
 	approvalPath := filepath.Join(dir, "human-reviewed-h0-h1-h2.json")
 	keyPath := filepath.Join(dir, "offline-independent-operator-private.key")
 	out := filepath.Join(dir, "public-operator-signed-enrollment.json")
