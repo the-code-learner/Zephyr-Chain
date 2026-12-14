@@ -170,17 +170,18 @@ test('Go verifier must actually return exact structured receipt; no caller verif
 });
 
 test('source authority and run A MUST originate from independent configuration, not public evidence',async()=>{
+  const g=gate({pinned:{...source,sourceRun:bRun}});
+  const response=await g.claim(request(jwt(),{verified:true,operatorAuthoritySHA256:'9'.repeat(64)}));
+  assert.equal(response.state,'ZEPHYR_V3_H2_NO_GO_GITHUB_B_OIDC');
+  assert.equal(g.db.calls.length,0);
   for(const pinned of [
-    {...source,sourceRun:bRun},
     {...source,operatorAuthoritySHA256:source.sourceRequesterSHA256},
     {...source,sourceRequesterSHA256:'0'.repeat(64)},
     {...source,sourceSHA:'b'.repeat(40)},
     {...source,extraPublicKey:'disallowed'}
   ]){
-    const g=gate({pinned});
-    const response=await g.claim(request(jwt(),{verified:true,operatorAuthoritySHA256:'9'.repeat(64)}));
-    assert.notEqual(response.state,'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
-    assert.equal(g.db.calls.length,0);
+    assert.throws(()=>gate({pinned}),
+      /ZEPHYR_V3_H2_NO_INDEPENDENT_VERIFIER_OR_SOURCE_TRUST/);
   }
 });
 
