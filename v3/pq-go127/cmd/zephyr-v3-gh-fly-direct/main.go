@@ -277,11 +277,22 @@ func serveOne(conn *tls.Conn, s scope) error {
 		// The two packet shapes are mutually exclusive. In the conditional
 		// path Fly verifies the PREVOTE QC, four original polka witnesses
 		// and genuine 3/4 PRECOMMIT QC against the same source/roster.
-		if msg.OriginalExecutedBlock != nil {
-			// The complete executed H1 path is mutually exclusive with
-			// legacy PREVOTE-only and source-challenge PRECOMMIT packets.
-			// Reject before any GH transport endorsement or Fly witness.
-			if msg.OriginalRunnerPolka != nil || msg.OriginalConditionalPolka != nil {
+		if msg.OriginalExecutedTwoHeight != nil {
+			// The only allowed H1->H2 packet is the exact original signed
+			// bundle with six separately pinned trust commitments. Never
+			// mix a weaker H1/legacy packet or permit an H2->H1 downgrade.
+			if msg.OriginalExecutedBlock != nil ||
+				msg.OriginalRunnerPolka != nil || msg.OriginalConditionalPolka != nil {
+				return rejected
+			}
+			verified, err := verifyOriginalExecutedTwoHeightBridgeProof(s, msg.OriginalExecutedTwoHeight)
+			if err != nil {
+				return rejected
+			}
+			proof = verified
+		} else if msg.OriginalExecutedBlock != nil {
+			if s.RequireExecutedH2 || msg.OriginalRunnerPolka != nil ||
+				msg.OriginalConditionalPolka != nil {
 				return rejected
 			}
 			verified, err := verifyOriginalExecutedBridgeProof(s, msg.OriginalExecutedBlock)
@@ -290,7 +301,7 @@ func serveOne(conn *tls.Conn, s scope) error {
 			}
 			proof = verified
 		} else {
-			if s.RequireExecutedProof {
+			if s.RequireExecutedProof || s.RequireExecutedH2 {
 				return rejected
 			}
 			verified, err := verifyOriginalBridgeProof(
@@ -302,7 +313,7 @@ func serveOne(conn *tls.Conn, s scope) error {
 			proof = verified
 		}
 	} else if msg.OriginalRunnerPolka != nil || msg.OriginalConditionalPolka != nil ||
-		msg.OriginalExecutedBlock != nil {
+		msg.OriginalExecutedBlock != nil || msg.OriginalExecutedTwoHeight != nil {
 		return rejected
 	}
 	prevote, err := pqwire.ParseBinary(msg.Prevote)
@@ -336,7 +347,12 @@ func serveOne(conn *tls.Conn, s scope) error {
 		OriginalFourPolkaWitnessesVerified:   proof.conditional,
 		OriginalExecutedBlockVerified:        proof.executed,
 		OriginalExecutedStateRoot:            proof.executedRoot,
-		OriginalExecutedBlockHash:            proof.executedHash}
+		OriginalExecutedBlockHash:            proof.executedHash,
+		OriginalExecutedH2Verified:           proof.executedH2,
+		OriginalH2BlockHash:                  proof.h2Hash,
+		OriginalH2StateRoot:                  proof.h2Root,
+		OriginalH2PrevoteQCSHA256:            proof.h2PrevoteSHA,
+		OriginalH2PrecommitQCSHA256:          proof.h2PrecommitSHA}
 	if json.NewEncoder(conn).Encode(response) != nil {
 		return rejected
 	}
