@@ -26,15 +26,15 @@ const twoScopeH2MaxPermitLifetime = 20 * time.Minute
 const twoScopeH2MaxClockSkew = 30 * time.Second
 
 type twoScopeH2DeploymentValues struct {
-	Protocol                      string
-	SourceSHA, SourceRun, SourceAttempt string
+	Protocol                                        string
+	SourceSHA, SourceRun, SourceAttempt             string
 	DeploymentSHA, DeploymentRun, DeploymentAttempt string
-	SourceOperatorEnvelopeSHA256  [32]byte
-	SourceOriginalPacketSHA256    [32]byte
-	OperatorAuthoritySHA256       [32]byte
-	DeploymentRequesterSHA256     [32]byte
-	ValidFromUnix                 int64
-	ValidUntilUnix                int64
+	SourceOperatorEnvelopeSHA256                    [32]byte
+	SourceOriginalPacketSHA256                      [32]byte
+	OperatorAuthoritySHA256                         [32]byte
+	DeploymentRequesterSHA256                       [32]byte
+	ValidFromUnix                                   int64
+	ValidUntilUnix                                  int64
 }
 
 type signedTwoScopeH2Deployment struct {
@@ -44,10 +44,10 @@ type signedTwoScopeH2Deployment struct {
 }
 
 type verifiedTwoScopeH2Research struct {
-	Source      scope
-	Deployment  scope
-	Original    originalBridgeProof
-	PermitHash  [32]byte
+	Source     scope
+	Deployment scope
+	Original   originalBridgeProof
+	PermitHash [32]byte
 }
 
 // The signed target commits to BOTH source and deployment identities, to
@@ -108,11 +108,11 @@ func decodeStrictTwoScopeH2Permit(raw []byte) (signedTwoScopeH2Deployment, error
 
 // verifyTwoScopeH2ResearchGate is a source-only admission prerequisite.
 // TRUSTED INPUTS supplied independently from GH public artifacts:
-// - source scope and original GH transport-requester public key hash;
-// - Fly provider's independent operator ML-DSA public-key fingerprint;
-// - exact deployment OIDC source/run/attempt and separate GH transport key
-//   fingerprint pinned from the deployment test certificate before launch;
-// - an externally obtained, bounded current time from the verifier host.
+//   - source scope and original GH transport-requester public key hash;
+//   - Fly provider's independent operator ML-DSA public-key fingerprint;
+//   - exact deployment OIDC source/run/attempt and separate GH transport key
+//     fingerprint pinned from the deployment test certificate before launch;
+//   - an externally obtained, bounded current time from the verifier host.
 //
 // UNTRUSTED INPUTS: both public signed operator envelopes and the original
 // six-VM H1/H2 packet. FIPS 204 verification authenticates their contents,
