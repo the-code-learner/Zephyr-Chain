@@ -72,6 +72,8 @@ func TestV3GHFlyOfflineTwoScopeH2DeploymentPermitOriginalEvidenceAndAdversaries(
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
+	enrollmentHash := sha256.Sum256(enrollmentRaw)
+	originalHash := sha256.Sum256(originalRaw)
 	review := offlineTwoScopeH2Review{
 		Protocol:                     offlineTwoScopeH2ReviewProtocol,
 		SourceSHA:                    source.SHA,
@@ -82,8 +84,8 @@ func TestV3GHFlyOfflineTwoScopeH2DeploymentPermitOriginalEvidenceAndAdversaries(
 		DeploymentRun:                deployment.Run,
 		DeploymentAttempt:            deployment.Attempt,
 		DeploymentRequesterSHA256:    hex.EncodeToString(deployment.PinnedGHKeyHash[:]),
-		SourceOperatorEnvelopeSHA256: hex.EncodeToString(sha256.Sum256(enrollmentRaw)[:]),
-		SourceOriginalPacketSHA256:   hex.EncodeToString(sha256.Sum256(originalRaw)[:]),
+		SourceOperatorEnvelopeSHA256: hex.EncodeToString(enrollmentHash[:]),
+		SourceOriginalPacketSHA256:   hex.EncodeToString(originalHash[:]),
 		OperatorAuthoritySHA256:      hex.EncodeToString(authority[:]),
 		ValidFromUnix:                now.Unix() - 3,
 		ValidUntilUnix:               now.Unix() + 600,
