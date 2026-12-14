@@ -638,6 +638,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	certFile := f.String("cert-file", "", "")
 	polkaFile := f.String("polka-file", "", "authenticated four-original-GH-runner public polka bundle")
 	approvalFile := f.String("approval-file", "", "separately reviewed offline H0/H1/H2 pins JSON, never a GitHub artifact")
+	sourceEnrollmentFile := f.String("source-enrollment-file", "", "preapproved original A-run signed public H0/H1/H2 enrollment; offline only")
 	operatorKeyFile := f.String("operator-key-file", "", "preexisting independently held ML-DSA-65 private key; offline only")
 	out := f.String("out", "", "")
 	if f.Parse(args) != nil || f.NArg() != 0 {
@@ -649,6 +650,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if *mode == "offline-operator-sign-h2" {
 		if *addr != "" || *certFile != "" || *polkaFile == "" ||
+			*sourceEnrollmentFile != "" ||
 			*approvalFile == "" || *operatorKeyFile == "" || *out == "" {
 			return 2
 		}
@@ -660,9 +662,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, fingerprint) // only PUBLIC fingerprint; never operator seed or admin pins
 		return 0
 	}
+	if *mode == "offline-operator-sign-deployment" {
+		// Never sign a source→deployment binding on the GH runner,
+		// from a transport or Fly environment, or without the actual
+		// original signed consensus packet and original operator anchor.
+		if *addr != "" || *certFile != "" || *polkaFile == "" ||
+			*approvalFile == "" || *sourceEnrollmentFile == "" ||
+			*operatorKeyFile == "" || *out == "" {
+			return 2
+		}
+		fingerprint, err := signOfflineTwoScopeH2Deployment(
+			s, *approvalFile, *sourceEnrollmentFile, *polkaFile,
+			*operatorKeyFile, *out, time.Now(),
+		)
+		if err != nil {
+			fmt.Fprintln(stderr, "NO-GO: independently reviewed offline ML-DSA source→deployment permit refused")
+			return 2
+		}
+		fmt.Fprintln(stdout, fingerprint) // only public SHA-256, never operator private seed
+		return 0
+	}
 	// An offline approval path is NEVER permissible in any CI/Fly/GH
 	// server, probe, issuance or transport mode.
-	if *approvalFile != "" || *operatorKeyFile != "" {
+	if *approvalFile != "" || *operatorKeyFile != "" || *sourceEnrollmentFile != "" {
 		return 2
 	}
 	if *mode == "issue-key" {
