@@ -329,8 +329,8 @@ func TestExecutedLiveFourOriginalKeysReexecuteBeforeBlockPREVOTEAndConditionalPR
 	externalProof := pqwire.GHRunnerExecutedTwoHeightBundle{
 		H1: h2Report.H1, H2: h2Report.H2,
 		H2Prevotes: h2Report.H2Prevotes, H2PrevoteQC: h2Report.H2PrevoteQC,
-		H2Precommits: h2Report.H2Precommits,
-		H2PrecommitQC: h2Report.H2PrecommitQC,
+		H2Precommits:     h2Report.H2Precommits,
+		H2PrecommitQC:    h2Report.H2PrecommitQC,
 		H2PolkaWitnesses: h2Report.H2PolkaWitnesses,
 	}
 	independent, err := pqwire.VerifyPinnedOriginalGHRunnerExecutedTwoHeight(
