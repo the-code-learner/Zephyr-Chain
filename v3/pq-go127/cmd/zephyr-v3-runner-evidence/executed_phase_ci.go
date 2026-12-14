@@ -408,6 +408,20 @@ func runExecutedLive(args []string, out, stderr io.Writer) int {
 		return 2
 	}
 	switch mode {
+	case "exec-h2-export-gh-fly":
+		// The sixth GH VM, after full original signed H1/H2 verification,
+		// creates ONLY a public canonical source-lab transport packet.
+		// No remote trusted authority is derived from this public report.
+		if *slot != -1 || *dir != "" || *qcPath != "" || *witness != "" ||
+			*candidate != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "report", "original-gh-executed-h1-h2-source-proof.json") ||
+			*output != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "report", "original-gh-fly-executed-h1-h2-public-bundle.json") {
+			return refuse("original GH-Fly H1/H2 exact source-lab export paths")
+		}
+		if err := exportOriginalGHFlyH1H2(c, *candidate, *output); err != nil {
+			return refuse("original H1/H2 public signatures or state continuity were not independently verified")
+		}
+		fmt.Fprintln(out, "PASS: public original-key H1/H2 bundle independently verified for later source-only GH-Fly; NO Fly allocation or independent genesis")
+		return 0
 	case "exec-underquorum", "exec-verify-underquorum":
 		if *slot != -1 || *witness != "" {
 			return 2
