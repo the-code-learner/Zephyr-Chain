@@ -1,4 +1,8 @@
 import {test} from 'node:test';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {createResearchOnlyBChallengeLedger,ISSUE_SQL,CONSUME_SQL}
+  from './zephyr-v3-h2-requester-enrollment-challenge.mjs';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {bEnrollmentAudience,labBEnrollmentAudience,bRequesterProofMessage,
@@ -95,4 +99,91 @@ test('lab-only audience and PR identity cannot authenticate as protected-main de
   const normal=token();
   assert.equal(await verifyLabBRequesterEnrollment({authorization:'Bearer '+normal,
     proof:await proof(normal)},e,opts),null);
+});
+
+const schema=readFileSync(new URL('./zephyr-v3-h2-requester-enrollment-challenges.sql',import.meta.url),'utf8');
+function actualSQLite(t){
+ const sql=new DatabaseSync(':memory:');
+ t.after(()=>sql.close());
+ sql.exec(schema);
+ return {sql,db:{prepare(query){
+  const stmt=sql.prepare(query);
+  return {bind(...args){return {
+   async first(){const row=stmt.get(...args);return row?{...row}:null;},
+   async run(){return {success:true,meta:{changes:Number(stmt.run(...args).changes)}};}
+  };}};
+ }}};
+}
+function liveClock(){return Math.floor(Date.now()/1000);}
+async function enrolledInput(issued,changes={}){
+ const e={sha:issued.sha,run:issued.run,attempt:issued.attempt,challenge:issued.challenge};
+ const n=liveClock();
+ const jwt=token({aud:bEnrollmentAudience(pin,e.challenge),sha:e.sha,
+  workflow_sha:e.sha,run_id:e.run,run_attempt:e.attempt,
+  iat:n-1,nbf:n-1,exp:n+240,...changes});
+ return {authorization:'Bearer '+jwt,proof:await proof(jwt,e)};
+}
+function scopeOf(){const {challenge,...s}=expected;return s;}
+test('real SQLite ledger + real RSA and ML-DSA verify: exactly one candidate, no trust approval',async t=>{
+ const {db,sql}=actualSQLite(t);
+ const gate=createResearchOnlyBChallengeLedger({db,expectedScope:scopeOf(),fetcher,clock:liveClock});
+ const attempts=await Promise.all(Array.from({length:8},()=>gate.issue()));
+ const winners=attempts.filter(r=>r.state==='CHALLENGE_ISSUED');
+ assert.equal(winners.length,1);
+ const issued=winners[0];
+ assert.match(issued.challenge,/^[a-f0-9]{64}$/);
+ const input=await enrolledInput(issued);
+ const responses=await Promise.all(Array.from({length:8},()=>gate.consume(input)));
+ assert.equal(responses.filter(r=>r.state==='CANDIDATE_RECORDED_NO_TRUST_APPROVAL').length,1);
+ assert.ok(responses.every(r=>!r.trust_pin_approved&&!r.fly_launch_authorized&&!r.mainnet_authorized));
+ assert.equal(sql.prepare('SELECT count(*) n FROM zephyr_v3_b_challenge_consumptions').get().n,1);
+ assert.equal(sql.prepare('SELECT requester_sha256 FROM zephyr_v3_b_challenge_consumptions').get().requester_sha256,pin);
+ assert.equal((await gate.consume(input)).state,'NO_GO_CHALLENGE_NOT_CONSUMED');
+});
+test('challenge not issued, wrong scope, stale proof, invalid DB result and clock fail closed',async t=>{
+ const {db,sql}=actualSQLite(t);
+ const scope=scopeOf(), gate=createResearchOnlyBChallengeLedger({db,expectedScope:scope,fetcher,clock:liveClock});
+ assert.equal((await gate.consume({})).state,'NO_GO_NO_FRESH_PROVIDER_CHALLENGE');
+ const issued=await gate.issue(), input=await enrolledInput(issued);
+ const wrong=await enrolledInput({...issued,challenge:'f'.repeat(64)});
+ assert.equal((await gate.consume(wrong)).state,'NO_GO_REQUESTER_PROOF');
+ const expired=await enrolledInput(issued,{exp:liveClock()-1});
+ assert.equal((await gate.consume(expired)).state,'NO_GO_REQUESTER_PROOF');
+ const future=createResearchOnlyBChallengeLedger({db,expectedScope:scope,fetcher,clock:()=>liveClock()+301});
+ assert.equal((await future.consume(input)).state,'NO_GO_NO_FRESH_PROVIDER_CHALLENGE');
+ const unknown={prepare(q){const prepared=db.prepare(q);return {bind(...args){
+  const bound=prepared.bind(...args);
+  return {first:()=>bound.first(),run:async()=>({success:false,meta:{changes:1}})};
+ }};}};
+ const bad=createResearchOnlyBChallengeLedger({db:unknown,expectedScope:scope,fetcher,clock:liveClock});
+ assert.equal((await bad.consume(input)).state,'NO_GO_CHALLENGE_NOT_CONSUMED');
+ assert.equal(sql.prepare('SELECT count(*) n FROM zephyr_v3_b_challenge_consumptions').get().n,0);
+ assert.throws(()=>createResearchOnlyBChallengeLedger({db,expectedScope:{...scope,challenge:'a'.repeat(64)}}));
+});
+test('actual SQLite blocks REPLACE, UPSERT, update/delete, expired and absent challenge',async t=>{
+ const {sql}=actualSQLite(t);
+ const a='a'.repeat(64),b='b'.repeat(64),other='c'.repeat(64),s=scopeOf(),expiry=liveClock()+240;
+ const issue=sql.prepare(ISSUE_SQL);
+ assert.equal(Number(issue.run(a,s.sha,s.run,s.attempt).changes),1);
+ const consume=sql.prepare(CONSUME_SQL);
+ const bind=(p,c,scope=s)=>[p,expiry,c,scope.sha,scope.run,scope.attempt,expiry];
+ assert.equal(Number(consume.run(...bind(pin,a)).changes),1);
+ const issuedReplace=ISSUE_SQL.replace('INSERT INTO','INSERT OR REPLACE INTO').replace(' ON CONFLICT DO NOTHING','');
+ const consumeReplace=CONSUME_SQL.replace('INSERT INTO','INSERT OR REPLACE INTO').replace(' ON CONFLICT DO NOTHING','');
+ for(const recursive of [0,1]){
+  sql.exec('PRAGMA recursive_triggers='+recursive);
+  assert.equal(Number(sql.prepare(issuedReplace).run(b,s.sha,s.run,s.attempt).changes),0);
+  assert.equal(Number(sql.prepare(consumeReplace).run(...bind(other,a)).changes),0);
+  assert.equal(Number(sql.prepare(CONSUME_SQL.replace('ON CONFLICT DO NOTHING','ON CONFLICT DO UPDATE SET requester_sha256=excluded.requester_sha256')).run(...bind(other,a)).changes),0);
+ }
+ assert.equal(sql.prepare('SELECT requester_sha256 FROM zephyr_v3_b_challenge_consumptions').get().requester_sha256,pin);
+ assert.equal(Number(issue.run(b,s.sha,'67891','1').changes),1);
+ assert.equal(Number(consume.run(...bind(pin,b,{...s,run:'67891'})).changes),0);
+ assert.equal(Number(consume.run(...bind(other,'d'.repeat(64))).changes),0);
+ sql.exec("INSERT INTO zephyr_v3_b_challenges VALUES ('"+'e'.repeat(64)+"','"+s.sha+"','67892','1',unixepoch()-301,unixepoch()-1)");
+ assert.equal(Number(consume.run(...bind(other,'e'.repeat(64),{...s,run:'67892'})).changes),0);
+ for(const table of ['zephyr_v3_b_challenges','zephyr_v3_b_challenge_consumptions']){
+  assert.throws(()=>sql.exec('DELETE FROM '+table));
+  assert.throws(()=>sql.exec('UPDATE '+table+' SET challenge=challenge'));
+ }
 });

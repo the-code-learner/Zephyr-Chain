@@ -55,3 +55,8 @@ memory and the child environment excludes bearer minting credentials.
 The private seed is removed after the test. This is still a non-authorizing
 lab, not provider-side enrollment. The production mode is a prerequisite
 for the later protected-main ceremony; no live route or Fly launch is enabled.
+
+
+## Provider-owned atomic challenge (source only)
+
+The new ledger factory accepts a trusted preselected B SHA/run/attempt, never a request-selected scope. An administrator-only issuance function creates a random 256-bit challenge with a five-minute database-clock window. UNIQUE(run,attempt) and collision guards mean no second challenge can be issued in the same attempt, even after expiry; rerun with a separately approved attempt if needed. The candidate consumption path reads the recorded challenge, verifies the real production-only GitHub OIDC/ML-DSA proof, samples a bounded non-decreasing trusted clock, and executes a single conditional INSERT SELECT. The database clock is checked at the write boundary for challenge and OIDC expiry. The candidate record contains only public fingerprint, challenge and times, not bearer or seed. Separate append-only tables and BEFORE INSERT collision guards prohibit REPLACE/UPSERT from resetting issuance or consumption; fingerprint uniqueness refuses reuse across runs. Unknown DB results and late acknowledgements fail closed. Candidate recorded does not mean independently approved trust pin or Fly authorization. No live route or migration is enabled. Node tests use genuine crypto and actual SQLite statements; account-level backup/restore and privileged schema mutation remain outside this contract.
