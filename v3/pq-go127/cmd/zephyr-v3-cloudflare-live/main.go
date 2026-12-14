@@ -16,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -38,6 +39,9 @@ const (
 var (
 	errLiveHTTPS = errors.New("V3 research live public transport refused insecure, unscoped or malformed data")
 	errNotYet    = errors.New("V3 public message has not been published")
+	// Retryable GET transport edge failure is NEVER an authenticated phase,
+	// never POST-retry authorization, and never an ML-DSA/QC acceptance.
+	errLiveTemporaryGet = errors.New("V3 source-only GET had a transient network/edge failure")
 	jwtShape     = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$`)
 	shaShape     = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	numericShape = regexp.MustCompile(`^[1-9][0-9]*$`)
@@ -284,11 +288,28 @@ func exchange(ctx context.Context, client *http.Client, token string,
 	req.Close = true
 	resp, err := client.Do(req)
 	if err != nil {
+		// GETs are read-only and use one-shot exact GH run/phase pins.
+		// Only a network TIMEOUT may be retried by a bounded caller;
+		// a certificate/group downgrade or forged response remains fatal.
+		var networkErr net.Error
+		if post == nil && errors.As(err, &networkErr) && networkErr.Timeout() {
+			return nil, errLiveTemporaryGet
+		}
 		return nil, errLiveHTTPS
 	}
 	defer resp.Body.Close()
-	if resp.TLS == nil || completedHybridConnection(*resp.TLS) != nil ||
-		!bytes.Contains([]byte(resp.Header.Get("Content-Type")), []byte("application/json")) {
+	if resp.TLS == nil || completedHybridConnection(*resp.TLS) != nil {
+		return nil, errLiveHTTPS
+	}
+	if post == nil && (resp.StatusCode == http.StatusTooManyRequests ||
+		resp.StatusCode == http.StatusBadGateway ||
+		resp.StatusCode == http.StatusServiceUnavailable ||
+		resp.StatusCode == http.StatusGatewayTimeout) {
+		// Even a recoverable edge status must arrive over verified hybrid
+		// TLS, and no response body or peer claim is accepted as evidence.
+		return nil, errLiveTemporaryGet
+	}
+	if !bytes.Contains([]byte(resp.Header.Get("Content-Type")), []byte("application/json")) {
 		return nil, errLiveHTTPS
 	}
 	if post == nil && resp.StatusCode == http.StatusNotFound {
@@ -408,6 +429,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if errors.Is(err, errNotYet) {
 		fmt.Fprintln(stdout, "V3 public phase not yet published; bounded poll may retry")
 		return 3
+	}
+	if errors.Is(err, errLiveTemporaryGet) {
+		// Distinguish a few bounded, never-success GET edge retries from
+		// signature/certificate/role/identity failures. A POST is never retried.
+		fmt.Fprintln(stderr, "V3 verified-hybrid GET edge not yet available; bounded retry required")
+		return 5
 	}
 	if errors.Is(err, errImmutableConflict) {
 		fmt.Fprintln(stdout, "V3 research D1 public phase is already immutable: conflicting signed-payload rewrite REFUSED")
