@@ -56,7 +56,7 @@ func TestV3GHFlyOffpathMLDSAH0H1H2OperatorPinEnrollmentRejectsForgeryReplayAndSe
 		SourceSHA: s.SHA, RunID: s.Run, Attempt: s.Attempt,
 		GHRequesterSHA256: s.PinnedGHKeyHash,
 		H0: pqwire.ExperimentalCheckpoint{
-			Network:     sha256.Sum256([]byte("original-source-network")),
+			Network:     s.network(),
 			ActiveEpoch: 0, Height: 0,
 			ActiveRosterRoot: sha256.Sum256([]byte("four independently approved original keys")),
 			BlockHash:        sha256.Sum256([]byte("independently approved H0 block")),
@@ -137,4 +137,29 @@ func TestV3GHFlyOffpathMLDSAH0H1H2OperatorPinEnrollmentRejectsForgeryReplayAndSe
 	inconsistentState := signed
 	inconsistentState.Values.H2StateRoot = sha256.Sum256([]byte("foreign state"))
 	reject("H2 empty-body continuity violated", s, externalOperatorKeyPin, inconsistentState)
+	// A correctly signed enrollment for a DIFFERENT network must fail.
+	// The operator's valid signature alone cannot create a cross-network H0.
+	foreignNetwork := v
+	foreignNetwork.H0.Network = sha256.Sum256([]byte("foreign-H0-network-with-genuine-operator-approval"))
+	foreignSigned, foreignAuthority := testSignOperatorTwoHeightPins(t, s, foreignNetwork)
+	reject("genuine operator approval for foreign H0 network", s, foreignAuthority, foreignSigned)
+
+	// No administrative enrollment may overwrite any earlier independently
+	// supplied trust state, even if the new packet is genuinely signed.
+	for _, tc := range []struct {
+		name   string
+		modify func(*scope)
+	}{
+		{"partial executed proof flag", func(x *scope) { x.RequireExecutedProof = true }},
+		{"preloaded H0 checkpoint", func(x *scope) { x.ExecutedParentPin = v.H0 }},
+		{"preloaded H0 state root", func(x *scope) { x.ExecutedParentStateRoot = v.H0StateRoot }},
+		{"preloaded H1 block hash", func(x *scope) { x.ExecutedTipBlockHash = v.H1BlockHash }},
+		{"preloaded H1 state root", func(x *scope) { x.ExecutedTipStateRoot = v.H1StateRoot }},
+		{"preloaded H2 block hash", func(x *scope) { x.ExecutedH2BlockHash = v.H2BlockHash }},
+		{"preloaded H2 state root", func(x *scope) { x.ExecutedH2StateRoot = v.H2StateRoot }},
+	} {
+		stale := s
+		tc.modify(&stale)
+		reject(tc.name, stale, externalOperatorKeyPin, signed)
+	}
 }
