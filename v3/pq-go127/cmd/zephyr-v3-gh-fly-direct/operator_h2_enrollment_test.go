@@ -35,8 +35,8 @@ func testSignOperatorTwoHeightPins(
 	}
 	key := issuer.PublicKey().Bytes()
 	return signedOperatorTwoHeightPins{
-		Values: v,
-		OperatorKey: key,
+		Values:        v,
+		OperatorKey:   key,
 		SignedWitness: raw,
 	}, sha256.Sum256(key)
 }
@@ -52,14 +52,14 @@ func TestV3GHFlyOffpathMLDSAH0H1H2OperatorPinEnrollmentRejectsForgeryReplayAndSe
 	}
 	s.PinnedGHKeyHash = sha256.Sum256(gh.PublicKey().Bytes())
 	v := operatorTwoHeightPinValues{
-		Protocol: twoHeightPinEnrollmentProtocol,
+		Protocol:  twoHeightPinEnrollmentProtocol,
 		SourceSHA: s.SHA, RunID: s.Run, Attempt: s.Attempt,
 		GHRequesterSHA256: s.PinnedGHKeyHash,
 		H0: pqwire.ExperimentalCheckpoint{
-			Network: sha256.Sum256([]byte("original-source-network")),
+			Network:     sha256.Sum256([]byte("original-source-network")),
 			ActiveEpoch: 0, Height: 0,
 			ActiveRosterRoot: sha256.Sum256([]byte("four independently approved original keys")),
-			BlockHash: sha256.Sum256([]byte("independently approved H0 block")),
+			BlockHash:        sha256.Sum256([]byte("independently approved H0 block")),
 		},
 		H0StateRoot: sha256.Sum256([]byte("H0 operator state")),
 		H1BlockHash: sha256.Sum256([]byte("H1 agreed block")),
