@@ -9,6 +9,7 @@ import {readFileSync,openSync,fstatSync,closeSync,constants} from 'node:fs';
 import {join} from 'node:path';
 import {createResearchOnlyH2ClaimGate,H2_SOURCE_ONLY_INSERT_SQL}
   from './zephyr-v3-h2-oidc-claim-source.mjs';
+import {createResearchOnlyH2AttestedClaimGate} from './zephyr-v3-h2-attested-claim-source.mjs';
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const stamp=1800000000;
@@ -33,6 +34,23 @@ try{
   closeSync(fd);
 }
 const receipt=JSON.parse(raw);
+// This second file contains a REAL Go ML-DSA-65 signature, not a mock
+// receipt. Retain the single-descriptor no-TOCTOU read for both fixtures.
+const signedFD=openSync(file+'.attestation',constants.O_RDONLY|constants.O_NOFOLLOW);
+let signedRaw;
+try{
+  const stat=fstatSync(signedFD);
+  assert.ok(stat.isFile()&&stat.nlink===1);
+  assert.equal(stat.mode&0o077,0);
+  assert.ok(stat.size>1&&stat.size<16384);
+  signedRaw=readFileSync(signedFD,'utf8');
+}finally{
+  closeSync(signedFD);
+}
+const signed=JSON.parse(signedRaw);
+assert.deepEqual(signed.receipt,receipt);
+const verifierPin=Buffer.from(await crypto.subtle.digest('SHA-256',
+  Buffer.from(signed.verifierPublicKeyB64,'base64'))).toString('hex');
 const expectedKeys=[
   'deploymentAttempt','deploymentRequesterSHA256','deploymentRun','deploymentSHA',
   'operatorAuthoritySHA256','permitSHA256','sourceAttempt',
@@ -203,4 +221,77 @@ test('untrusted B evidence cannot replace separately pinned key, or rewind JWT/p
     }), 'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
     assert.equal(expired.db.calls.length,0);
   }
+});
+
+function signedGate({pin=verifierPin,clock=()=>stamp,db=fakeD1()}={}){
+  return {db,claim:createResearchOnlyH2AttestedClaimGate({
+    db,independentlyPinnedSource:source,
+    independentlyPinnedDeploymentRequesterSHA256:bPin,
+    independentlyPinnedVerifierSHA256:pin,
+    oidcFetcher:jwks,trustedClockUnix:clock
+  })};
+}
+async function claimAttested(g,evidence=signed,authorization=signedOidc()){
+  const out=await g.claim({authorization,publicEvidence:evidence});
+  assert.equal(out.fly_launch_authorized,false);
+  assert.equal(out.mainnet_authorized,false);
+  return out.state;
+}
+test('real Go ML-DSA-65 attestation is verified by native Web Crypto without a trusted RPC callback',async()=>{
+  const g=signedGate();
+  assert.equal(await claimAttested(g),'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
+  assert.equal(g.db.rows.size,1);
+  assert.deepEqual(g.db.calls[0],[
+    receipt.permitSHA256,source.sourceSHA,source.sourceRun,
+    source.sourceAttempt,source.sourceRequesterSHA256,receipt.deploymentSHA,
+    receipt.deploymentRun,receipt.deploymentAttempt,bPin,source.operatorAuthoritySHA256,
+    receipt.sourceEnrollmentSHA256,receipt.sourceOriginalPacketSHA256,
+    receipt.validFromUnix,receipt.validUntilUnix,stamp
+  ]);
+  assert.equal(await claimAttested(g),'ZEPHYR_V3_H2_NO_GO_PERMIT_ALREADY_CONSUMED');
+});
+test('unsigned, forged, substituted or stale Go attestation never claims D1',async()=>{
+  const sig=Buffer.from(signed.signatureB64,'base64');
+  sig[0]^=1;
+  for(const forged of [
+    receipt,{}, {...signed,verified:true},
+    {...signed,signatureB64:sig.toString('base64')},
+    {...signed,signatureB64:signed.signatureB64+'\n'},
+    {...signed,protocol:'foreign'},
+    {...signed,issuedUnix:stamp-1},
+    {...signed,receipt:{...receipt,permitSHA256:'f'.repeat(64)}},
+    {...signed,receipt:{...receipt,sourceEnrollmentSHA256:'e'.repeat(64)}},
+    {...signed,receipt:{...receipt,sourceOriginalPacketSHA256:'d'.repeat(64)}},
+    {...signed,receipt:{...receipt,validUntilUnix:stamp+599}},
+    {...signed,receipt:{...receipt,deploymentRequesterSHA256:'c'.repeat(64)}},
+    {...signed,receipt:{...receipt,extra:true}},
+    {...signed,verifierPublicKeyB64:Buffer.alloc(1952).toString('base64')}
+  ]){
+    const g=signedGate();
+    assert.notEqual(await claimAttested(g,forged),'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
+    assert.equal(g.db.calls.length,0);
+  }
+  for(const clock of [stamp-31,stamp+211]){
+    const g=signedGate({clock:()=>clock});
+    assert.notEqual(await claimAttested(g,signed,signedOidc({
+      iat:clock-10,nbf:clock-11,exp:clock+600
+    })),'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
+    assert.equal(g.db.calls.length,0);
+  }
+  const wrong=signedGate({pin:'f'.repeat(64)});
+  assert.notEqual(await claimAttested(wrong),'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
+  assert.equal(wrong.db.calls.length,0);
+  assert.throws(()=>signedGate({pin:bPin}),/NO_INDEPENDENT_ATTESTATION_VERIFIER/);
+  assert.throws(()=>signedGate({pin:source.operatorAuthoritySHA256}),/NO_INDEPENDENT_ATTESTATION_VERIFIER/);
+});
+test('signed attestation remains B-OIDC bound and one-use across concurrent callers',async()=>{
+  const g=signedGate();
+  for(const change of [{run_id:'67891'},{run_attempt:'2'},{sha:'b'.repeat(40)}]){
+    assert.notEqual(await claimAttested(g,signed,signedOidc(change)),
+      'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
+  }
+  assert.equal(g.db.calls.length,0);
+  const out=await Promise.all(Array.from({length:8},()=>claimAttested(g)));
+  assert.equal(out.filter(s=>s==='ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH').length,1);
+  assert.equal(out.filter(s=>s==='ZEPHYR_V3_H2_NO_GO_PERMIT_ALREADY_CONSUMED').length,7);
 });
