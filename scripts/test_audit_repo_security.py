@@ -107,5 +107,71 @@ class RepositoryBoundaryAuditTests(unittest.TestCase):
         self.assertTrue(any("exceeds" in v for v in report["policy_violations"]))
 
 
+    def test_v3_gh_oidc_cloudflare_control_is_allowed_without_fly_secrets(self) -> None:
+        self.files[".github/workflows/v3-gh-fly-direct.yml"] = (
+            "name: OIDC-only GH-Fly control\n"
+            "permissions:\n  contents: read\n  id-token: write\n"
+            "jobs:\n  source:\n    steps:\n"
+            "      - run: echo '${{ github.sha }}'\n"
+        )
+        self.files["scripts/v3-gh-fly-controller.sh"] = (
+            "#!/usr/bin/env bash\n"
+            "jwt=\"$ACTIONS_ID_TOKEN_REQUEST_TOKEN\"\n"
+            "curl https://zephyr-v3-fly-controller.example.workers.dev/_zephyr/v3/fly/v1/start\n"
+        )
+        self.write_files()
+        self.assertEqual(self.scan()["policy_violations"], [])
+
+    def test_all_gh_workflows_reject_fly_credential_injection(self) -> None:
+        cases = (
+            "env:\n  FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}\n",
+            "env:\n  FLY_READONLY_TOKEN: unsafe\n",
+            "run: |\n  export FLY_ACCESS_TOKEN=unsafe\n",
+            "run: echo '${{ vars.FLY_ACCESS_TOKEN }}'\n",
+            "run: echo \"${{ secrets['FLY_ORG_TOKEN'] }}\"\n",
+            "run: echo 'FlyV1 fm2_" + "X" * 24 + "'\n",
+        )
+        for source in cases:
+            with self.subTest(case=source[:36]):
+                self.files[".github/workflows/zephyr-cloudflare-fly-source.yml"] = source
+                self.write_files()
+                problems = self.scan()["policy_violations"]
+                self.assertTrue(any("Fly" in p for p in problems), problems)
+                self.assertFalse(any("unsafe" in p or "fm2_" in p for p in problems))
+
+    def test_v3_fly_gh_workflows_never_depend_on_any_github_secret(self) -> None:
+        self.files[".github/workflows/v3-gh-fly-direct.yml"] = (
+            "jobs:\n  x:\n    env:\n      ADMIN_SECRET: ${{ secrets.ADMIN_TOKEN }}\n"
+        )
+        self.write_files()
+        self.assertTrue(any("OIDC-only" in p for p in self.scan()["policy_violations"]))
+        # An unrelated V2 legacy workflow is outside this new V3-only
+        # broad no-GitHub-secret rule; Fly-named secrets are still barred.
+        self.files.pop(".github/workflows/v3-gh-fly-direct.yml")
+        self.files[".github/workflows/legacy-seven-validator-fanout.yml"] = (
+            "env:\n  TEST_SECRET: ${{ secrets.TEST_SECRET }}\n"
+        )
+        self.write_files()
+        self.assertEqual(self.scan()["policy_violations"], [])
+
+    def test_v3_gh_fly_cloudflare_broker_not_direct_fly_control(self) -> None:
+        for name, injected in (
+            (".github/workflows/v3-gh-fly-direct.yml", "run: |\n  flyctl deploy\n"),
+            (".github/workflows/v3-fly-machine-source.yml",
+             "run: curl https://api.machines.dev/v1/apps\n"),
+            ("scripts/v3-gh-fly-direct-controller.sh",
+             "curl https://api.fly.io/graphql\n"),
+            ("scripts/v3-gh-fly-controller.sh", "export FLY_API_TOKEN=unsafe\n"),
+        ):
+            with self.subTest(name=name):
+                self.files[name] = injected
+                self.write_files()
+                problems = self.scan()["policy_violations"]
+                self.assertTrue(any("Fly" in p for p in problems), problems)
+                self.files.pop(name)
+                (self.root / name).unlink()
+        self.assertEqual(self.scan()["policy_violations"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
