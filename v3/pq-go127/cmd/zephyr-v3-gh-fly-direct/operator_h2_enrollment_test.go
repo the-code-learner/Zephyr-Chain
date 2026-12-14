@@ -51,12 +51,16 @@ func TestV3GHFlyOffpathMLDSAH0H1H2OperatorPinEnrollmentRejectsForgeryReplayAndSe
 		t.Fatal(err)
 	}
 	s.PinnedGHKeyHash = sha256.Sum256(gh.PublicKey().Bytes())
+	validatorNetwork, err := pqwire.OriginalGHRunnerSourceNetwork(s.SHA, s.Run, s.Attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
 	v := operatorTwoHeightPinValues{
 		Protocol:  twoHeightPinEnrollmentProtocol,
 		SourceSHA: s.SHA, RunID: s.Run, Attempt: s.Attempt,
 		GHRequesterSHA256: s.PinnedGHKeyHash,
 		H0: pqwire.ExperimentalCheckpoint{
-			Network:     s.network(),
+			Network:     validatorNetwork,
 			ActiveEpoch: 0, Height: 0,
 			ActiveRosterRoot: sha256.Sum256([]byte("four independently approved original keys")),
 			BlockHash:        sha256.Sum256([]byte("independently approved H0 block")),
