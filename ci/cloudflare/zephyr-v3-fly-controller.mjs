@@ -102,6 +102,9 @@ async function authenticate(header,fetcher,now){
     if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,b64(parts[2]),
       new TextEncoder().encode(parts[0]+'.'+parts[1])))return null;
     return {sha:claims.sha,run:String(claims.run_id),attempt:String(claims.run_attempt),
+      // Signed OIDC expiry is PRIVATE verifier metadata, not client time.
+      // Source-only H2 admission must recheck it after Go verification.
+      expiresAtUnix:claims.exp,
       direct:claims.workflow_ref===DIRECT_WORKFLOW,
       networkReadOnly:claims.workflow_ref===NETWORK_READONLY_WORKFLOW};
   }catch{return null;}
