@@ -441,16 +441,17 @@ func probeConditional(ctx context.Context, s scope, certPEM []byte, address stri
 	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, conditional, nil)
 }
 
-// The executed packet is opt-in and cannot be sent by any existing
-// CI workflow or public CLI mode. All three authenticated remote pins
+// The executed packet requires a separately reviewed opt-in GH runner CLI
+// and off-path original source-run trust; existing Fly workflow never calls it. All three authenticated remote pins
 // must be configured before this helper may succeed.
 func probeExecuted(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, b *pqwire.GHRunnerExecutedPhaseBundle) (report, error) {
 	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, nil, b)
 }
 
-// Test-only original H1->H2 verification over the already existing INNER
-// hybrid TLS channel. No CLI route, provider deployment or public trust pins
-// are enabled by introducing this helper.
+// Research-only original H1->H2 verification over INNER hybrid TLS.
+// The opt-in GH workflow_dispatch CLI calls this only after original six-VM
+// public QC re-execution and separately signed operator H0/H1/H2 enrollment.
+// No deployment, production trust root or unsigned mainnet activation.
 func probeExecutedTwoHeight(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, b *pqwire.GHRunnerExecutedTwoHeightBundle) (report, error) {
 	return probeProofTwoHeight(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, nil, nil, b)
 }
@@ -697,6 +698,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "PASS: experimental Fly Go verified independently enrolled original H1-H2 ML-DSA and hybrid TLS; NO production BFT finality")
 		return 0
 	}
+	if *mode == "verify-executed-h2" {
+		// The sixth GH VM only emits a source-verified signed public H1/H2
+		// packet. This strict separate-admin enrollment preflight refuses
+		// untrusted H0/H1/H2 pins BEFORE a billable Fly Machine is launched.
+		if *addr != "" || *certFile != "" || *out != "" {
+			return 2
+		}
+		ghKey, err := loadPinnedGHKey()
+		if err != nil {
+			return 2
+		}
+		if _, _, err := preflightOriginalH2Outbound(s, ghKey, *polkaFile); err != nil {
+			return 2
+		}
+		fmt.Fprintln(stdout, "PASS: exact source-run six-GH-VM original H1-H2 signed transfer/3-of-4 two-phase QCs verified against separate operator ML-DSA H0-H1-H2 trust, NO Fly launched or MAINNET")
+		return 0
+	}
 	if *mode == "verify-conditional" {
 		// Check the public original-host packet BEFORE incurring ANY Fly
 		// resources. This mode never exports a private key or contacts Fly.
@@ -710,7 +728,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "PASS: exact source-run four original GH keys, 3/4 PREVOTE, four polka witnesses and 3/4 PRECOMMIT verified before Fly; no executable state, custody or mainnet.")
 		return 0
 	}
-	if (*mode != "probe" && *mode != "probe-proxy" && *mode != "probe-proxy-conditional") || *out != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "v3-gh-fly-direct-report.json") ||
+	if (*mode != "probe" && *mode != "probe-proxy" && *mode != "probe-proxy-conditional" && *mode != "probe-proxy-executed-h2") || *out != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "v3-gh-fly-direct-report.json") ||
 		*certFile != filepath.Join(os.Getenv("RUNNER_TEMP"), "zephyr-v3-gh-fly-direct-cert.pem") {
 		return 2
 	}
@@ -731,9 +749,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// conditional mode accepts only the stronger same-original-key bundle,
 	// and cannot silently fall back to the PREVOTE-only packet.
 	conditionalMode := *mode == "probe-proxy-conditional"
+	executedH2Mode := *mode == "probe-proxy-executed-h2"
 	var runnerPolka *pqwire.GHRunnerPolkaBundle
 	var conditional *pqwire.GHRunnerConditionalPhaseBundle
-	if conditionalMode {
+	var executedH2 *pqwire.GHRunnerExecutedTwoHeightBundle
+	if executedH2Mode {
+		// Never rely on GH bundle self-pins. Load and authenticate the
+		// separately authorized operator signature, then independently
+		// reexecute H1/H2 original QCs BEFORE dialing Fly Proxy.
+		s, executedH2, err = preflightOriginalH2Outbound(s, ghKey, *polkaFile)
+		if err != nil {
+			return 2
+		}
+	} else if conditionalMode {
 		if *polkaFile != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "public", "conditional-gh-fly-polka.json") {
 			return 2
 		}
@@ -766,7 +794,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	var verified report
 	for i := 0; i < 18; i++ {
-		if conditionalMode {
+		if executedH2Mode {
+			verified, err = probeExecutedTwoHeight(context.Background(), s, certPEM, *addr, true, ghKey, executedH2)
+		} else if conditionalMode {
 			verified, err = probeConditional(context.Background(), s, certPEM, *addr, true, ghKey, conditional)
 		} else {
 			verified, err = probe(context.Background(), s, certPEM, *addr, *mode == "probe-proxy", ghKey, runnerPolka)
@@ -792,7 +822,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if _, err := file.Write(append(data, '\n')); err != nil || file.Sync() != nil {
 		return 1
 	}
-	if conditionalMode {
+	if executedH2Mode {
+		fmt.Fprintln(stdout, "PASS: physical GH-to-Fly application INNER TLS1.3/X25519MLKEM768 authenticated all original signed H1/H2 ML-DSA-65 proposer, 3/4 PREVOTE/PRECOMMIT QCs and executed H1 wallet state against separately operator-authenticated H0/H1/H2 pins; Fly source-witness bound to TLS exporter. Synthetic genesis, no independent WAN validators, BFT or mainnet.")
+	} else if conditionalMode {
 		fmt.Fprintln(stdout, "PASS: GH-to-Fly application inner hybrid TLS authenticated all four original GH polka witnesses and genuine 3/4 ML-DSA PREVOTE+PRECOMMIT; separately enrolled GH transport signer endorsed exact packet on this channel. No executed state, trusted genesis, HSM or mainnet.")
 	} else if *mode == "probe-proxy" {
 		fmt.Fprintln(stdout, "PASS: REAL GH-to-Fly two-provider application TCP over Fly shared IPv4 OUTER hybrid TLS and separate INNER pinned end-to-end TLS1.3/X25519MLKEM768, original GH ML-DSA PREVOTE and Fly ML-DSA WITNESS bound to INNER exporter. Fly Proxy used, Cloudflare admin-only, NO BFT.")
