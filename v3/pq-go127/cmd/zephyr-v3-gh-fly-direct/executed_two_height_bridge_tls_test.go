@@ -158,6 +158,9 @@ func TestV3GHFlyExecutedH1H2RealInnerHybridTLSOriginalKeysAndRemotePins(t *testi
 		{name: "H2 original committee power substituted", mutation: "roster"},
 		{name: "H2 unexpected wallet transfer", mutation: "extra-transfer"},
 		{name: "H2 mode not explicitly enabled", mutation: "disabled"},
+		{name: "H2 source lacks verified off-path operator enrollment", mutation: "no-operator-enrollment"},
+		{name: "H2 source lacks independently trusted operator fingerprint", mutation: "no-operator-key"},
+		{name: "H2 falsely treats GH request key as independent operator", mutation: "self-signed-operator"},
 		{name: "H1-only downgrade despite mandatory H2", mutation: "h1-downgrade"},
 		{name: "mixed H1 and H2 proof injection", mutation: "mixed"},
 		{name: "wrong INNER TLS exporter in signed GH transport", mutation: "exporter"},
@@ -202,6 +205,12 @@ func TestV3GHFlyExecutedH1H2RealInnerHybridTLSOriginalKeysAndRemotePins(t *testi
 				b.H2.Transfers = append(b.H2.Transfers, b.H1.Candidate.Transfers[0])
 			case "disabled":
 				s.RequireExecutedH2 = false
+			case "no-operator-enrollment":
+				s.OperatorPinEnrollmentVerified = false
+			case "no-operator-key":
+				s.OperatorPinAuthoritySHA256 = [32]byte{}
+			case "self-signed-operator":
+				s.OperatorPinAuthoritySHA256 = s.PinnedGHKeyHash
 			}
 			certB64, keyB64, certPEM := fixturePEM(t)
 			cfg, err := serverConfig(certB64, keyB64)
