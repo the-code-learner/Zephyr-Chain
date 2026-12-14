@@ -66,6 +66,25 @@ cross-run approvals and an operator key identical to the requester.
 The signer does not itself verify that the human really established
 governance or independent checkpoint ownership.
 
+**Mandatory second input:** the complete publicly signed six-original-GH-VM
+`original-gh-fly-executed-h1-h2-public-bundle.json` must be copied into
+the **same 0700 operator-owned directory** as a **0600 regular file**.
+The filename may not be a symlink, another approval/key input or the
+output. Its H0/H1/H2 values are **UNTRUSTED EVIDENCE** and must never be
+promoted to independent trust pins. The operator must first establish
+the expected H0/H1/H2 values independently as specified above.
+
+**Before opening the operator's private key**, the Go 1.27 CLI now
+strictly parses the source packet (bounded to 512 KiB with no duplicate
+JSON properties, extra fields or trailing documents), verifies the
+original H1 signed transfer and four original ML-DSA-65 boots, proposer
+and PREVOTE/PRECOMMIT QCs, H2 zero-body ancestry and state continuity,
+and checks every resulting digest **against the separately reviewed
+values**. A genuine packet for a foreign source-run, a signed vote
+tamper or a real cryptographic QC for unapproved H0/H1/H2 is rejected
+**without signing anything**. The second verification uses the exact
+remote Fly original-key admission function before public output.
+
 ## Key handling and offline execution
 
 Use a **pre-existing independent ML-DSA-65 private key** in the raw
@@ -84,13 +103,17 @@ umask 077
 mkdir -m 700 -p "$HOME/zephyr-v3-operator"
 # operator-secret.mldsa65: PRE-EXISTING externally generated operator seed.
 # operator-approved.json: human-reviewed 0600 public values above.
-chmod 600 "$HOME/zephyr-v3-operator/"{operator-secret.mldsa65,operator-approved.json}
+# original-gh-fly-executed-h1-h2-public-bundle.json: FULL public original
+# six-VM signed source artifact copied here for verification, NOT trusted
+# as H0/H1/H2 authority.
+chmod 600 "$HOME/zephyr-v3-operator/"{operator-secret.mldsa65,operator-approved.json,original-gh-fly-executed-h1-h2-public-bundle.json}
 
 cd /path/to/verified/Zephyr-Chain/v3/pq-go127
 GITHUB_ACTIONS= CI= go run ./cmd/zephyr-v3-gh-fly-direct \
   -mode=offline-operator-sign-h2 \
   -sha=EXACT_SOURCE_SHA -run=EXACT_RUN_ID -attempt=EXACT_ATTEMPT \
   -approval-file="$HOME/zephyr-v3-operator/operator-approved.json" \
+  -polka-file="$HOME/zephyr-v3-operator/original-gh-fly-executed-h1-h2-public-bundle.json" \
   -operator-key-file="$HOME/zephyr-v3-operator/operator-secret.mldsa65" \
   -out="$HOME/zephyr-v3-operator/public-signed-H0-H1-H2.json"
 ```
@@ -102,7 +125,8 @@ the ML-DSA-65 public key and a genuine source/transport-domain
 create-exclusive output + fsync, never silently overwrites a previous
 approval, and refuses symlinked/unowned/weak-permission inputs and CI
 execution. It internally re-runs the same Go trust enrollment verifier
-as the Fly server **before writing the public envelope**.
+as the Fly server, including all original H1/H2 signatures and
+the authorized executed state, **before writing the public envelope**.
 
 **Important trust separation:** The operator public-key fingerprint
 must be pinned independently in the **Fly provider's trusted ADMIN
@@ -122,6 +146,20 @@ A separate reviewed, provider-pinned opt-in administration path is
 required for the next physical experiment, without touching CORTEX
 or the shared Fly broker's unrelated routes.
 
+**Two-stage source/deployment identity blocker:** The original six-VM
+packet is bound to the first GitHub `source SHA/run/attempt`, while
+an operator review and signature must occur *after* that packet exists.
+A later GH deployment job has a different run ID and ephemeral
+requester key. The current GH↔Fly `scope` uses one run identity
+for both original consensus and transport, so simply switching a
+Fly Machine to `serve-executed-h2` or copying a public operator
+envelope into a fresh GH run is incorrect and MUST remain refused.
+The next GH↔Fly work must add an authenticated, explicit dual-scope
+source/deployment protocol, separately pin both identities and
+maintain the exact already-reviewed operator authority. No mutable
+`main` ref, self-derived fingerprint or synthetic CI operator key
+can substitute for this separation.
+
 ## Reproducible tests and remaining release blockers
 
 ```bash
@@ -132,8 +170,8 @@ GOTOOLCHAIN=local go test -race -count=2 \
 ```
 
 The test uses disposable synthetic private keys and fixtures **only
-within the Go unit test**. It proves parser/custody rules and genuine
-FIPS 204 signatures; it does not prove a separate operator actually
+within the Go unit test**. It proves parser/custody rules, complete original H1/H2
+cryptographic execution and genuine FIPS 204 signatures; it does not prove a separate operator actually
 approved the synthetic checkpoint. Remaining P0 blockers include a
 trusted independently authorized genesis ceremony, physical GH↔Fly
 H1→H2 verified over two-provider application TLS, multiple
