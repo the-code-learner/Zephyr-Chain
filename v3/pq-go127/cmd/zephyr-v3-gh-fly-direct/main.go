@@ -670,7 +670,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if *mode == "serve" {
 			// A misconfigured future admin must not silently fall back to
 			// the historical H1-only experiment after requesting H2.
-			if operatorKeyHash != "" || signedEnrollment != "" {
+			if operatorKeyHash != "" || signedEnrollment != "" ||
+				os.Getenv("ZEPHYR_V3_DIRECT_H2_EXPERIMENT_ONLY") != "" {
 				return 2
 			}
 			if runServer(s, certB64, keyB64, ":8080") != nil {
