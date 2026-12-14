@@ -60,3 +60,21 @@ for the later protected-main ceremony; no live route or Fly launch is enabled.
 ## Provider-owned atomic challenge (source only)
 
 The new ledger factory accepts a trusted preselected B SHA/run/attempt, never a request-selected scope. An administrator-only issuance function creates a random 256-bit challenge with a five-minute database-clock window. UNIQUE(run,attempt) and collision guards mean no second challenge can be issued in the same attempt, even after expiry; rerun with a separately approved attempt if needed. The candidate consumption path reads the recorded challenge, verifies the real production-only GitHub OIDC/ML-DSA proof, samples a bounded non-decreasing trusted clock, and executes a single conditional INSERT SELECT. The database clock is checked at the write boundary for challenge and OIDC expiry. The candidate record contains only public fingerprint, challenge and times, not bearer or seed. Separate append-only tables and BEFORE INSERT collision guards prohibit REPLACE/UPSERT from resetting issuance or consumption; fingerprint uniqueness refuses reuse across runs. Unknown DB results and late acknowledgements fail closed. Candidate recorded does not mean independently approved trust pin or Fly authorization. No live route or migration is enabled. Node tests use genuine crypto and actual SQLite statements; account-level backup/restore and privileged schema mutation remain outside this contract.
+
+### Real D1 SQL validation (disposable databases)
+
+Applied the exact nine-statement schema and issuance/consumption SQL to disposable Cloudflare D1 databases. The first experiment exposed REST parameter typing: a text-bound expired OIDC timestamp could reach the expiry trigger, which refused the write with an error instead of the intended zero-change result. Commit `c3a665b3dd177aab6b6e80e62de9a151cc22af3f` explicitly compares the expiry as an integer, with a matching SQLite regression. The corrected real D1 probe returned:
+
+| Check | Result |
+| --- | --- |
+| Eight concurrent challenge issuances for one run/attempt | one change=1, seven change=0 |
+| Eight concurrent candidate consumptions | one change=1, seven change=0 |
+| REPLACE issuance or consumption | change=0 |
+| Previously recorded requester key reused in another run | change=0 |
+| Expired OIDC timestamp (REST string parameter) | change=0 |
+| Expired database challenge | change=0 |
+| Separate fresh scope and distinct key | issued and consumed once |
+| UPDATE/DELETE | rejected |
+| Read back candidate records | exactly two expected unchanged winners |
+
+Both temporary D1 databases were deleted and their absence verified via inventory. No production migration or operational Worker was modified. These were synthetic public SQL records through D1's administrative API, not a live B JWT processed in Cloudflare: actual cryptographic verification plus database integration is covered separately by Node tests using SQLite. The real provider-backed combined OIDC/Go proof/one-use challenge route, independent approval of the recorded key, rollback protection against privileged restore, and physical H1→H2 remain unproved. No Fly resource or credential transfer. MAINNET NO-GO.
