@@ -205,6 +205,12 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 		defer os.Chmod(publicPath, 0600)
 		runApproval(t, false)
 	})
+	t.Run("no public packet argument", func(t *testing.T) {
+		original := args[6]
+		args[6] = ""
+		defer func() { args[6] = original }()
+		runApproval(t, false)
+	})
 	t.Run("source packet symlink", func(t *testing.T) {
 		linked := filepath.Join(dir, "source-symlink.json")
 		if os.Symlink(publicPath, linked) != nil {
@@ -268,6 +274,19 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 	bad = approval
 	bad.GHRequesterSHA256 = hex.EncodeToString(authority[:])
 	refuse("operator tries to be the original requester", bad)
+	bad = approval
+	bad.H0BlockHash = bad.H2BlockHash
+	refuse("nonzero operator-approved H0 replaced by authentic H2", bad)
+	bad = approval
+	bad.H0RosterRoot = bad.H2BlockHash
+	refuse("nonzero operator-approved original roster replaced", bad)
+	bad = approval
+	bad.H1StateRoot = bad.H0StateRoot
+	bad.H2StateRoot = bad.H0StateRoot
+	refuse("matching but incorrect H1 and H2 state roots", bad)
+	bad = approval
+	bad.H1BlockHash = bad.H0BlockHash
+	refuse("nonzero operator-approved H1 target replaced", bad)
 	if os.WriteFile(approvalPath, rawApproval, 0600) != nil {
 		t.Fatal("restore")
 	}
