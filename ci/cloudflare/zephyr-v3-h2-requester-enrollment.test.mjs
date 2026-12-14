@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {createResearchOnlyBChallengeLedger,ISSUE_SQL,CONSUME_SQL}
+import {createResearchOnlyBChallengeLedger,createResearchOnlyLabBChallengeLedger,ISSUE_SQL,CONSUME_SQL}
   from './zephyr-v3-h2-requester-enrollment-challenge.mjs';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
@@ -189,4 +189,30 @@ test('actual SQLite blocks REPLACE, UPSERT, update/delete, expired and absent ch
   assert.throws(()=>sql.exec('DELETE FROM '+table));
   assert.throws(()=>sql.exec('UPDATE '+table+' SET challenge=challenge'));
  }
+});
+
+test('lab ledger uses separate SQL namespace and can never record a production candidate',async t=>{
+ const db=new DatabaseSync(':memory:');
+ t.after(()=>db.close());
+ db.exec(schema);
+ db.exec(schema.replaceAll('zephyr_v3_b_','zephyr_v3_lab_b_'));
+ const adapter={prepare(q){const stmt=db.prepare(q);return {bind(...args){return {
+  async first(){const row=stmt.get(...args);return row?{...row}:null;},
+  async run(){return {success:true,meta:{changes:Number(stmt.run(...args).changes)}};}
+ };}};}};
+ const ref='refs/pull/440/merge';
+ const e={...scopeOf(),ref,workflowSHA:expected.sha};
+ const g=createResearchOnlyLabBChallengeLedger({db:adapter,expectedScope:e,fetcher,clock:liveClock});
+ const issued=await g.issue();
+ assert.equal(issued.state,'CHALLENGE_ISSUED');
+ const n=liveClock(), scope={...scopeOf(),challenge:issued.challenge};
+ const jwt=token({aud:labBEnrollmentAudience(pin,scope.challenge),ref,event_name:'pull_request',
+  workflow_ref:'the-code-learner/Zephyr-Chain/.github/workflows/v3-h2-requester-enrollment.yml@'+ref,
+  sub:'repo:the-code-learner/Zephyr-Chain:pull_request',iat:n-1,nbf:n-1,exp:n+240});
+ const input={authorization:'Bearer '+jwt,proof:await proof(jwt,scope)};
+ assert.equal((await g.consume(input)).state,'LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL');
+ assert.equal(db.prepare('SELECT count(*) n FROM zephyr_v3_lab_b_challenge_consumptions').get().n,1);
+ assert.equal(db.prepare('SELECT count(*) n FROM zephyr_v3_b_challenge_consumptions').get().n,0);
+ const prod=createResearchOnlyBChallengeLedger({db:adapter,expectedScope:scopeOf(),fetcher,clock:liveClock});
+ assert.equal((await prod.consume(input)).state,'NO_GO_NO_FRESH_PROVIDER_CHALLENGE');
 });

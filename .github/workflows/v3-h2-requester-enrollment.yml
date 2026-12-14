@@ -53,4 +53,6 @@ jobs:
           go test -race -count=1 -run '^TestV3GHFlyBRequesterGoProofUsesOriginalKey$' ./cmd/zephyr-v3-gh-fly-direct -timeout=3m
           go build -o "$RUNNER_TEMP/zephyr-v3-h2-requester-lab" ./cmd/zephyr-v3-gh-fly-direct
       - name: Real GitHub-issued lab-audience OIDC and original Go ML-DSA possession (no external provider)
+        env:
+          ZEPHYR_V3_REMOTE_B_LAB: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/v3-real-oidc-go-d1-lab-20261215' && 'https://zephyr-v3-b-lab-440-20261215.partnerships-536.workers.dev' || '' }}
         run: node ci/cloudflare/zephyr-v3-h2-requester-enrollment-live.mjs

@@ -17,6 +17,29 @@ async function main(){
     attempt:process.env.GITHUB_RUN_ATTEMPT,ref:process.env.GITHUB_REF,
     workflowSHA:process.env.GITHUB_WORKFLOW_SHA,
     challenge:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex')};
+  const remote=process.env.ZEPHYR_V3_REMOTE_B_LAB;
+  if(remote){
+    if(remote!=='https://zephyr-v3-b-lab-440-20261215.partnerships-536.workers.dev')throw Error('wrong isolated lab endpoint');
+    // Provisioning is performed externally after the exact GitHub run
+    // becomes known. Poll only the public challenge, not the bearer.
+    let ready=false;
+    for(let i=0;i<30;i++){
+      try{
+        const response=await fetch(remote+'/v3-b-lab/challenge',{redirect:'error',
+          signal:AbortSignal.timeout(3000)});
+        if(response.ok){
+          const c=await response.json();
+          if(c.state!=='LAB_CHALLENGE'||c.sha!==e.sha||c.run!==e.run||
+            c.attempt!==e.attempt||c.ref!==e.ref||c.workflowSHA!==e.workflowSHA||
+            !/^[a-f0-9]{64}$/.test(c.challenge)||c.fly_launch_authorized!==false)
+            throw Error('provider scope mismatch');
+          e.challenge=c.challenge;ready=true;break;
+        }
+      }catch{}
+      await new Promise(resolve=>setTimeout(resolve,3000));
+    }
+    if(!ready)throw Error('isolated provider challenge not available');
+  }
   const bin=join(process.env.RUNNER_TEMP,'zephyr-v3-h2-requester-lab');
   const seedPath=join(process.env.RUNNER_TEMP,'zephyr-v3-gh-fly-direct-mldsa.key');
   // Child does not inherit bearer minting credentials or the JWT. Only
@@ -60,6 +83,28 @@ async function main(){
   const {ref,workflowSHA,...productionScope}=e;
   if(await verifyBRequesterEnrollment({authorization,proof},productionScope)!==null)
     throw Error('lab credential accepted as deployment B');
+  if(remote){
+    // One-use lab audience only, short-lived JWT. The exact user-owned
+    // isolated Worker verifies against GitHub JWKS. No Fly credential.
+    const consume=async value=>{
+      const r=await fetch(remote+'/v3-b-lab/consume',{method:'POST',
+        redirect:'error',headers:{Authorization:authorization,'Content-Type':'application/json'},
+        body:JSON.stringify(value),signal:AbortSignal.timeout(15000)});
+      if(!r.ok)throw Error('remote lab rejected request');
+      const v=await r.json();
+      if(v.trust_pin_approved!==false||v.fly_launch_authorized!==false||v.mainnet_authorized!==false)
+        throw Error('lab unexpectedly authorizing');
+      return v;
+    };
+    const bad=await consume({...proof,signatureB64:Buffer.from(corrupted).toString('base64')});
+    if(bad.state!=='NO_GO_REQUESTER_PROOF')throw Error('remote signature tamper not refused');
+    const results=await Promise.all(Array.from({length:8},()=>consume(proof)));
+    const winners=results.filter(v=>v.state==='LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL');
+    if(winners.length!==1||winners[0].requesterSHA256!==pin||
+      results.filter(v=>v.state==='NO_GO_CHALLENGE_NOT_CONSUMED').length!==7)
+      throw Error('remote D1 race did not have exactly one winner');
+    console.log('REAL_GO_GITHUB_CLOUDFLARE_D1_LAB_PASS: actual Go signature and GitHub OIDC verified on isolated Worker; 1/8 D1 candidate writes; 7/8 replays refused; tampered signature refused; no trust or Fly authorization.');
+  }
   console.log('REAL_GO_GITHUB_B_REQUESTER_LAB_PASS: Go-owned ML-DSA-65 key and GitHub-issued JWT bound; modified signature and production admission refused; no Fly launch.');
   }finally{unlinkSync(seedPath);}
 }
