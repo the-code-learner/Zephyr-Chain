@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -111,6 +113,72 @@ func TestV3GHFlyTwoScopeIndependentOperatorOriginalH1H2SourceAndLaterDeployment(
 		return result
 	}
 	genuinePermit := sign(values)
+	// Derive the future D1 claim values from the ACTUAL Go FIPS 204
+	// dual-run proof, not a requester-provided JSON "verified" flag.
+	receipt, err := verifyProviderH2AndBuildD1ClaimReceipt(
+		source, deployment, hex.EncodeToString(authority[:]),
+		base64.StdEncoding.EncodeToString(originalEnvelope),
+		base64.StdEncoding.EncodeToString(originalRaw),
+		base64.StdEncoding.EncodeToString(genuinePermit), fixedNow,
+	)
+	wantPermitHash := sha256.Sum256(genuinePermit)
+	wantSourceEnvelopeHash := sha256.Sum256(originalEnvelope)
+	wantOriginalHash := sha256.Sum256(originalRaw)
+	if err != nil ||
+		receipt.PermitSHA256 != hex.EncodeToString(wantPermitHash[:]) ||
+		receipt.SourceSHA != source.SHA ||
+		receipt.SourceRun != source.Run ||
+		receipt.SourceAttempt != source.Attempt ||
+		receipt.SourceRequesterSHA256 != hex.EncodeToString(source.PinnedGHKeyHash[:]) ||
+		receipt.DeploymentSHA != deployment.SHA ||
+		receipt.DeploymentRun != deployment.Run ||
+		receipt.DeploymentAttempt != deployment.Attempt ||
+		receipt.DeploymentRequesterSHA256 != hex.EncodeToString(deployment.PinnedGHKeyHash[:]) ||
+		receipt.OperatorAuthoritySHA256 != hex.EncodeToString(authority[:]) ||
+		receipt.SourceEnrollmentSHA256 != hex.EncodeToString(wantSourceEnvelopeHash[:]) ||
+		receipt.SourceOriginalPacketSHA256 != hex.EncodeToString(wantOriginalHash[:]) ||
+		receipt.ValidFromUnix != values.ValidFromUnix ||
+		receipt.ValidUntilUnix != values.ValidUntilUnix {
+		t.Fatalf("real ML-DSA verified provider claim receipt missing required B OIDC or original A/permit bindings: %v", err)
+	}
+	receiptJSON, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(receiptJSON, &fields); err != nil || len(fields) != 14 ||
+		fields["sourceSHA"] != source.SHA ||
+		fields["deploymentRun"] != deployment.Run ||
+		fields["sourceOriginalPacketSHA256"] != hex.EncodeToString(wantOriginalHash[:]) ||
+		fields["permitSHA256"] != hex.EncodeToString(wantPermitHash[:]) {
+		t.Fatal("Go public receipt contract does not match the Cloudflare source-only D1 claim field names")
+	}
+	refuseReceipt := func(name string, src, dep scope, operatorHex, enrollment, packet, permit string, now time.Time) {
+		t.Helper()
+		t.Run("receipt "+name, func(t *testing.T) {
+			got, e := verifyProviderH2AndBuildD1ClaimReceipt(src, dep,
+				operatorHex, enrollment, packet, permit, now)
+			if e == nil || got != (h2ProviderD1ClaimReceipt{}) {
+				t.Fatal("source-only provider built an insertable D1 claim without authentic FIPS204 A/B verification")
+			}
+		})
+	}
+	goodEnrollment := base64.StdEncoding.EncodeToString(originalEnvelope)
+	goodPacket := base64.StdEncoding.EncodeToString(originalRaw)
+	goodPermit := base64.StdEncoding.EncodeToString(genuinePermit)
+	refuseReceipt("missing independently pinned operator", source, deployment,
+		"", goodEnrollment, goodPacket, goodPermit, fixedNow)
+	refuseReceipt("wrong operator", source, deployment,
+		strings.Repeat("f", 64), goodEnrollment, goodPacket, goodPermit, fixedNow)
+	refuseReceipt("foreign signed original packet", source, deployment,
+		hex.EncodeToString(authority[:]), goodEnrollment,
+		base64.StdEncoding.EncodeToString([]byte("{}")), goodPermit, fixedNow)
+	swappedRun := deployment
+	swappedRun.Run = "67891"
+	refuseReceipt("foreign actual GH B OIDC", source, swappedRun,
+		hex.EncodeToString(authority[:]), goodEnrollment, goodPacket, goodPermit, fixedNow)
+	refuseReceipt("expired B permit", source, deployment,
+		hex.EncodeToString(authority[:]), goodEnrollment, goodPacket, goodPermit, fixedNow.Add(11*time.Minute))
 	// Exercise the exact future provider ADMIN input boundary, rather than
 	// only the in-memory cryptographic helper. Public JSON cannot self-pin.
 	authorityHex := hex.EncodeToString(authority[:])
