@@ -48,7 +48,7 @@ function validSourcePin(p){
     validHash(p.sourceRequesterSHA256)&&validHash(p.operatorAuthoritySHA256)&&
     p.sourceRequesterSHA256!==p.operatorAuthoritySHA256;
 }
-function verifiedReceiptMatchesOIDC(receipt,source,identity,nowUnix){
+function verifiedReceiptMatchesOIDC(receipt,source,deploymentRequesterPin,identity,nowUnix){
   if(!plain(receipt)||Object.keys(receipt).sort().join(',')!==RECEIPT_KEYS||
     !Number.isSafeInteger(nowUnix)||nowUnix<=0||!identity||
     identity.direct!==true||identity.networkReadOnly===true||
@@ -68,6 +68,7 @@ function verifiedReceiptMatchesOIDC(receipt,source,identity,nowUnix){
     !validHash(receipt.sourceEnrollmentSHA256)||
     !validHash(receipt.sourceOriginalPacketSHA256)||
     !validHash(receipt.deploymentRequesterSHA256)||
+    receipt.deploymentRequesterSHA256!==deploymentRequesterPin||
     receipt.deploymentRequesterSHA256===source.sourceRequesterSHA256||
     receipt.deploymentRequesterSHA256===source.operatorAuthoritySHA256||
     !Number.isSafeInteger(receipt.validFromUnix)||
@@ -95,17 +96,25 @@ function values(receipt,source,identity,nowUnix){
 // a trusted administrative process before importing this in a live Worker.
 // Untrusted JS callbacks/JSON are NOT adequate authentication.
 export function createResearchOnlyH2ClaimGate({
-  db, independentlyPinnedSource, verifyGoFIPS204,
-  oidcFetcher=fetch,
+  db, independentlyPinnedSource, independentlyPinnedDeploymentRequesterSHA256,
+  verifyGoFIPS204, oidcFetcher=fetch,
   trustedClockUnix=()=>Math.floor(Date.now()/1000)
 }={}){
   if(typeof verifyGoFIPS204!=='function'||typeof oidcFetcher!=='function'||
     typeof trustedClockUnix!=='function'||
     !db||typeof db.prepare!=='function'||
-    !validSourcePin(independentlyPinnedSource))
+    !validSourcePin(independentlyPinnedSource)||
+    !validHash(independentlyPinnedDeploymentRequesterSHA256)||
+    independentlyPinnedDeploymentRequesterSHA256===independentlyPinnedSource.sourceRequesterSHA256||
+    independentlyPinnedDeploymentRequesterSHA256===independentlyPinnedSource.operatorAuthoritySHA256)
     throw Error('ZEPHYR_V3_H2_NO_INDEPENDENT_VERIFIER_OR_SOURCE_TRUST');
-  // Do not export the pins or create any Worker route/endpoint.
+  // Both source A and deployment B requester keys are pre-enrolled by
+  // the trusted administrator OUTSIDE the public permit, evidence or JWT.
+  // The B-run JWT proves the run, NOT its ephemeral ML-DSA requester key.
+  // Never infer its fingerprint from publicEvidence or the Go receipt.
+  // Do not export either pin or create any Worker route/endpoint.
   const source=Object.freeze({...independentlyPinnedSource});
+  const deploymentRequesterPin=independentlyPinnedDeploymentRequesterSHA256;
   return async function claimOnce(input={}){
     // Always return a NON-AUTHORIZING receipt. No caller can interpret
     // "CLAIM_RECORDED" as a Fly execution or mainnet GO authorization.
@@ -138,8 +147,9 @@ export function createResearchOnlyH2ClaimGate({
       // operator ML-DSA-65 key, signed B permit and expiry.
       // No "verified:true" from an HTTP request is ever consulted here.
       receipt=await verifyGoFIPS204({
-        source,identity:Object.freeze({...identity}),publicEvidence,
-        nowUnix:beforeGoUnix
+        source,identity:Object.freeze({...identity}),
+        independentlyPinnedDeploymentRequesterSHA256:deploymentRequesterPin,
+        publicEvidence,nowUnix:beforeGoUnix
       });
     }catch{return refuse('ZEPHYR_V3_H2_NO_GO_PQ_VERIFICATION');}
     const beforeClaimUnix=readTrustedUnix(trustedClockUnix);
@@ -148,7 +158,8 @@ export function createResearchOnlyH2ClaimGate({
     if(beforeClaimUnix-receivedUnix>MAX_ADMISSION_SECONDS||
       identity.expiresAtUnix<=beforeClaimUnix)
       return refuse('ZEPHYR_V3_H2_NO_GO_STALE_GITHUB_B_OIDC');
-    if(!verifiedReceiptMatchesOIDC(receipt,source,identity,beforeClaimUnix))
+    if(!verifiedReceiptMatchesOIDC(receipt,source,deploymentRequesterPin,
+      identity,beforeClaimUnix))
       return refuse('ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
     try{
       const result=await db.prepare(INSERT)
