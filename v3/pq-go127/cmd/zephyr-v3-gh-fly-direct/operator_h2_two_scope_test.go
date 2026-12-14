@@ -37,15 +37,15 @@ func TestV3GHFlyTwoScopeIndependentOperatorOriginalH1H2SourceAndLaterDeployment(
 	operatorKey := operator.PublicKey().Bytes()
 	authority := sha256.Sum256(operatorKey)
 	oldPin := operatorTwoHeightPinValues{
-		Protocol: twoHeightPinEnrollmentProtocol,
+		Protocol:  twoHeightPinEnrollmentProtocol,
 		SourceSHA: source.SHA, RunID: source.Run, Attempt: source.Attempt,
 		GHRequesterSHA256: source.PinnedGHKeyHash,
-		H0: originalScope.ExecutedParentPin,
-		H0StateRoot: originalScope.ExecutedParentStateRoot,
-		H1BlockHash: originalScope.ExecutedTipBlockHash,
-		H1StateRoot: originalScope.ExecutedTipStateRoot,
-		H2BlockHash: originalScope.ExecutedH2BlockHash,
-		H2StateRoot: originalScope.ExecutedH2StateRoot,
+		H0:                originalScope.ExecutedParentPin,
+		H0StateRoot:       originalScope.ExecutedParentStateRoot,
+		H1BlockHash:       originalScope.ExecutedTipBlockHash,
+		H1StateRoot:       originalScope.ExecutedTipStateRoot,
+		H2BlockHash:       originalScope.ExecutedH2BlockHash,
+		H2StateRoot:       originalScope.ExecutedH2StateRoot,
 	}
 	pinTarget, err := operatorTwoHeightPinTarget(oldPin)
 	if err != nil {
@@ -73,16 +73,16 @@ func TestV3GHFlyTwoScopeIndependentOperatorOriginalH1H2SourceAndLaterDeployment(
 		t.Fatal(err)
 	}
 	values := twoScopeH2DeploymentValues{
-		Protocol: twoScopeH2DeploymentProtocol,
+		Protocol:  twoScopeH2DeploymentProtocol,
 		SourceSHA: source.SHA, SourceRun: source.Run, SourceAttempt: source.Attempt,
 		DeploymentSHA: deployment.SHA, DeploymentRun: deployment.Run,
-		DeploymentAttempt: deployment.Attempt,
+		DeploymentAttempt:            deployment.Attempt,
 		SourceOperatorEnvelopeSHA256: sha256.Sum256(originalEnvelope),
-		SourceOriginalPacketSHA256: sha256.Sum256(originalRaw),
-		OperatorAuthoritySHA256: authority,
-		DeploymentRequesterSHA256: deployment.PinnedGHKeyHash,
-		ValidFromUnix: fixedNow.Unix() - 3,
-		ValidUntilUnix: fixedNow.Unix() + 600,
+		SourceOriginalPacketSHA256:   sha256.Sum256(originalRaw),
+		OperatorAuthoritySHA256:      authority,
+		DeploymentRequesterSHA256:    deployment.PinnedGHKeyHash,
+		ValidFromUnix:                fixedNow.Unix() - 3,
+		ValidUntilUnix:               fixedNow.Unix() + 600,
 	}
 	sign := func(v twoScopeH2DeploymentValues) []byte {
 		t.Helper()
