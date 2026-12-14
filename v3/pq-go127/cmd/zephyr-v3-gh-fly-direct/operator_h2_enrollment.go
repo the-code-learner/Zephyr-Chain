@@ -64,6 +64,13 @@ func enrollOriginalTwoHeightOperatorPins(
 ) (scope, error) {
 	refuse := func() (scope, error) { return scope{}, rejected }
 	v := in.Values
+	// The GH validator's source-run consensus network has a DIFFERENT
+	// domain from the GH/Fly transport witness network (s.network()).
+	// Never mistake transport identity for a genesis/validator network.
+	expectedConsensusNetwork, networkErr := pqwire.OriginalGHRunnerSourceNetwork(s.SHA, s.Run, s.Attempt)
+	if networkErr != nil {
+		return refuse()
+	}
 	if !s.ok() || expectedOperatorKeySHA256 == ([32]byte{}) ||
 		s.PinnedGHKeyHash == ([32]byte{}) ||
 		expectedOperatorKeySHA256 == s.PinnedGHKeyHash ||
@@ -85,9 +92,9 @@ func enrollOriginalTwoHeightOperatorPins(
 		v.Protocol != twoHeightPinEnrollmentProtocol ||
 		v.SourceSHA != s.SHA || v.RunID != s.Run || v.Attempt != s.Attempt ||
 		v.GHRequesterSHA256 != s.PinnedGHKeyHash ||
-		// The signed H0 must be in the exact source/run/attempt chain.
-		// A genuine operator signature must not authorize foreign-network H0.
-		v.H0.Network != s.network() || v.H0.Height != 0 ||
+		// A genuine operator signature must not authorize a foreign
+		// ORIGINAL-validator network, even if its transport witness is valid.
+		v.H0.Network != expectedConsensusNetwork || v.H0.Height != 0 ||
 		v.H0.ActiveEpoch != 0 || v.H0.BlockHash == ([32]byte{}) ||
 		v.H0.ActiveRosterRoot == ([32]byte{}) ||
 		v.H0StateRoot == ([32]byte{}) ||
