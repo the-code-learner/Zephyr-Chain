@@ -42,15 +42,15 @@ func TestV3GHFlySixOriginalGHVMsH1H2PublicPacketRequiresIndependentOperatorBefor
 		t.Fatal(err)
 	}
 	adminValues := operatorTwoHeightPinValues{
-		Protocol: twoHeightPinEnrollmentProtocol,
+		Protocol:  twoHeightPinEnrollmentProtocol,
 		SourceSHA: source.SHA, RunID: source.Run, Attempt: source.Attempt,
 		GHRequesterSHA256: approved.PinnedGHKeyHash,
-		H0:          approved.ExecutedParentPin,
-		H0StateRoot: approved.ExecutedParentStateRoot,
-		H1BlockHash: approved.ExecutedTipBlockHash,
-		H1StateRoot: approved.ExecutedTipStateRoot,
-		H2BlockHash: approved.ExecutedH2BlockHash,
-		H2StateRoot: approved.ExecutedH2StateRoot,
+		H0:                approved.ExecutedParentPin,
+		H0StateRoot:       approved.ExecutedParentStateRoot,
+		H1BlockHash:       approved.ExecutedTipBlockHash,
+		H1StateRoot:       approved.ExecutedTipStateRoot,
+		H2BlockHash:       approved.ExecutedH2BlockHash,
+		H2StateRoot:       approved.ExecutedH2StateRoot,
 	}
 	enrollment, expectedAuthority := testSignOperatorTwoHeightPins(t, source, adminValues)
 	enrollmentJSON, err := json.Marshal(enrollment)
@@ -88,23 +88,23 @@ func TestV3GHFlySixOriginalGHVMsH1H2PublicPacketRequiresIndependentOperatorBefor
 			}
 		})
 	}
-	resetEnv := func(key string, value string, modified string) (func(),func()) {
-		return func(){os.Setenv(key,modified)},func(){os.Setenv(key,value)}
+	resetEnv := func(key string, value string, modified string) (func(), func()) {
+		return func() { os.Setenv(key, modified) }, func() { os.Setenv(key, value) }
 	}
-	for _, tc := range []struct{ name,key,value string }{
-		{"H2 opt-in disabled","ZEPHYR_V3_DIRECT_H2_EXPERIMENT_ONLY","0"},
-		{"independent operator key missing","ZEPHYR_V3_DIRECT_OPERATOR_PIN_SHA256",""},
-		{"operator key spoofed as GH client","ZEPHYR_V3_DIRECT_OPERATOR_PIN_SHA256",hex.EncodeToString(approved.PinnedGHKeyHash[:])},
-		{"operator key foreign","ZEPHYR_V3_DIRECT_OPERATOR_PIN_SHA256",strings.Repeat("f",64)},
-		{"signed operator pins absent","ZEPHYR_V3_DIRECT_SIGNED_ENROLLMENT_B64",""},
-		{"signed operator pins malformed","ZEPHYR_V3_DIRECT_SIGNED_ENROLLMENT_B64","Zm9v"},
-		{"not original protected GH runner","GITHUB_EVENT_NAME","push"},
-		{"different original GH repository","GITHUB_REPOSITORY","attacker/Zephyr-Chain"},
+	for _, tc := range []struct{ name, key, value string }{
+		{"H2 opt-in disabled", "ZEPHYR_V3_DIRECT_H2_EXPERIMENT_ONLY", "0"},
+		{"independent operator key missing", "ZEPHYR_V3_DIRECT_OPERATOR_PIN_SHA256", ""},
+		{"operator key spoofed as GH client", "ZEPHYR_V3_DIRECT_OPERATOR_PIN_SHA256", hex.EncodeToString(approved.PinnedGHKeyHash[:])},
+		{"operator key foreign", "ZEPHYR_V3_DIRECT_OPERATOR_PIN_SHA256", strings.Repeat("f", 64)},
+		{"signed operator pins absent", "ZEPHYR_V3_DIRECT_SIGNED_ENROLLMENT_B64", ""},
+		{"signed operator pins malformed", "ZEPHYR_V3_DIRECT_SIGNED_ENROLLMENT_B64", "Zm9v"},
+		{"not original protected GH runner", "GITHUB_EVENT_NAME", "push"},
+		{"different original GH repository", "GITHUB_REPOSITORY", "attacker/Zephyr-Chain"},
 	} {
-		key:=tc.key
-		old:=os.Getenv(key)
-		ch,rb:=resetEnv(key,old,tc.value)
-		refuse(tc.name,ch,rb)
+		key := tc.key
+		old := os.Getenv(key)
+		ch, rb := resetEnv(key, old, tc.value)
+		refuse(tc.name, ch, rb)
 	}
 	foreignProof := b
 	foreignProof.H2Precommits = append([][]byte(nil), b.H2Precommits...)
@@ -114,17 +114,19 @@ func TestV3GHFlySixOriginalGHVMsH1H2PublicPacketRequiresIndependentOperatorBefor
 	if err != nil {
 		t.Fatal(err)
 	}
-	refuse("tampered original H2 PRECOMMIT",func(){os.WriteFile(publicFile,altered,0600)},func(){os.WriteFile(publicFile,raw,0600)})
-	refuse("foreign source packet path",func(){os.Rename(publicFile,publicFile+".old")},func(){os.Rename(publicFile+".old",publicFile)})
-	refuse("foreign original GH transport signer",func(){
-		other,e:=mldsa.GenerateKey(mldsa.MLDSA65())
-		if e!=nil {t.Fatal(e)}
-		os.WriteFile(pinnedGHKeyFile(),other.Bytes(),0600)
-	},func(){os.WriteFile(pinnedGHKeyFile(),requester.Bytes(),0600)})
-	refuse("GH SHA was replaced after original signature",func(){os.Setenv("GITHUB_SHA",strings.Repeat("b",40))},func(){os.Setenv("GITHUB_SHA",source.SHA)})
+	refuse("tampered original H2 PRECOMMIT", func() { os.WriteFile(publicFile, altered, 0600) }, func() { os.WriteFile(publicFile, raw, 0600) })
+	refuse("foreign source packet path", func() { os.Rename(publicFile, publicFile+".old") }, func() { os.Rename(publicFile+".old", publicFile) })
+	refuse("foreign original GH transport signer", func() {
+		other, e := mldsa.GenerateKey(mldsa.MLDSA65())
+		if e != nil {
+			t.Fatal(e)
+		}
+		os.WriteFile(pinnedGHKeyFile(), other.Bytes(), 0600)
+	}, func() { os.WriteFile(pinnedGHKeyFile(), requester.Bytes(), 0600) })
+	refuse("GH SHA was replaced after original signature", func() { os.Setenv("GITHUB_SHA", strings.Repeat("b", 40)) }, func() { os.Setenv("GITHUB_SHA", source.SHA) })
 	out.Reset()
 	errOut.Reset()
 	if got := run(args, &out, &errOut); got != 0 {
-		t.Fatalf("refused authentic restored signed source and operator trust after hostile trials: %d %q",got,errOut.String())
+		t.Fatalf("refused authentic restored signed source and operator trust after hostile trials: %d %q", got, errOut.String())
 	}
 }
