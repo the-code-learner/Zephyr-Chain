@@ -32,6 +32,8 @@ on:
       - 'v3/pq-go127/pqwire/gh_runner_conditional_phase.go'
       - 'ci/cloudflare/zephyr-v3-fly-controller.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-deployment-permit-claims.sql'
+      - 'ci/cloudflare/test_zephyr_v3_h2_permit_claims.py'
       - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.test.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-go-receipt-interop.test.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-attested-claim-source.mjs'

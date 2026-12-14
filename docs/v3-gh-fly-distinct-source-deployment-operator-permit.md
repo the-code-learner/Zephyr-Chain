@@ -326,3 +326,54 @@ a trusted Go↔controller interprocess channel, the H2 deployed D1
 table, or multi-provider executed H1→H2 BFT finality. Cloudflare
 continues to be administrative only; GitHub Actions holds no Fly
 API credentials and the actual V3 peer data plane is separate.
+
+
+## 14 December 2026 — real D1 conflict-resolution regression and fix
+
+The isolated laboratory test on a new disposable Cloudflare D1 database
+reproduced a flaw in the previous SOURCE-ONLY claim schema: an eight-way
+identical insert race had exactly one winner, normal UPDATE and DELETE
+were denied, and a fresh permit for the same deployment scope was
+ignored. Nevertheless, `INSERT OR REPLACE` on that scope returned
+`meta.changes=1` and replaced both the permit digest and requester digest.
+SQLite's implicit conflict delete cannot be assumed to invoke DELETE
+triggers when recursive triggers are disabled. This was an actual D1
+API observation, not an inference from the local SQLite tests.
+
+The corrected schema at commit
+`c128b0e39e15eae1b66a2209c399b2860aa60c74` adds a BEFORE INSERT
+collision trigger with RAISE(IGNORE), covering both permit digest and
+exact deployment SHA/run/attempt. It preserves the ordinary gate's
+atomic one-shot changes=0 acknowledgement. The mandatory Python tests
+exercise both recursive trigger settings, REPLACE alias, UPSERT,
+conflicts against two different stored rows, and distinct permits racing
+for one deployment scope. Both PR and main-push path filters include the
+schema and tests.
+
+A second **real D1 laboratory probe**, using the exact corrected source,
+returned:
+
+| Check | Observed result |
+| --- | --- |
+| Apply complete source schema | 5 statements succeeded |
+| 8 concurrent identical INSERTs | 1 change=1; 7 change=0 |
+| New permit, occupied deployment scope | change=0 |
+| UPDATE and DELETE | both denied |
+| INSERT OR REPLACE, same run or same permit | both change=0 |
+| REPLACE alias and UPSERT | both change=0 |
+| 8 distinct permits racing with REPLACE for a new scope | 1 change=1; 7 change=0 |
+| Read back stored rows | original row unchanged; exactly one new winner |
+
+All three temporary databases used in this investigation were deleted;
+their absence was verified through D1 inventory. An initial probe's
+final GET after deletion returned the expected 404 but caused its
+query report to be lost; the subsequent reproduction and corrected
+probe completed with recorded results. The production Zephyr database,
+controller, and shared services were not changed. The D1 probe used
+synthetic laboratory rows through the administrative API, not actual
+GitHub B OIDC, a live H2 gate, or independently enrolled authority keys.
+This establishes real provider SQL behavior for the tested contract,
+**not protection against privileged schema edits, D1 restore/time travel,
+or global antirollback**. No Fly resource was created and no Fly token
+was provided to GitHub. Independent custody, live authorization and
+physical WAN execution remain open; MAINNET NO-GO.
