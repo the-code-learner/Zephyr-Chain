@@ -450,6 +450,70 @@ jobs:
           echo 'Signed static source challenge is NOT an executed block or complete BFT runtime.'
           echo 'No global nonrollbackable private-key custody, independently pinned genesis or mainnet GO.'
 
+  original-executed-h2-source-six-vms:
+    name: Reuse six ORIGINAL GH VM executed wallet H1-H2 source proof (NO Fly)
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main' &&
+        inputs.prepare_executed_h2_source_only == true &&
+        inputs.launch_fly != true && inputs.conditional_two_phase != true &&
+        needs['security-preflight'].result == 'success' }}
+    needs: security-preflight
+    uses: ./.github/workflows/v3-gh-original-executed-conditional.yml
+    permissions:
+      contents: read
+      actions: read
+
+  executed-h2-source-public-packet-gate:
+    name: Sixth GH VM public H1-H2 packet belongs to SAME caller run and exact source (NO Fly)
+    if: >-
+      ${{ always() && github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main' &&
+        inputs.prepare_executed_h2_source_only == true &&
+        inputs.launch_fly != true &&
+        needs['security-preflight'].result == 'success' &&
+        needs['original-executed-h2-source-six-vms'].result == 'success' }}
+    needs: [security-preflight, original-executed-h2-source-six-vms]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Download ONLY same-run sixth-original-GH-VM externally unverifiable public source-lab artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: v3-original-four-GH-executed-H1-H2-same-key-public-proof
+          path: public
+      - name: Verify source-run-scoped original H1/H2 artifact shape; DO NOT self-approve external genesis or spend on Fly
+        run: |
+          set -euo pipefail
+          packet="$GITHUB_WORKSPACE/public/original-gh-fly-executed-h1-h2-public-bundle.json"
+          test -s "$packet"
+          test "$(wc -c < "$packet")" -le 524288
+          jq -e --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" '
+              .H1.SourceSHA == $sha and .H1.RunID == $run and
+              .H1.Attempt == $attempt and
+              (.H1.Candidate.Transfers|length) == 1 and
+              (.H1.Boots|length) == 4 and
+              (.H2.Transfers|length) == 0 and
+              (.H2Prevotes|length) == 4 and
+              (.H2Precommits|length) == 4 and
+              (.H2PolkaWitnesses|length) == 4 and
+              (.H2PrevoteQC|length) > 0 and
+              (.H2PrecommitQC|length) > 0 and
+              (.OperatorKey == null) and (.PrivateKey == null) and
+              (.IndependentGenesisTrustVerified == null) and
+              (.MainnetAuthorized == null)
+            ' "$packet" >/dev/null
+          sha256sum -- "$packet"
+          echo 'PUBLIC original-source H1-H2 packet is not independently governed H0/H1/H2 trust.'
+          echo 'NO Fly created. Future signed administrator enrollment and physical cross-provider run still required.'
+
   actual-direct-GH-fly:
     name: Real GH Linux VM -> Fly shared IPv4 outer TLS -> original Fly Go inner hybrid TLS bilateral ML-DSA; deletes app
     if: >-
