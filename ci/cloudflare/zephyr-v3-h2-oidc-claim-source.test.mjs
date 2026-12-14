@@ -196,8 +196,13 @@ test('source authority and run A MUST originate from independent configuration, 
 
 
 test('B requester ML-DSA pin MUST be preconfigured independently, not inferred from public receipt',async()=>{
+  assert.throws(()=>createResearchOnlyH2ClaimGate({
+    db:fakeD1(),independentlyPinnedSource:source,
+    verifyGoFIPS204:()=>genuineReceipt(),oidcFetcher:fetcher,
+    trustedClockUnix:()=>now
+  }),/ZEPHYR_V3_H2_NO_INDEPENDENT_VERIFIER_OR_SOURCE_TRUST/);
   for(const invalid of [
-    '',undefined,'0'.repeat(64),'A'.repeat(64),
+    '','0'.repeat(64),'A'.repeat(64),
     source.sourceRequesterSHA256,source.operatorAuthoritySHA256
   ]){
     assert.throws(()=>gate({pinnedB:invalid}),
