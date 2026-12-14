@@ -33,9 +33,9 @@ type operatorTwoHeightPinValues struct {
 }
 
 type signedOperatorTwoHeightPins struct {
-	Values          operatorTwoHeightPinValues
-	OperatorKey     []byte
-	SignedWitness   []byte
+	Values        operatorTwoHeightPinValues
+	OperatorKey   []byte
+	SignedWitness []byte
 }
 
 // The signed TARGET is not a self-reported block tip: it commits to the full
