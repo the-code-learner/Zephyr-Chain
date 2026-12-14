@@ -78,6 +78,9 @@ jobs:
       - name: Off-path ML-DSA-65 operator-signed H0-H1-H2 pins reject self-enrollment, forged trust and source-run replay
         working-directory: v3/pq-go127
         run: go test -race -v -count=2 ./cmd/zephyr-v3-gh-fly-direct -run '^TestV3GHFlyOffpathMLDSA' -timeout=5m
+      - name: Off-path provider-only signed H0-H1-H2 authority injection must fail closed before any Fly listener
+        working-directory: v3/pq-go127
+        run: go test -race -v -count=2 ./cmd/zephyr-v3-gh-fly-direct -run '^TestV3GHFlyProvider' -timeout=5m
       - name: New Go1.27 source fully gofmt-canonical
         working-directory: v3/pq-go127
         run: test -z "$(gofmt -l cmd/zephyr-v3-gh-fly-direct/*.go)"
