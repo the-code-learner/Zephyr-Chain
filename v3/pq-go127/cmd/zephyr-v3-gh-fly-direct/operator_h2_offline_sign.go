@@ -142,7 +142,7 @@ func offlineOperatorH2Values(s scope, raw []byte) (operatorTwoHeightPinValues, e
 		return fail()
 	}
 	return operatorTwoHeightPinValues{
-		Protocol: twoHeightPinEnrollmentProtocol,
+		Protocol:  twoHeightPinEnrollmentProtocol,
 		SourceSHA: s.SHA, RunID: s.Run, Attempt: s.Attempt,
 		GHRequesterSHA256: requester,
 		H0: pqwire.ExperimentalCheckpoint{
@@ -219,7 +219,7 @@ func signOfflineOperatorH2Approval(s scope, approvalPath, keyPath, outPath strin
 	// process will demand, before creating any public output at all.
 	preflight := scope{
 		SHA: s.SHA, Run: s.Run, Attempt: s.Attempt,
-		PinnedGHKeyHash: values.GHRequesterSHA256,
+		PinnedGHKeyHash:      values.GHRequesterSHA256,
 		RequireGHRunnerPolka: true,
 	}
 	verified, err := enrollOriginalTwoHeightOperatorPins(preflight, fingerprint, signed)
