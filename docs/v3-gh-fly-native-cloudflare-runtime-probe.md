@@ -25,13 +25,16 @@ or production enrollment. Never install this diagnostic factory in the
 operational controller, never use self-derived pins for real authorization.
 
 The existing Go→Node interoperability test also tests the diagnostic
-factory locally. Its optional `ZEPHYR_V3_H2_RUNTIME_PROBE_URL` variable
-enables a genuine remote test from an authorized GH runner; the URL must
-be the exact isolated Zephyr diagnostic hostname pattern on the designated
-workers.dev subdomain. No tokens or provider credentials are needed.
-The diagnostic Worker is to be deleted immediately after evidence is
-recorded. An absent/unsupported remote runtime is not proof of success.
-No permanent remote probe dependency is introduced into mandatory main CI.
+factory locally. For the one-off real runtime trial, a temporary
+same-repository PR job sent the fixed-shape PUBLIC synthetic Go receipt
+to the dedicated diagnostic Worker, with no tokens or provider credentials.
+The exact temporary test and endpoint scope are preserved in the reviewed
+historical probe commit linked below. The remote client and its CI
+configuration were removed after the successful trial and Worker deletion
+to eliminate persistent file-to-network data flow and any future accidental
+transmission. The reusable pure verifier and bounded laboratory factory
+remain available; a future isolated remote trial requires a separately
+reviewed, explicitly scoped temporary client.
 
 This tests native FIPS204 runtime interoperability, NOT live D1 CAS,
 independent verifier/operator custody, physical H2 execution or WAN BFT.
@@ -59,8 +62,9 @@ were the exact pure verifier and laboratory factory from that commit,
 plus an isolated entrypoint. Cloudflare API deletion succeeded; the
 subsequent inventory confirmed the probe absent and the production
 Zephyr controller still present. The one-off PR environment pointing to
-that deleted Worker has been removed. The optional diagnostic test and
-mandatory local tests remain reusable.
+that deleted Worker has been removed. The temporary network client was also removed after CodeQL identified
+the file-to-network data flow. Mandatory local tests and the pure
+laboratory factory remain reusable.
 
 **Conclusion:** real Cloudflare ML-DSA-65 Web Crypto can verify the exact
 Go signature/receipt contract. This closes the isolated native-runtime
