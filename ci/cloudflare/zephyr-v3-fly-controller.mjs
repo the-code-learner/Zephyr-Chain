@@ -762,4 +762,6 @@ async function handle(request,env,{fetcher=fetch,now=Date.now(),
   }catch{return reply(503,'ZEPHYR_V3_FLY_PROVIDER_OR_DB_UNCERTAIN');}
 }
 export default {fetch:handle};
-export {handle,claimsAllowed,machinePayload,directMachinePayload,appName,exactRunPrivateNetwork,exitCode};
+// Internal source-only H2 CAS gate reuses EXACTLY this RS256 OIDC verifier;
+// exporting it does not add a Worker HTTP route or an authorization action.
+export {handle,claimsAllowed,authenticate,machinePayload,directMachinePayload,appName,exactRunPrivateNetwork,exitCode};

@@ -1,0 +1,133 @@
+// Research-only Zephyr V3 one-shot deployment-B D1 admission composer.
+// NOT imported by the public Worker entry point; no HTTP route, Fly write,
+// Cloudflare migration, operator key or independent-governance claim.
+// This module is NOT safe to wire to start/serve until a real independent
+// provider-side Go1.27 FIPS204 verifier (not an untrusted callback or
+// requester-supplied "verified" field) and antirollback policy are deployed.
+import {authenticate} from './zephyr-v3-fly-controller.mjs';
+
+const SHA=/^[0-9a-f]{40}$/;
+const HEX=/^[0-9a-f]{64}$/;
+const RUN=/^[1-9][0-9]{0,17}$/;
+const COLUMNS=[
+  'permit_sha256','source_sha','source_run','source_attempt',
+  'source_requester_sha256','deployment_sha','deployment_run',
+  'deployment_attempt','deployment_requester_sha256',
+  'operator_authority_sha256','source_enrollment_sha256',
+  'source_packet_sha256','valid_from_unix','valid_until_unix','claimed_unix'
+];
+const INSERT='INSERT INTO zephyr_v3_h2_deployment_permit_claims ('+
+  COLUMNS.join(',')+') VALUES ('+COLUMNS.map(()=>'?').join(',')+
+  ') ON CONFLICT DO NOTHING';
+const RECEIPT_KEYS=[
+  'deploymentRequesterSHA256','deploymentRun','deploymentAttempt',
+  'deploymentSHA','operatorAuthoritySHA256','permitSHA256',
+  'sourceAttempt','sourceEnrollmentSHA256','sourceOriginalPacketSHA256',
+  'sourceRequesterSHA256','sourceRun','sourceSHA',
+  'validFromUnix','validUntilUnix'
+].sort().join(',');
+
+function plain(x){return x!==null&&typeof x==='object'&&!Array.isArray(x)&&
+  (Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null);}
+function validHash(s){return typeof s==='string'&&HEX.test(s)&&s!=='0'.repeat(64);}
+function validRun(s){return typeof s==='string'&&RUN.test(s);}
+function validSourcePin(p){
+  return plain(p)&&Object.keys(p).sort().join(',')===
+    'operatorAuthoritySHA256,sourceAttempt,sourceRequesterSHA256,sourceRun,sourceSHA'&&
+    SHA.test(p.sourceSHA||'')&&validRun(p.sourceRun)&&validRun(p.sourceAttempt)&&
+    validHash(p.sourceRequesterSHA256)&&validHash(p.operatorAuthoritySHA256)&&
+    p.sourceRequesterSHA256!==p.operatorAuthoritySHA256;
+}
+function verifiedReceiptMatchesOIDC(receipt,source,identity,nowUnix){
+  if(!plain(receipt)||Object.keys(receipt).sort().join(',')!==RECEIPT_KEYS||
+    !Number.isSafeInteger(nowUnix)||nowUnix<=0||!identity||
+    identity.direct!==true||identity.networkReadOnly===true||
+    !SHA.test(identity.sha||'')||!validRun(identity.run)||!validRun(identity.attempt)||
+    identity.sha!==source.sourceSHA||identity.run===source.sourceRun||
+    receipt.sourceSHA!==source.sourceSHA||
+    receipt.sourceRun!==source.sourceRun||
+    receipt.sourceAttempt!==source.sourceAttempt||
+    receipt.sourceRequesterSHA256!==source.sourceRequesterSHA256||
+    receipt.operatorAuthoritySHA256!==source.operatorAuthoritySHA256||
+    receipt.deploymentSHA!==identity.sha||
+    receipt.deploymentRun!==identity.run||
+    receipt.deploymentAttempt!==identity.attempt||
+    !validHash(receipt.permitSHA256)||
+    !validHash(receipt.sourceEnrollmentSHA256)||
+    !validHash(receipt.sourceOriginalPacketSHA256)||
+    !validHash(receipt.deploymentRequesterSHA256)||
+    receipt.deploymentRequesterSHA256===source.sourceRequesterSHA256||
+    receipt.deploymentRequesterSHA256===source.operatorAuthoritySHA256||
+    !Number.isSafeInteger(receipt.validFromUnix)||
+    !Number.isSafeInteger(receipt.validUntilUnix)||
+    receipt.validFromUnix<=0||receipt.validUntilUnix<=receipt.validFromUnix||
+    receipt.validUntilUnix-receipt.validFromUnix>1200||
+    nowUnix<receipt.validFromUnix-30||nowUnix>=receipt.validUntilUnix)
+    return false;
+  return true;
+}
+function values(receipt,source,identity,nowUnix){
+  // The B deployment scope is taken from the cryptographically verified
+  // GitHub OIDC *claims*, never from a caller-selected deployment field.
+  // Source/operator pins are separately preconfigured, not public evidence.
+  return [receipt.permitSHA256,source.sourceSHA,source.sourceRun,
+    source.sourceAttempt,source.sourceRequesterSHA256,identity.sha,
+    identity.run,identity.attempt,receipt.deploymentRequesterSHA256,
+    source.operatorAuthoritySHA256,receipt.sourceEnrollmentSHA256,
+    receipt.sourceOriginalPacketSHA256,receipt.validFromUnix,
+    receipt.validUntilUnix,nowUnix];
+}
+
+// Dependency injection here enables OFFLINE unit tests; the caller must
+// review and install the authentic, independent Go ML-DSA verifier *inside*
+// a trusted administrative process before importing this in a live Worker.
+// Untrusted JS callbacks/JSON are NOT adequate authentication.
+export function createResearchOnlyH2ClaimGate({
+  db, independentlyPinnedSource, verifyGoFIPS204,
+  oidcFetcher=fetch
+}={}){
+  if(typeof verifyGoFIPS204!=='function'||typeof oidcFetcher!=='function'||
+    !db||typeof db.prepare!=='function'||
+    !validSourcePin(independentlyPinnedSource))
+    throw Error('ZEPHYR_V3_H2_NO_INDEPENDENT_VERIFIER_OR_SOURCE_TRUST');
+  // Do not export the pins or create any Worker route/endpoint.
+  const source=Object.freeze({...independentlyPinnedSource});
+  return async function claimOnce({authorization,publicEvidence,nowUnix}={}){
+    // Always return a NON-AUTHORIZING receipt. No caller can interpret
+    // "CLAIM_RECORDED" as a Fly execution or mainnet GO authorization.
+    const refuse=reason=>({state:reason,fly_launch_authorized:false,
+      mainnet_authorized:false});
+    if(!Number.isSafeInteger(nowUnix)||nowUnix<=0||
+      typeof authorization!=='string'||authorization.length>14032)
+      return refuse('ZEPHYR_V3_H2_NO_GO_BAD_ADMIN_INPUT');
+    const identity=await authenticate(authorization,oidcFetcher,nowUnix);
+    if(!identity||identity.direct!==true||identity.networkReadOnly===true||
+      identity.sha!==source.sourceSHA||identity.run===source.sourceRun)
+      return refuse('ZEPHYR_V3_H2_NO_GO_GITHUB_B_OIDC');
+    let receipt;
+    try{
+      // Go must verify BOTH A and B identities, exact public source H1/H2
+      // wallet execution, two original 3/4 QCs, separately pinned
+      // operator ML-DSA-65 key, signed B permit and expiry.
+      // No "verified:true" from an HTTP request is ever consulted here.
+      receipt=await verifyGoFIPS204({
+        source,identity,publicEvidence,nowUnix
+      });
+    }catch{return refuse('ZEPHYR_V3_H2_NO_GO_PQ_VERIFICATION');}
+    if(!verifiedReceiptMatchesOIDC(receipt,source,identity,nowUnix))
+      return refuse('ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
+    try{
+      const result=await db.prepare(INSERT)
+        .bind(...values(receipt,source,identity,nowUnix)).run();
+      // One atomic statement, one provider acknowledgement, no fallback
+      // to SELECT/retry: unknown/timeout state MUST NOT trigger Fly.
+      if(result?.meta?.changes===1)
+        return refuse('ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
+      if(result?.meta?.changes===0)
+        return refuse('ZEPHYR_V3_H2_NO_GO_PERMIT_ALREADY_CONSUMED');
+      return refuse('ZEPHYR_V3_H2_NO_GO_D1_UNCERTAIN');
+    }catch{return refuse('ZEPHYR_V3_H2_NO_GO_D1_UNCERTAIN');}
+  };
+}
+
+export {INSERT as H2_SOURCE_ONLY_INSERT_SQL};
