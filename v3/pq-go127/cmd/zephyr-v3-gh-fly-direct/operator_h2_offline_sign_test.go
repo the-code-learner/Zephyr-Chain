@@ -15,7 +15,7 @@ import (
 
 func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t *testing.T) {
 	s := scope{SHA: strings.Repeat("a", 40), Run: "12345", Attempt: "1"}
-	_, approved, _ := testOriginalExecutedH1H2TLSFixture(t, s)
+	bundle, approved, _ := testOriginalExecutedH1H2TLSFixture(t, s)
 	operator, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
@@ -28,6 +28,7 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 	}
 	approvalPath := filepath.Join(dir, "human-reviewed-h0-h1-h2.json")
 	keyPath := filepath.Join(dir, "offline-independent-operator-private.key")
+	publicPath := filepath.Join(dir, "untrusted-original-gh-H1-H2-public.json")
 	out := filepath.Join(dir, "public-operator-signed-enrollment.json")
 	authority := sha256.Sum256(operator.PublicKey().Bytes())
 	approval := offlineH2OperatorApproval{
@@ -43,7 +44,15 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 		H2StateRoot:       hex.EncodeToString(approved.ExecutedH2StateRoot[:]),
 	}
 	rawApproval, err := json.Marshal(approval)
-	if err != nil || os.WriteFile(approvalPath, rawApproval, 0600) != nil ||
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := json.Marshal(bundle)
+	if err != nil || len(public) > maxOriginalExecutedTwoHeightTransportBytes {
+		t.Fatal("invalid authentic full original H1/H2 public evidence", err)
+	}
+	if os.WriteFile(approvalPath, rawApproval, 0600) != nil ||
+		os.WriteFile(publicPath, public, 0600) != nil ||
 		os.WriteFile(keyPath, operator.Bytes(), 0600) != nil {
 		t.Fatal("cannot create simulated, test-only offline operator input")
 	}
@@ -70,7 +79,8 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 		"-mode=offline-operator-sign-h2", "-sha=" + s.SHA,
 		"-run=" + s.Run, "-attempt=" + s.Attempt,
 		"-approval-file=" + approvalPath,
-		"-operator-key-file=" + keyPath, "-out=" + out,
+		"-operator-key-file=" + keyPath,
+		"-polka-file=" + publicPath, "-out=" + out,
 	}
 	var stdout, stderr bytes.Buffer
 	runApproval := func(t *testing.T, wantSuccess bool) {
