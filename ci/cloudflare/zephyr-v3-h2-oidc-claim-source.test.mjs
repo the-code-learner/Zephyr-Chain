@@ -174,10 +174,12 @@ test('source authority and run A MUST originate from independent configuration, 
   const response=await g.claim(request(jwt(),{verified:true,operatorAuthoritySHA256:'9'.repeat(64)}));
   assert.equal(response.state,'ZEPHYR_V3_H2_NO_GO_GITHUB_B_OIDC');
   assert.equal(g.db.calls.length,0);
+  const foreign=gate({pinned:{...source,sourceSHA:'b'.repeat(40)}});
+  await noGo(foreign,request(),'ZEPHYR_V3_H2_NO_GO_GITHUB_B_OIDC');
+  assert.equal(foreign.db.calls.length,0);
   for(const pinned of [
     {...source,operatorAuthoritySHA256:source.sourceRequesterSHA256},
     {...source,sourceRequesterSHA256:'0'.repeat(64)},
-    {...source,sourceSHA:'b'.repeat(40)},
     {...source,extraPublicKey:'disallowed'}
   ]){
     assert.throws(()=>gate({pinned}),
