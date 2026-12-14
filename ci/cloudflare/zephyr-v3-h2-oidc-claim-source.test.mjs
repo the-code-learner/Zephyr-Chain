@@ -78,10 +78,11 @@ function fakeD1({unknown=false,throwError=false}={}){
     }
   };
 }
-function gate({db=fakeD1(),verified=()=>genuineReceipt(),pinned=source}={}){
+function gate({db=fakeD1(),verified=()=>genuineReceipt(),pinned=source,
+  trustedClockUnix=()=>now,oidcFetcher=fetcher}={}){
   let cryptoCalls=0;
   const claim=createResearchOnlyH2ClaimGate({
-    db,independentlyPinnedSource:pinned,oidcFetcher:fetcher,
+    db,independentlyPinnedSource:pinned,oidcFetcher,trustedClockUnix,
     verifyGoFIPS204:async args=>{
       cryptoCalls++;
       return verified(args);
@@ -90,7 +91,7 @@ function gate({db=fakeD1(),verified=()=>genuineReceipt(),pinned=source}={}){
   return {claim,db,get cryptoCalls(){return cryptoCalls;}};
 }
 const request=(authorization=jwt(),publicEvidence={})=>
-  ({authorization,publicEvidence,nowUnix:now});
+  ({authorization,publicEvidence});
 const noGo=async (g,input,expected)=>{
   const out=await g.claim(input);
   assert.equal(out.state,expected);
@@ -197,6 +198,114 @@ test('D1 unknown, returned 0 and exception fail closed without retry or Fly laun
   const empty=fakeD1();
   empty.prepare=()=>({bind:()=>({run:async()=>({meta:{changes:2}})})});
   await noGo(gate({db:empty}),request(),'ZEPHYR_V3_H2_NO_GO_D1_UNCERTAIN');
+});
+
+
+test('untrusted request may NOT supply or rewind Unix time; signed B JWT still expires',async()=>{
+  for(const attackerClock of [now-1000,now+1000,0,'1800000000',null]){
+    const g=gate();
+    const forged={...request(jwt({exp:now-1})),nowUnix:attackerClock};
+    await noGo(g,forged,'ZEPHYR_V3_H2_NO_GO_BAD_ADMIN_INPUT');
+    assert.equal(g.cryptoCalls,0);
+    assert.equal(g.db.calls.length,0);
+  }
+  const expired=gate();
+  await noGo(expired,request(jwt({iat:now-720,nbf:now-720,exp:now-1}),
+    {nowUnix:now-730,verified:true}),'ZEPHYR_V3_H2_NO_GO_GITHUB_B_OIDC');
+  assert.equal(expired.cryptoCalls,0);
+  assert.equal(expired.db.calls.length,0);
+  for(const payload of [null,[],{}, {authorization:jwt()},{
+    authorization:jwt(),publicEvidence:{},trustedClockUnix:()=>now-500
+  }]){
+    const g=gate();
+    await noGo(g,payload,'ZEPHYR_V3_H2_NO_GO_BAD_ADMIN_INPUT');
+    assert.equal(g.db.calls.length,0);
+  }
+});
+
+test('provider clock, not the requester, is passed to Go and written into D1 claim time',async()=>{
+  let t=now;
+  let observed;
+  const g=gate({
+    trustedClockUnix:()=>t,
+    verified:async args=>{
+      observed=args;
+      assert.equal(args.nowUnix,now);
+      assert.equal(args.identity.expiresAtUnix,now+600);
+      assert.equal(Object.isFrozen(args.identity),true);
+      t+=7;
+      return genuineReceipt();
+    }
+  });
+  const result=await noGo(g,request(jwt(),{nowUnix:now-500}),
+    'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
+  assert.equal(result.fly_launch_authorized,false);
+  assert.equal(g.db.calls.length,1);
+  assert.equal(g.db.calls[0].at(-1),now+7);
+  assert.ok(observed);
+});
+
+test('trusted clock failures, rollback and hostile post-verification time jumps never write D1',async()=>{
+  for(const brokenClock of [()=>NaN,()=>0,()=>{throw Error('clock offline');}]){
+    const g=gate({trustedClockUnix:brokenClock});
+    await noGo(g,request(),'ZEPHYR_V3_H2_NO_GO_TRUSTED_CLOCK_UNCERTAIN');
+    assert.equal(g.cryptoCalls,0);
+    assert.equal(g.db.calls.length,0);
+  }
+  for(const drift of [-1,91]){
+    let t=now;
+    const g=gate({trustedClockUnix:()=>t,verified:()=>{
+      t+=drift;
+      return genuineReceipt();
+    }});
+    await noGo(g,request(),drift<0?
+      'ZEPHYR_V3_H2_NO_GO_TRUSTED_CLOCK_UNCERTAIN':
+      'ZEPHYR_V3_H2_NO_GO_STALE_GITHUB_B_OIDC');
+    assert.equal(g.cryptoCalls,1);
+    assert.equal(g.db.calls.length,0);
+  }
+  assert.throws(()=>createResearchOnlyH2ClaimGate({
+    db:fakeD1(),independentlyPinnedSource:source,verifyGoFIPS204:()=>genuineReceipt(),
+    oidcFetcher:fetcher,trustedClockUnix:now
+  }),/ZEPHYR_V3_H2_NO_INDEPENDENT_VERIFIER_OR_SOURCE_TRUST/);
+});
+
+test('expires during Go: JWT or separately signed operator permit cannot claim D1',async()=>{
+  for(const change of [
+    {clockShift:601,receipt:()=>genuineReceipt(),
+      expected:'ZEPHYR_V3_H2_NO_GO_STALE_GITHUB_B_OIDC'},
+    {clockShift:31,receipt:()=>genuineReceipt({validUntilUnix:now+30}),
+      expected:'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT'},
+  ]){
+    let t=now;
+    const g=gate({trustedClockUnix:()=>t,verified:()=>{
+      t+=change.clockShift;
+      return change.receipt();
+    }});
+    await noGo(g,request(),change.expected);
+    assert.equal(g.cryptoCalls,1);
+    assert.equal(g.db.calls.length,0);
+  }
+});
+
+test('OIDC token expires or trusted clock rewinds while JWKS network verification is awaiting',async()=>{
+  for(const delta of [-1,2,91]){
+    let t=now;
+    const g=gate({
+      trustedClockUnix:()=>t,
+      oidcFetcher:async url=>{
+        const out=await fetcher(url);
+        t+=delta;
+        return out;
+      }
+    });
+    const bearer=delta===2?jwt({exp:now+1}):jwt();
+    await noGo(g,request(bearer),delta<0?
+      'ZEPHYR_V3_H2_NO_GO_TRUSTED_CLOCK_UNCERTAIN':
+      'ZEPHYR_V3_H2_NO_GO_STALE_GITHUB_B_OIDC');
+    assert.equal(g.cryptoCalls,0);
+    assert.equal(g.db.calls.length,0);
+  }
 });
 
 test('public controller has no H2 claim route even with genuine authorization',async()=>{
