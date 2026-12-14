@@ -97,15 +97,15 @@ func decodeOfflineTwoScopeH2Review(
 	source.PinnedGHKeyHash = sourceRequester
 	deployment.PinnedGHKeyHash = deployRequester
 	return source, deployment, twoScopeH2DeploymentValues{
-		Protocol: twoScopeH2DeploymentProtocol,
+		Protocol:  twoScopeH2DeploymentProtocol,
 		SourceSHA: source.SHA, SourceRun: source.Run, SourceAttempt: source.Attempt,
 		DeploymentSHA: deployment.SHA, DeploymentRun: deployment.Run,
-		DeploymentAttempt: deployment.Attempt,
+		DeploymentAttempt:            deployment.Attempt,
 		SourceOperatorEnvelopeSHA256: sourceEnvelope,
-		SourceOriginalPacketSHA256: sourcePacket,
-		OperatorAuthoritySHA256: operator,
-		DeploymentRequesterSHA256: deployRequester,
-		ValidFromUnix: approved.ValidFromUnix, ValidUntilUnix: approved.ValidUntilUnix,
+		SourceOriginalPacketSHA256:   sourcePacket,
+		OperatorAuthoritySHA256:      operator,
+		DeploymentRequesterSHA256:    deployRequester,
+		ValidFromUnix:                approved.ValidFromUnix, ValidUntilUnix: approved.ValidUntilUnix,
 	}, nil
 }
 
