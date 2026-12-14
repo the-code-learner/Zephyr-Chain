@@ -370,6 +370,26 @@ func runExecutedH2(mode string, c challenge, slot int, dir, candidate, qcPath, o
 				H2Prevotes: pWires, H2PrevoteQC: polka,
 				H2Precommits: cWires, H2PrecommitQC: commitQC, H2PolkaWitnesses: wires,
 			}
+			// Run the same independent public verifier a future separately
+			// pinned Fly receiver will use. This runner's H0 pins remain
+			// synthetic; re-verification does NOT make them independent.
+			independent, err := pqwire.VerifyPinnedOriginalGHRunnerExecutedTwoHeight(
+				pqwire.GHRunnerExecutedTwoHeightBundle{
+					H1: m.H1, H2: p,
+					H2Prevotes: pWires, H2PrevoteQC: polka,
+					H2Precommits: cWires, H2PrecommitQC: commitQC,
+					H2PolkaWitnesses: wires,
+				},
+				m.H1.Candidate.Parent, m.H1.Candidate.ParentStateRoot,
+				h1.ExecutedBlockHash, h1.ExecutedStateRoot, target, h1.ExecutedStateRoot,
+				c.Commit, c.RunID, c.Attempt,
+			)
+			if err != nil || independent.H2BlockHash != target ||
+				independent.H2StateRoot != h1.ExecutedStateRoot ||
+				independent.H2PrevoteQCSHA256 != sha256.Sum256(polka) ||
+				independent.H2PrecommitQCSHA256 != sha256.Sum256(commitQC) {
+				return refuse("source-independent original H1/H2 ML-DSA verifier rejected original signed evidence")
+			}
 			if writeJSON(output, report) != nil {
 				return 2
 			}
