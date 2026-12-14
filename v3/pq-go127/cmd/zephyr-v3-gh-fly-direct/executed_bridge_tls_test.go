@@ -24,6 +24,12 @@ import (
 // fixture tests *only* the original Fly Go inner-TLS executed packet reader.
 func testExecutedFlyOriginalH1(t *testing.T, s scope) (pqwire.GHRunnerExecutedPhaseBundle, pqwire.ExperimentalCheckpoint, [32]byte, [32]byte) {
 	t.Helper()
+	b, parent, start, tip, _ := testExecutedFlyOriginalH1WithKeys(t, s)
+	return b, parent, start, tip
+}
+
+func testExecutedFlyOriginalH1WithKeys(t *testing.T, s scope) (pqwire.GHRunnerExecutedPhaseBundle, pqwire.ExperimentalCheckpoint, [32]byte, [32]byte, []*mldsa.PrivateKey) {
+	t.Helper()
 	network := testOriginalRunnerDigest("zephyr/v3/ci/gh-runner-network/1", s, "")
 	keys := make([]*mldsa.PrivateKey, 4)
 	roster := make([]pqwire.Validator, 4)
@@ -167,7 +173,7 @@ func testExecutedFlyOriginalH1(t *testing.T, s scope) (pqwire.GHRunnerExecutedPh
 	); err != nil {
 		t.Fatalf("valid real executed packet not verified: %v", err)
 	}
-	return b, parent, initial, state
+	return b, parent, initial, state, keys
 }
 
 func TestV3GHFlyExecutedH1RequiresRemoteOperatorPinsBeforeInnerTLS(t *testing.T) {

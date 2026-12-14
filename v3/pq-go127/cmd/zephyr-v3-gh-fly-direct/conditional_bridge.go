@@ -22,14 +22,19 @@ import (
 const maxOriginalTransportProofBytes = 100000
 
 type originalBridgeProof struct {
-	prevoteSHA   [32]byte
-	precommitSHA [32]byte
-	rosterRoot   [32]byte
-	binding      [32]byte
-	conditional  bool
-	executed     bool
-	executedHash [32]byte
-	executedRoot [32]byte
+	prevoteSHA     [32]byte
+	precommitSHA   [32]byte
+	rosterRoot     [32]byte
+	binding        [32]byte
+	conditional    bool
+	executed       bool
+	executedHash   [32]byte
+	executedRoot   [32]byte
+	executedH2     bool
+	h2Hash         [32]byte
+	h2Root         [32]byte
+	h2PrevoteSHA   [32]byte
+	h2PrecommitSHA [32]byte
 }
 
 func (p originalBridgeProof) bindingBytes() []byte {

@@ -72,6 +72,9 @@ jobs:
         run: |
           go test -race -count=2 ./cmd/zephyr-v3-gh-fly-direct -timeout=4m
           go build ./cmd/zephyr-v3-gh-fly-direct
+      - name: Four original ML-DSA-65 keys execute H1-H2 on real inner hybrid TLS; refuse two-of-four, downgrade, unpinned state
+        working-directory: v3/pq-go127
+        run: go test -race -v -count=2 ./cmd/zephyr-v3-gh-fly-direct -run '^TestV3GHFlyExecutedH1H2' -timeout=5m
       - name: New Go1.27 source fully gofmt-canonical
         working-directory: v3/pq-go127
         run: test -z "$(gofmt -l cmd/zephyr-v3-gh-fly-direct/*.go)"
