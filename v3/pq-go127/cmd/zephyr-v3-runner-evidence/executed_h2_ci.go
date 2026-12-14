@@ -375,7 +375,7 @@ func runExecutedH2(mode string, c challenge, slot int, dir, candidate, qcPath, o
 			// synthetic; re-verification does NOT make them independent.
 			independent, err := pqwire.VerifyPinnedOriginalGHRunnerExecutedTwoHeight(
 				pqwire.GHRunnerExecutedTwoHeightBundle{
-					H1: m.H1, H2: p,
+					H1: m.H1, H2: m.H2.Candidate,
 					H2Prevotes: pWires, H2PrevoteQC: polka,
 					H2Precommits: cWires, H2PrecommitQC: commitQC,
 					H2PolkaWitnesses: wires,
