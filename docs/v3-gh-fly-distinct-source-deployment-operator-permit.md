@@ -163,3 +163,56 @@ go test -race -count=2 ./cmd/zephyr-v3-gh-fly-direct \
 This does not provision operator trust, prove an independent genesis, run
 physical GH↔Fly BFT, ensure nonrollbackable global signing custody or
 resolve production PQ WebPKI. `#298`/`#327`/`#290`/`#42` remain NO-GO.
+
+## 14 December 2026 — isolated D1 one-use claim SQL (NOT DEPLOYED)
+
+`ci/cloudflare/zephyr-v3-h2-deployment-permit-claims.sql` now
+specifies the prospective **separate Zephyr-only** D1 claim table:
+one permanently unique public canonical permit SHA-256, one independently
+pinned source A SHA/run/attempt plus requester digest, and one later
+deployment B SHA/run/attempt/requester digest, authenticated operator
+fingerprint, exact source enrollment/packet digests and approval
+lifetime. Unique B-run identity prevents obtaining a second signed
+permit for the same deployment runner session. Normal SQL UPDATE/DELETE
+are refused by dedicated triggers. Column CHECKs reject malformed hashes,
+missing/leading-zero run identities, reused GH requester/operator
+identities, cross-code SHA, same source/deployment run, expired/future
+claims and approval lifetimes exceeding 20 minutes.
+
+A future **trusted provider-administration** integration may run ONE
+single SQL `INSERT ... ON CONFLICT DO NOTHING` after authenticating
+the exact GitHub B-run OIDC identity, separately pinned operator public
+key and the full FIPS204 Go verifier's B signed deployment permit.
+It MUST accept exactly `meta.changes===1` from the D1 write as
+exclusive first use, reject `changes===0`, error, timeout or unknown
+outcome as NO-GO, and never retry a Fly API create for an ambiguous
+claim. The canonical permit digest must be computed from the actual
+verified public permit bytes, not a requester-declared digest. The
+controller cannot trust a caller-provided `cryptography_verified`
+boolean or hash; the cross-process attestation and GH B OIDC policy
+are still **unimplemented P0 blockers**. A claim is not permission
+to start a Machine; all provider-specific safe runtime gates remain.
+
+This SQL file is **source-only**: it has not been applied to any live
+Cloudflare D1, and no new Worker HTTP route, Fly IP/Machine or database
+binding was added. Never apply the schema to shared
+Postmaster/CORTEX/JOBS_DB. It belongs solely to the isolated Zephyr
+`FLY_V3_DB` after separate review. Database restoration by a
+privileged account can roll back any such record despite the immutable
+SQL triggers: external antirollback governance and signer custody are
+still unresolved. A successfully consumed B permit stays consumed
+even if Fly launch subsequently fails; cleanup must be proven and a
+**new independently reviewed B-run** is needed for another launch.
+
+Offline contract tests run actual SQLite in file-backed WAL mode,
+including 8 independent racing connections, replay after reopening,
+different second permit to same B-run, invalid trust/expiry/hash
+fields, and forbidden update/delete. It is not a D1 network
+integration test and does not prove remote CAS durability:
+
+```bash
+python3 -m unittest -v ci/cloudflare/test_zephyr_v3_h2_permit_claims.py
+```
+
+Actual cross-provider GH↔Fly executed H1/H2, independently controlled
+genesis/custody and production PQ WebPKI are **still NO-GO**.
