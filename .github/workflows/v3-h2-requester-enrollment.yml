@@ -1,0 +1,44 @@
+name: V3 H2 requester identity and proof of possession (NO Fly)
+
+on:
+  pull_request:
+    paths:
+      - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*.mjs'
+      - '.github/workflows/v3-h2-requester-enrollment.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*.mjs'
+      - '.github/workflows/v3-h2-requester-enrollment.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  adversarial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.2'
+      - run: node --test ci/cloudflare/zephyr-v3-h2-requester-enrollment.test.mjs
+  real-lab:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.2'
+      - name: Real GitHub-issued lab-audience OIDC and native ML-DSA possession (no external provider)
+        run: node ci/cloudflare/zephyr-v3-h2-requester-enrollment-live.mjs

@@ -1,0 +1,36 @@
+# Zephyr V3 — B requester key possession bound to GitHub OIDC
+
+**2026-12-14 — research only, no Fly launch, MAINNET NO-GO**
+
+A valid GitHub OIDC JWT proves an execution identity, not possession of
+the separately pinned ML-DSA requester key. The source-only enrollment
+verifier requires the provider's expected exact source SHA, B run/attempt
+and a fresh 32-byte challenge. The expected scope must not be copied from
+the request. Its custom audience is
+`zephyr-v3-h2-b-key-v1:<SHA256(raw public key)>:<challenge>`.
+The requester signs a fixed-order JSON array using pure ML-DSA-65:
+protocol, SHA, run, attempt, challenge, public key SHA256 and SHA256 of
+the exact compact JWT. The token digest binds the proof to that specific
+JWT, not merely an equivalent set of claims. Only the public key and
+signature are carried in the proof. The provider checks exact GitHub
+issuer, audience, repository/owner IDs, workflow ref/SHA, main dispatch,
+hosted-runner identity, subject, run/attempt and time, authenticates the
+RSA JWT against GitHub JWKS, and verifies the native ML-DSA-65 signature.
+It rechecks expiry and clock rollback after each asynchronous stage.
+
+A valid result is a **candidate public fingerprint**, not an enrollment,
+one-use reservation or authorization. The provider must issue and
+atomically consume a fresh challenge and independently approve the pin
+before accepting an operator permit. The existing Fly controller audience
+is not accepted; this module is not imported by the live Worker.
+
+The separate same-repository PR lab uses a distinct audience
+`zephyr-v3-h2-b-key-lab-v1:`, dedicated workflow, PR merge ref, and
+PR subject. The lab tests actual GitHub-issued OIDC and native ML-DSA-65
+using a disposable in-memory key, with no external provider or token
+artifact. The protected-main verifier rejects all lab identities. Tests
+also use synthetic RS256 JWTs and genuine ML-DSA signatures to reject
+foreign runs, key/challenge substitutions, signature tampering, clock
+rollback and expiry. No permanent verifier, D1 mutation, Fly credential
+or independent operator custody is asserted. The Go runner-local key
+issuance and live B ceremony still need to consume this proof contract.
