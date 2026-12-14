@@ -38,6 +38,11 @@ on:
         required: true
         default: false
         type: boolean
+      prepare_executed_h2_source_only:
+        description: 'Run SIX original GH VMs and export executed H1-H2 signed public proof in the SAME GitHub run; NEVER launch Fly'
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -55,6 +60,18 @@ jobs:
     env:
       GOTOOLCHAIN: local
     steps:
+      - name: Deny mixed executed-H2 same-run source preparation and billable Fly launch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REQUEST_FLY: ${{ inputs.launch_fly }}
+          PREPARE_EXECUTED_H2: ${{ inputs.prepare_executed_h2_source_only }}
+          CONDITIONAL_TWO_PHASE: ${{ inputs.conditional_two_phase }}
+        run: |
+          if [ "$PREPARE_EXECUTED_H2" = true ] &&
+             { [ "$REQUEST_FLY" = true ] || [ "$CONDITIONAL_TWO_PHASE" = true ]; }; then
+            echo 'NO-GO: executed H1-H2 source-only six-VM stage cannot be combined with any Fly launch or previous conditional mode'
+            exit 1
+          fi
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -97,7 +114,7 @@ jobs:
 
   original-gh-prevote-signers:
     name: Original GH-hosted Linux VM ${{ matrix.slot }} emits a real ML-DSA PREVOTE
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.conditional_two_phase != true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.conditional_two_phase != true
     needs: security-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -147,7 +164,7 @@ jobs:
 
   original-gh-polka-coordinator:
     name: Fifth GH VM verifies original four signed boot IDs and builds 3/4 ZPC3 QC
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.conditional_two_phase != true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.conditional_two_phase != true
     needs: [security-preflight, original-gh-prevote-signers]
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -189,7 +206,7 @@ jobs:
 
   conditional-original-validators:
     name: Original GitHub VM ${{ matrix.slot }} PREVOTE then conditional PRECOMMIT
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.conditional_two_phase == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.conditional_two_phase == true
     needs: security-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -292,7 +309,7 @@ jobs:
 
   conditional-polka-coordinator:
     name: Fifth GH VM waits for 4 source-bound PREVOTEs and publishes genuine 3-of-4 ZPC3
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.conditional_two_phase == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.conditional_two_phase == true
     needs: security-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -364,7 +381,7 @@ jobs:
 
   conditional-sixth-verifier:
     name: Sixth GH VM checks authentic original-key conditional PRECOMMIT and 3-of-4 QC
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.conditional_two_phase == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.conditional_two_phase == true
     needs: [conditional-original-validators, conditional-polka-coordinator]
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -438,6 +455,7 @@ jobs:
     if: >-
       ${{ always() && github.event_name == 'workflow_dispatch' &&
         github.ref == 'refs/heads/main' && inputs.launch_fly == true &&
+        inputs.prepare_executed_h2_source_only != true &&
         needs['security-preflight'].result == 'success' &&
         ((inputs.conditional_two_phase == true &&
           needs['conditional-original-validators'].result == 'success' &&
