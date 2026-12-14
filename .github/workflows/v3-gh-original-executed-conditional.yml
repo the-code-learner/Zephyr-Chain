@@ -13,13 +13,16 @@ on:
       - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
       - '.github/workflows/v3-gh-original-executed-conditional.yml'
   workflow_dispatch:
+  # Source-only reusable six-GitHub-VM stage for the GH-Fly coordinator.
+  # All signer identities, source and run remain in the SAME caller run.
+  workflow_call:
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: v3-original-executed-h1-h2-${{ github.ref }}
+  group: v3-original-executed-h1-h2-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
