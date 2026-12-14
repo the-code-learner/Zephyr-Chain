@@ -112,6 +112,41 @@ TLS downgrade, missing WebPKI, wrong ALPN, synthetic failed source and
 counterfeit relay response. The actual CI six-job run is required
 before claiming this works across real WAN.
 
+## Bounded read-only GET edge recovery — 14 December 2026
+
+A real highly concurrent PR CI run
+[#49321883944](https://github.com/the-code-learner/Zephyr-Chain/actions/runs/49321883944)
+failed its fifth coordinator after a series of correct authenticated-GET
+404/PENDING responses followed by a transport/response refusal while
+other original Linux signer jobs were still running or queued.
+Read-only inspection of **only the dedicated Zephyr V3 D1 database**
+confirmed that all four source-run PREVOTE slots eventually existed,
+but the coordinator never published the signed polka. This is a
+**failed availability test**, not a proven consensus or key compromise;
+the exact source of the rejected response was not established.
+
+To avoid failing an entire bounded source-only experiment on a single
+recoverable edge condition, the Go courier now makes a strict
+distinction between:
+
+- **Authenticated GET with no slot**: verified TLS1.3/X25519MLKEM768
+  and HTTP 404 JSON yields the ordinary pending/exit-3 response.
+- **Read-only transient GET**: a *network timeout*, or **429/502/503/504
+  returned through verified hybrid TLS**, returns a distinct exit 5.
+  No receipt is accepted or stored. The shell poll allows at most **two
+  consecutive** such recoverable failures, then stops with a hard error;
+  overall polling remains bounded at 145 iterations.
+- **Everything else**: wrong TLS group, invalid/absent WebPKI,
+  wrong ALPN, identity or signed receipt, malformed body, 401/403,
+  unexpected status, private-key path, or uncertain **POST** fails
+  immediately. The exact immutable D1 409 negative test remains
+  mandatory and cannot be changed into a success/retry.
+
+At no point does a temporary response authorize a PREVOTE,
+PRECOMMIT, self-rostered genesis, BFT finality, key custody or mainnet.
+Actual fresh live GH→Cloudflare CI must pass before this recovery
+behavior is considered a successful WAN integration.
+
 ## Non-GO boundary
 
 **GH VM ↔ Cloudflare** negotiated TLS KEM is hybrid, but workers.dev

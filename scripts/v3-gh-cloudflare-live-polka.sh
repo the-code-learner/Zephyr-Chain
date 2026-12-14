@@ -58,7 +58,7 @@ publish() {
     "${common[@]}" -in "$file"
 }
 poll() {
-  local phase="$1" slot="$2" file count status
+  local phase="$1" slot="$2" file count status transient_get_failures=0
   file="$(phase_file "$phase" "$slot")"
   [[ ! -e "$file" && ! -L "$file" ]] || {
     echo 'refused: already-present downloaded source evidence' >&2
@@ -73,10 +73,27 @@ poll() {
       test -s "$file"
       return 0
     fi
+    if [[ "$status" == 5 ]]; then
+      # The courier emits exit 5 ONLY on an exact-run READ-ONLY GET
+      # that timed out on the network, or a 429/502/503/504 response
+      # received over verified TLS1.3/X25519MLKEM768. It has NOT
+      # authenticated, parsed or accepted a public vote. Two consecutive
+      # failures are tolerable; a third fails closed. Unsafe TLS,
+      # signature, source, role or POST failures never enter this branch.
+      transient_get_failures=$((transient_get_failures + 1))
+      if (( transient_get_failures > 2 )); then
+        echo 'refused: repeated authenticated GET edge outages, no ML-DSA phase accepted' >&2
+        return 1
+      fi
+      echo "V3 source-only verified-hybrid GET edge retry $transient_get_failures/2; no phase accepted" >&2
+      sleep 3
+      continue
+    fi
     if [[ "$status" != 3 ]]; then
       echo 'refused: Cloudflare source-only relay returned anything except pending or verified data' >&2
       return 1
     fi
+    transient_get_failures=0
     sleep 3
   done
   echo 'refused: timed out waiting for real remote public QC/phase' >&2

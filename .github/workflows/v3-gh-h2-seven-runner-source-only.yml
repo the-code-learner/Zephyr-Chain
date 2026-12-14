@@ -1,0 +1,118 @@
+name: V3 seven original GitHub VMs cryptographically replay H1-H2 (NO Fly)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v3-gh-h2-seven-runner-source-only.yml'
+      - '.github/workflows/v3-gh-original-executed-conditional.yml'
+      - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
+      - 'v3/pq-go127/pqwire/gh_runner_executed_phase.go'
+      - 'v3/pq-go127/pqwire/gh_runner_executed_two_height.go'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v3-gh-h2-seven-runner-source-only.yml'
+      - '.github/workflows/v3-gh-original-executed-conditional.yml'
+      - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
+      - 'v3/pq-go127/pqwire/gh_runner_executed_phase.go'
+      - 'v3/pq-go127/pqwire/gh_runner_executed_two_height.go'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: v3-seven-original-source-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-only-admission:
+    name: Refuse wrong repo, checkout or billable provider credentials (NO Fly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require this repository and exact immutable GitHub source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == 'the-code-learner/Zephyr-Chain' ]]
+          [[ "$GITHUB_EVENT_NAME" == 'pull_request' ||
+             "$GITHUB_EVENT_NAME" == 'push' ||
+             "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]+$ ]]
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          echo 'Only original GitHub Actions public artifacts; no Fly, Cloudflare or external peer authority.'
+
+  six-original-executed-h1-h2-vms:
+    name: Reuse six GH VMs with original per-run ML-DSA H1-H2 validators
+    needs: source-only-admission
+    uses: ./.github/workflows/v3-gh-original-executed-conditional.yml
+    permissions:
+      contents: read
+      actions: read
+
+  seventh-cryptographic-verifier:
+    name: Seventh GH VM independently reexecutes signed wallet and both original H1/H2 3-of-4 ML-DSA QCs
+    needs: [source-only-admission, six-original-executed-h1-h2-vms]
+    if: ${{ always() && needs['source-only-admission'].result == 'success' && needs['six-original-executed-h1-h2-vms'].result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: v3-original-four-GH-executed-H1-H2-same-key-public-proof
+          path: public
+      - name: Independently reverify actual original ML-DSA H1-H2 signed proofs and wallet before emitting success
+        working-directory: v3/pq-go127
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == 'the-code-learner/Zephyr-Chain' ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          test -s "$GITHUB_WORKSPACE/public/original-gh-fly-executed-h1-h2-public-bundle.json"
+          mkdir -p "$GITHUB_WORKSPACE/report"
+          go run ./cmd/zephyr-v3-runner-evidence exec-h2-verify-gh-fly-public \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -candidate "$GITHUB_WORKSPACE/public/original-gh-fly-executed-h1-h2-public-bundle.json" \
+            -out "$GITHUB_WORKSPACE/report/seventh-original-h1-h2-public-source-proof.json"
+          jq -e --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" '
+              .commit_sha == $sha and .github_run_id == $run and
+              .github_attempt == $attempt and
+              .original_four_key_two_height_qc_verified == true and
+              .original_h1_signed_transfer_reexecuted == true and
+              .original_h2_empty_state_chain_verified == true and
+              .github_artifact_relay_only == true and
+              .independent_genesis_trust_verified == false and
+              .independent_provider_operators_verified == false and
+              .direct_peer_hybrid_tls_verified == false and
+              .executed_bft_finality_verified == false and
+              .mainnet_authorized == false
+            ' "$GITHUB_WORKSPACE/report/seventh-original-h1-h2-public-source-proof.json" >/dev/null
+          echo 'PASS: source-lab original GH H1/H2 re-executed with real ML-DSA signatures.'
+          echo 'NO direct consensus peers, independent public genesis, antirollback signer custody, Fly spending or mainnet GO.'
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v3-original-gh-seven-vm-cryptographic-source-only-result
+          path: report/seventh-original-h1-h2-public-source-proof.json
+          retention-days: 7
+          if-no-files-found: error

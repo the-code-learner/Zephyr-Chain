@@ -513,6 +513,42 @@ jobs:
           sha256sum -- "$packet"
           echo 'PUBLIC original-source H1-H2 packet is not independently governed H0/H1/H2 trust.'
           echo 'NO Fly created. Future signed administrator enrollment and physical cross-provider run still required.'
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Seventh GH VM verifies real original H1/H2 FIPS204 signatures, signed wallet execution, proposer, and both 3-of-4 phase QCs
+        working-directory: v3/pq-go127
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/report"
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          go run ./cmd/zephyr-v3-runner-evidence exec-h2-verify-gh-fly-public \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -candidate "$GITHUB_WORKSPACE/public/original-gh-fly-executed-h1-h2-public-bundle.json" \
+            -out "$GITHUB_WORKSPACE/report/seventh-original-h1-h2-public-source-proof.json"
+          jq -e --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" '
+              .commit_sha == $sha and .github_run_id == $run and
+              .github_attempt == $attempt and
+              .original_four_key_two_height_qc_verified == true and
+              .original_h1_signed_transfer_reexecuted == true and
+              .original_h2_empty_state_chain_verified == true and
+              .github_artifact_relay_only == true and
+              .independent_genesis_trust_verified == false and
+              .independent_provider_operators_verified == false and
+              .direct_peer_hybrid_tls_verified == false and
+              .executed_bft_finality_verified == false and
+              .mainnet_authorized == false
+            ' "$GITHUB_WORKSPACE/report/seventh-original-h1-h2-public-source-proof.json" >/dev/null
+      - uses: actions/upload-artifact@v6
+        with:
+          name: v3-gh-fly-seventh-cryptographic-h1-h2-source-proof
+          path: report/seventh-original-h1-h2-public-source-proof.json
+          retention-days: 7
+          if-no-files-found: error
 
   actual-direct-GH-fly:
     name: Real GH Linux VM -> Fly shared IPv4 outer TLS -> original Fly Go inner hybrid TLS bilateral ML-DSA; deletes app
