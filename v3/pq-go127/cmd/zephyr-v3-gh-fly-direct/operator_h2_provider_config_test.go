@@ -121,6 +121,15 @@ func TestV3GHFlyProviderResearchH2ModeNeverActivatedByLegacyServe(t *testing.T) 
 		t.Fatalf("research-only H2 server enabled without explicit experiment flag: %d", code)
 	}
 	t.Setenv("ZEPHYR_V3_DIRECT_H2_EXPERIMENT_ONLY", "1")
+	// With the former H2 opt-in present, refuse BEFORE TLS/certificate
+	// parsing: source-run-only operator pins cannot authorize a different
+	// deployment run B or replace a durable provider-side one-use claim.
+	errOut.Reset()
+	out.Reset()
+	if code := run(append([]string{"-mode=serve-executed-h2"}, args...), &out, &errOut); code != 2 ||
+		!strings.Contains(errOut.String(), "durable one-use CAS") || out.Len() != 0 {
+		t.Fatalf("legacy H2 listener bypassed dual-run fail-closed deployment gate: exit=%d err=%q", code, errOut.String())
+	}
 	if code := run(append([]string{"-mode=serve-executed-h2"}, args...), &out, &errOut); code == 0 {
 		t.Fatal("research H2 Fly server opened without any authenticated OIDC-provisioned GH certificate")
 	}
