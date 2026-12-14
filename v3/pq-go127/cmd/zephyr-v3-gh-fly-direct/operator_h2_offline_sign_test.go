@@ -44,6 +44,16 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 	}
 	t.Setenv("GITHUB_ACTIONS", "")
 	t.Setenv("CI", "")
+	if got, e := offlineOperatorH2Values(s, rawApproval); e != nil ||
+		got.H1BlockHash != approved.ExecutedTipBlockHash {
+		t.Fatalf("offline reviewed approval decode, before signing, rejected: %v", e)
+	}
+	if _, e := readOfflineOwnerFile(approvalPath, 4096); e != nil {
+		t.Fatalf("offline reviewed approval owner-only file rejected: %v", e)
+	}
+	if _, e := readOfflineOwnerFile(keyPath, 4096); e != nil {
+		t.Fatalf("offline independent key owner-only file rejected: %v", e)
+	}
 	args := []string{
 		"-mode=offline-operator-sign-h2", "-sha=" + s.SHA,
 		"-run=" + s.Run, "-attempt=" + s.Attempt,
