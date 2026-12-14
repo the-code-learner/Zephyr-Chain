@@ -14,6 +14,9 @@ const source=Object.freeze({
   sourceRequesterSHA256:'2'.repeat(64),operatorAuthoritySHA256:'4'.repeat(64)
 });
 const bRun='67890';
+// Independently reviewed B-requester fingerprint belongs to trusted
+// provider configuration, never the received signed/public receipt.
+const pinnedBRequester='3'.repeat(64);
 const keys=generateKeyPairSync('rsa',{modulusLength:2048});
 const pub=keys.publicKey.export({format:'jwk'});
 const jwtKey={...pub,kid:'h2-research-oidc-kid',use:'sig',alg:'RS256'};
@@ -79,10 +82,12 @@ function fakeD1({unknown=false,throwError=false}={}){
   };
 }
 function gate({db=fakeD1(),verified=()=>genuineReceipt(),pinned=source,
-  trustedClockUnix=()=>now,oidcFetcher=fetcher}={}){
+  pinnedB=pinnedBRequester,trustedClockUnix=()=>now,oidcFetcher=fetcher}={}){
   let cryptoCalls=0;
   const claim=createResearchOnlyH2ClaimGate({
-    db,independentlyPinnedSource:pinned,oidcFetcher,trustedClockUnix,
+    db,independentlyPinnedSource:pinned,
+    independentlyPinnedDeploymentRequesterSHA256:pinnedB,
+    oidcFetcher,trustedClockUnix,
     verifyGoFIPS204:async args=>{
       cryptoCalls++;
       return verified(args);
@@ -156,6 +161,7 @@ test('Go verifier must actually return exact structured receipt; no caller verif
     ['source operator substitution',()=>genuineReceipt({operatorAuthoritySHA256:'f'.repeat(64)})],
     ['source requester substitution',()=>genuineReceipt({sourceRequesterSHA256:'f'.repeat(64)})],
     ['deployment requester collision with operator',()=>genuineReceipt({deploymentRequesterSHA256:'4'.repeat(64)})],
+    ['different valid deployment B requester',()=>genuineReceipt({deploymentRequesterSHA256:'7'.repeat(64)})],
     ['deployment requester collision with A',()=>genuineReceipt({deploymentRequesterSHA256:'2'.repeat(64)})],
     ['invalid permit digest',()=>genuineReceipt({permitSHA256:'X'.repeat(64)})],
     ['too long permit',()=>genuineReceipt({validUntilUnix:now+1201})],
@@ -186,6 +192,41 @@ test('source authority and run A MUST originate from independent configuration, 
     assert.throws(()=>gate({pinned}),
       /ZEPHYR_V3_H2_NO_INDEPENDENT_VERIFIER_OR_SOURCE_TRUST/);
   }
+});
+
+
+test('B requester ML-DSA pin MUST be preconfigured independently, not inferred from public receipt',async()=>{
+  for(const invalid of [
+    '',undefined,'0'.repeat(64),'A'.repeat(64),
+    source.sourceRequesterSHA256,source.operatorAuthoritySHA256
+  ]){
+    assert.throws(()=>gate({pinnedB:invalid}),
+      /ZEPHYR_V3_H2_NO_INDEPENDENT_VERIFIER_OR_SOURCE_TRUST/);
+  }
+  const realB='7'.repeat(64);
+  const g=gate({pinnedB:realB,verified:()=>genuineReceipt({
+    deploymentRequesterSHA256:realB
+  })});
+  const result=await noGo(g,request(),
+    'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
+  assert.equal(result.fly_launch_authorized,false);
+  assert.equal(g.db.calls[0][8],realB);
+  const pinned=gate({pinnedB:realB});
+  await noGo(pinned,request(jwt(),{
+    deploymentRequesterSHA256:pinnedBRequester,
+    independentlyPinnedDeploymentRequesterSHA256:pinnedBRequester
+  }),'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
+  assert.equal(pinned.db.calls.length,0);
+  // Even a syntactically valid public "approved B key" is no substitute
+  // for the previously pinned value configured outside the request.
+  let sawPin=false;
+  const provider=gate({verified:({independentlyPinnedDeploymentRequesterSHA256})=>{
+    sawPin=independentlyPinnedDeploymentRequesterSHA256===pinnedBRequester;
+    return genuineReceipt();
+  }});
+  await noGo(provider,request(jwt(),{pretendPinnedB:'f'.repeat(64)}),
+    'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
+  assert.equal(sawPin,true);
 });
 
 test('D1 unknown, returned 0 and exception fail closed without retry or Fly launch',async()=>{
@@ -265,7 +306,9 @@ test('trusted clock failures, rollback and hostile post-verification time jumps 
     assert.equal(g.db.calls.length,0);
   }
   assert.throws(()=>createResearchOnlyH2ClaimGate({
-    db:fakeD1(),independentlyPinnedSource:source,verifyGoFIPS204:()=>genuineReceipt(),
+    db:fakeD1(),independentlyPinnedSource:source,
+    independentlyPinnedDeploymentRequesterSHA256:pinnedBRequester,
+    verifyGoFIPS204:()=>genuineReceipt(),
     oidcFetcher:fetcher,trustedClockUnix:now
   }),/ZEPHYR_V3_H2_NO_INDEPENDENT_VERIFIER_OR_SOURCE_TRUST/);
 });
