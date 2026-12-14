@@ -94,19 +94,19 @@ func reverifySourceOnlyOriginalGHFlyH1H2(
 	digest := sha256.Sum256(raw)
 	return seventhOriginalGHSourceReport{
 		Protocol: "zephyr/v3/original-gh-seven-vm-source-only-cryptographic-replay/1",
-		Commit: c.Commit, RunID: c.RunID, Attempt: c.Attempt,
-		PublicPacketSHA256: hex.EncodeToString(digest[:]),
-		H1ExecutedBlockSHA256: hex.EncodeToString(result.H1.ExecutedBlockHash[:]),
-		H2ExecutedBlockSHA256: hex.EncodeToString(result.H2BlockHash[:]),
-		H2ExecutedStateRoot: hex.EncodeToString(result.H2StateRoot[:]),
-		H1PrevoteQCSHA256: hex.EncodeToString(result.H1.PrevoteQCSHA256[:]),
-		H1PrecommitQCSHA256: hex.EncodeToString(result.H1.PrecommitQCSHA256[:]),
-		H2PrevoteQCSHA256: hex.EncodeToString(result.H2PrevoteQCSHA256[:]),
-		H2PrecommitQCSHA256: hex.EncodeToString(result.H2PrecommitQCSHA256[:]),
+		Commit:   c.Commit, RunID: c.RunID, Attempt: c.Attempt,
+		PublicPacketSHA256:                 hex.EncodeToString(digest[:]),
+		H1ExecutedBlockSHA256:              hex.EncodeToString(result.H1.ExecutedBlockHash[:]),
+		H2ExecutedBlockSHA256:              hex.EncodeToString(result.H2BlockHash[:]),
+		H2ExecutedStateRoot:                hex.EncodeToString(result.H2StateRoot[:]),
+		H1PrevoteQCSHA256:                  hex.EncodeToString(result.H1.PrevoteQCSHA256[:]),
+		H1PrecommitQCSHA256:                hex.EncodeToString(result.H1.PrecommitQCSHA256[:]),
+		H2PrevoteQCSHA256:                  hex.EncodeToString(result.H2PrevoteQCSHA256[:]),
+		H2PrecommitQCSHA256:                hex.EncodeToString(result.H2PrecommitQCSHA256[:]),
 		OriginalFourKeyTwoHeightQCVerified: true,
 		OriginalH1SignedTransferReexecuted: true,
-		OriginalH2EmptyStateChainVerified: true,
-		GitHubArtifactRelayOnly: true,
+		OriginalH2EmptyStateChainVerified:  true,
+		GitHubArtifactRelayOnly:            true,
 	}, nil
 }
 
