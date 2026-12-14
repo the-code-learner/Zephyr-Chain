@@ -133,7 +133,12 @@ jobs:
           test ! -e "$ZEPHYR_V3_H2_GO_D1_RECEIPT_OUTPUT"
           (
             cd v3/pq-go127
-            go test -race -count=1 -run '^TestV3GHFlyTwoScopeIndependentOperatorOriginalH1H2SourceAndLaterDeployment      - name: New Go1.27 source fully gofmt-canonical
+            go test -race -count=1 -run TestV3GHFlyTwoScopeIndependentOperatorOriginalH1H2SourceAndLaterDeployment ./cmd/zephyr-v3-gh-fly-direct -timeout=4m
+          )
+          test -f "$ZEPHYR_V3_H2_GO_D1_RECEIPT_OUTPUT"
+          test "$(stat -c '%a' "$ZEPHYR_V3_H2_GO_D1_RECEIPT_OUTPUT")" = 600
+          node --test ci/cloudflare/zephyr-v3-h2-go-receipt-interop.test.mjs
+      - name: New Go1.27 source fully gofmt-canonical
         working-directory: v3/pq-go127
         run: test -z "$(gofmt -l cmd/zephyr-v3-gh-fly-direct/*.go)"
       - name: Shell source syntax and hard no-token/no-Cloudflare consensus policy
