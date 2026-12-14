@@ -122,7 +122,7 @@ func testOriginalExecutedH1H2TLSFixture(t *testing.T, s scope) (pqwire.GHRunnerE
 	}
 	s.RequireGHRunnerPolka = true
 	pins := operatorTwoHeightPinValues{
-		Protocol: twoHeightPinEnrollmentProtocol,
+		Protocol:  twoHeightPinEnrollmentProtocol,
 		SourceSHA: s.SHA, RunID: s.Run, Attempt: s.Attempt,
 		GHRequesterSHA256: s.PinnedGHKeyHash, H0: parent,
 		H0StateRoot: start, H1BlockHash: h1.Candidate.Proposal.Target,
