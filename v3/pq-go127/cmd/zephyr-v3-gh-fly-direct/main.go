@@ -648,11 +648,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if *mode == "offline-operator-sign-h2" {
-		if *addr != "" || *certFile != "" || *polkaFile != "" ||
+		if *addr != "" || *certFile != "" || *polkaFile == "" ||
 			*approvalFile == "" || *operatorKeyFile == "" || *out == "" {
 			return 2
 		}
-		fingerprint, err := signOfflineOperatorH2Approval(s, *approvalFile, *operatorKeyFile, *out)
+		fingerprint, err := signOfflineOperatorH2Approval(s, *approvalFile, *polkaFile, *operatorKeyFile, *out)
 		if err != nil {
 			fmt.Fprintln(stderr, "NO-GO: independently reviewed offline ML-DSA H0/H1/H2 approval refused")
 			return 2
