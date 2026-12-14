@@ -164,12 +164,16 @@ test('different Go B requester is never accepted just because its JSON is valid'
 });
 
 test('foreign signed B-run JWT cannot route genuine Go receipt into D1',async()=>{
-  for(const changed of [{run_id:'67891'},{run_attempt:'2'},
-    {sha:'b'.repeat(40)},{workflow_ref:
-      'the-code-learner/Zephyr-Chain/.github/workflows/v3-fly-machine-source.yml@refs/heads/main'}]){
+  for(const [changed,expected,invoked] of [
+    [{run_id:'67891'},'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT',1],
+    [{run_attempt:'2'},'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT',1],
+    [{sha:'b'.repeat(40)},'ZEPHYR_V3_H2_NO_GO_GITHUB_B_OIDC',0],
+    [{workflow_ref:'the-code-learner/Zephyr-Chain/.github/workflows/v3-fly-machine-source.yml@refs/heads/main'},
+      'ZEPHYR_V3_H2_NO_GO_GITHUB_B_OIDC',0]
+  ]){
     const g=localGate();
-    await noFly(g,signedOidc(changed),'ZEPHYR_V3_H2_NO_GO_GITHUB_B_OIDC');
-    assert.equal(g.goCallbacks,0);
+    await noFly(g,signedOidc(changed),expected);
+    assert.equal(g.goCallbacks,invoked);
     assert.equal(g.db.calls.length,0);
   }
 });
