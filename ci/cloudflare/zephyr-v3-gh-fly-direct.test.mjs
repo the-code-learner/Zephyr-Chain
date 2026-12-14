@@ -261,8 +261,19 @@ test('real original source-only Fly smoke is unchanged: no public TCP or env and
  assert.deepEqual(direct.config.init.exec.slice(0,3),['/usr/bin/timeout','480','/bin/sh']);
  assert.ok(direct.config.init.exec.join(' ').includes('go run ./cmd/zephyr-v3-sourceguard -root .'));
  assert.ok(direct.config.init.exec.join(' ').includes('test "$(git rev-parse HEAD)"'));
- assert.ok(direct.config.init.exec.join(' ').includes('go run ./cmd/zephyr-v3-gh-fly-direct -mode=serve'));
- assert.ok(!direct.config.init.exec.join(' ').includes('v2'));
+ const directCommand=direct.config.init.exec.join(' ');
+ // The current OIDC/Cloudflare/Fly deployment contract MUST NOT silently
+ // pick up the separately reviewed Go -mode=serve-executed-h2 entry.
+ // Changing this exact allowlist requires another explicit physical
+ // Fly trust-authority deployment review, never a routine code upgrade.
+ assert.ok(directCommand.includes('go run ./cmd/zephyr-v3-gh-fly-direct -mode=serve '));
+ assert.ok(!directCommand.includes('-mode=serve-executed-h2'));
+ assert.deepEqual(Object.keys(direct.config.env).sort(),[
+   'ZEPHYR_V3_DIRECT_ATTEMPT','ZEPHYR_V3_DIRECT_CERT_B64',
+   'ZEPHYR_V3_DIRECT_KEY_B64','ZEPHYR_V3_DIRECT_RUN_ID',
+   'ZEPHYR_V3_DIRECT_SOURCE_SHA'
+ ]);
+ assert.ok(!directCommand.includes('v2'));
  assert.throws(()=>directMachinePayload(sha,'987654321','1',cert,''));
  assert.throws(()=>directMachinePayload(sha,'987654321','1','invalid',privateKey));
 });
