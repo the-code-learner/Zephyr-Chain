@@ -49,7 +49,14 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 		t.Fatalf("offline reviewed approval decode, before signing, rejected: %v", e)
 	}
 	if _, e := readOfflineOwnerFile(approvalPath, 4096); e != nil {
-		t.Fatalf("offline reviewed approval owner-only file rejected: %v", e)
+		dirInfo, dirErr := os.Lstat(filepath.Dir(approvalPath))
+		fileInfo, fileErr := os.Lstat(approvalPath)
+		if dirErr != nil || fileErr != nil {
+			t.Fatalf("offline approval pathname or directory stat failed: dir=%v file=%v read=%v", dirErr, fileErr, e)
+		}
+		t.Fatalf("offline reviewed approval owner-only file rejected: %v; dir perm=%04o dir isDir=%v; file perm=%04o isRegular=%v size=%d rawSize=%d clean=%v abs=%v",
+			e, dirInfo.Mode().Perm(), dirInfo.IsDir(), fileInfo.Mode().Perm(), fileInfo.Mode().IsRegular(),
+			fileInfo.Size(), len(rawApproval), filepath.Clean(approvalPath) == approvalPath, filepath.IsAbs(approvalPath))
 	}
 	if _, e := readOfflineOwnerFile(keyPath, 4096); e != nil {
 		t.Fatalf("offline independent key owner-only file rejected: %v", e)
