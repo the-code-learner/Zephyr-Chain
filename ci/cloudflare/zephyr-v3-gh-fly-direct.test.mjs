@@ -585,3 +585,33 @@ test('consumed PR400 physical Fly source authorization is retired; future paid r
     'real two-phase Fly must depend on independent GH quorum verification');
   assert.match(workflow,/if: inputs\.conditional_two_phase == true[\s\S]*?name: v3-gh-live-original-key-conditional-two-phase-for-fly/);
 });
+
+test('six-original-GH-VM executed H1-H2 same-run public prestage is reusable, manual, nonbillable and mutually exclusive with Fly',()=>{
+ const paid=readFileSync('.github/workflows/v3-gh-fly-direct.yml','utf8');
+ const original=readFileSync('.github/workflows/v3-gh-original-executed-conditional.yml','utf8');
+ assert.match(original,/workflow_call:/);
+ assert.match(original,/v3-original-executed-h1-h2-\$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}/);
+ assert.match(paid,/prepare_executed_h2_source_only:\s*\n\s+description:.*NEVER launch Fly/);
+ assert.match(paid,/prepare_executed_h2_source_only:\s*\n[\s\S]*?default: false/);
+ assert.match(paid,/Deny mixed executed-H2 same-run source preparation and billable Fly launch/);
+ assert.match(paid,/\[ "\$PREPARE_EXECUTED_H2" = true \]/);
+ assert.match(paid,/\[ "\$REQUEST_FLY" = true \]/);
+ assert.match(paid,/\[ "\$CONDITIONAL_TWO_PHASE" = true \]/);
+ assert.equal((paid.match(/inputs\.launch_fly == true && inputs\.prepare_executed_h2_source_only != true && inputs\.conditional_two_phase/g)||[]).length,5,
+   'every original Fly source job must refuse concurrent six-runner executed H2 source preparation');
+ assert.match(paid,/inputs\.launch_fly == true &&\s*\n\s*inputs\.prepare_executed_h2_source_only != true &&/);
+ assert.match(paid,/original-executed-h2-source-six-vms:\s*\n/);
+ assert.match(paid,/uses: \.\/\.github\/workflows\/v3-gh-original-executed-conditional\.yml/);
+ assert.match(paid,/needs: \[security-preflight, original-executed-h2-source-six-vms\]/);
+ const section=paid.split('  original-executed-h2-source-six-vms:')[1]
+  ?.split('  actual-direct-GH-fly:')[0];
+ assert.ok(section,'missing bounded source-only job section');
+ assert.match(section,/inputs\.launch_fly != true/);
+ assert.match(section,/\.H1\.SourceSHA == \$sha/);
+ assert.match(section,/\.H1\.RunID == \$run/);
+ assert.match(section,/\.H1\.Attempt == \$attempt/);
+ assert.match(section,/\.H2Precommits\|length/);
+ assert.match(section,/original-gh-fly-executed-h1-h2-public-bundle\.json/);
+ assert.doesNotMatch(section,/id-token: write|v3-gh-fly-direct-controller\.sh|FLY_SHARED_INTERNAL|flyctl/);
+ assert.match(section,/NO Fly created/);
+});
