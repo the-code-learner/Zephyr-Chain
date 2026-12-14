@@ -1,0 +1,189 @@
+// SOURCE-ONLY same-GitHub-job public Go receipt <-> JS D1 contract probe.
+// The actual Go1.27 FIPS204 test signs/verifies independently generated keys
+// before writing this ephemeral PUBLIC JSON fixture. Consuming the file in
+// Node is NOT cross-process attestation and NEVER a Fly authorization.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
+import {readFileSync,statSync} from 'node:fs';
+import {join} from 'node:path';
+import {createResearchOnlyH2ClaimGate,H2_SOURCE_ONLY_INSERT_SQL}
+  from './zephyr-v3-h2-oidc-claim-source.mjs';
+
+if(!globalThis.crypto)globalThis.crypto=webcrypto;
+const stamp=1800000000;
+const file=process.env.ZEPHYR_V3_H2_GO_D1_RECEIPT_OUTPUT;
+assert.equal(process.env.GITHUB_ACTIONS,'true');
+assert.equal(process.env.GITHUB_REPOSITORY,'the-code-learner/Zephyr-Chain');
+assert.equal(file,join(process.env.RUNNER_TEMP,
+  'zephyr-v3-h2-go-verified-public-receipt.json'));
+assert.ok(statSync(file).isFile());
+assert.equal(statSync(file).mode&0o077,0,'ephemeral public fixture is not world-accessible');
+const receipt=JSON.parse(readFileSync(file,'utf8'));
+const expectedKeys=[
+  'deploymentAttempt','deploymentRequesterSHA256','deploymentRun','deploymentSHA',
+  'operatorAuthoritySHA256','permitSHA256','sourceAttempt',
+  'sourceEnrollmentSHA256','sourceOriginalPacketSHA256',
+  'sourceRequesterSHA256','sourceRun','sourceSHA','validFromUnix','validUntilUnix'
+].sort();
+assert.deepEqual(Object.keys(receipt).sort(),expectedKeys);
+const SHA=/^[a-f0-9]{40}$/,HASH=/^[a-f0-9]{64}$/;
+assert.equal(SHA.test(receipt.sourceSHA),true);
+assert.equal(receipt.sourceSHA,'a'.repeat(40));
+assert.equal(receipt.sourceSHA,receipt.deploymentSHA);
+assert.equal(receipt.sourceRun,'12345');
+assert.equal(receipt.deploymentRun,'67890');
+assert.equal(receipt.sourceAttempt,'1');
+assert.equal(receipt.deploymentAttempt,'1');
+assert.equal(receipt.validFromUnix,stamp-3);
+assert.equal(receipt.validUntilUnix,stamp+600);
+for(const field of expectedKeys.filter(k=>k.endsWith('SHA256')))
+  assert.equal(HASH.test(receipt[field]),true,field);
+assert.notEqual(receipt.operatorAuthoritySHA256,receipt.sourceRequesterSHA256);
+assert.notEqual(receipt.operatorAuthoritySHA256,receipt.deploymentRequesterSHA256);
+assert.notEqual(receipt.sourceRequesterSHA256,receipt.deploymentRequesterSHA256);
+
+const source=Object.freeze({
+  sourceSHA:'a'.repeat(40),
+  sourceRun:'12345',sourceAttempt:'1',
+  // These synthetic public fixture values are used to exercise the
+  // cross-language contract, NOT to enroll an independent operator.
+  sourceRequesterSHA256:receipt.sourceRequesterSHA256,
+  operatorAuthoritySHA256:receipt.operatorAuthoritySHA256
+});
+const bPin=receipt.deploymentRequesterSHA256;
+const keyPair=generateKeyPairSync('rsa',{modulusLength:2048});
+const pub={...keyPair.publicKey.export({format:'jwk'}),
+  kid:'zephyr-real-go-fixture-oidc',use:'sig',alg:'RS256'};
+const baseClaims={
+  iss:'https://token.actions.githubusercontent.com',
+  aud:'zephyr-v3-fly-source-smoke-v1',
+  repository:'the-code-learner/Zephyr-Chain',
+  repository_id:'1014484821',repository_owner_id:'142033899',
+  repository_visibility:'public',runner_environment:'github-hosted',
+  workflow_ref:'the-code-learner/Zephyr-Chain/.github/workflows/v3-gh-fly-direct.yml@refs/heads/main',
+  ref:'refs/heads/main',event_name:'workflow_dispatch',
+  sub:'repo:the-code-learner/Zephyr-Chain:ref:refs/heads/main',
+  sha:receipt.deploymentSHA,run_id:receipt.deploymentRun,
+  run_attempt:receipt.deploymentAttempt,
+  iat:stamp-10,nbf:stamp-11,exp:stamp+600
+};
+const b64=obj=>Buffer.from(JSON.stringify(obj)).toString('base64url');
+function signedOidc(changes={}){
+  const payload=b64({alg:'RS256',kid:pub.kid})+'.'+b64({...baseClaims,...changes});
+  return 'Bearer '+payload+'.'+
+    sign('RSA-SHA256',Buffer.from(payload),keyPair.privateKey).toString('base64url');
+}
+const jwks=async url=>{
+  assert.equal(url,'https://token.actions.githubusercontent.com/.well-known/jwks');
+  return new Response(JSON.stringify({keys:[pub]}),{status:200});
+};
+function fakeD1(){
+  const rows=new Map(),calls=[];
+  return {rows,calls,prepare(sql){
+    assert.equal(sql,H2_SOURCE_ONLY_INSERT_SQL);
+    return {bind(...values){
+      assert.equal(values.length,15);
+      return {async run(){
+        calls.push(values);
+        const key=values[5]+':'+values[6]+':'+values[7];
+        if(rows.has(values[0])||[...rows.values()].some(v=>
+          v[5]+':'+v[6]+':'+v[7]===key))
+          return {meta:{changes:0}};
+        rows.set(values[0],values);
+        return {meta:{changes:1}};
+      }};
+    }};
+  }};
+}
+function localGate({deploymentPin=bPin,verified=()=>receipt,clock=()=>stamp,
+  db=fakeD1()}={}){
+  let goCallbacks=0;
+  const claim=createResearchOnlyH2ClaimGate({
+    db,independentlyPinnedSource:source,
+    independentlyPinnedDeploymentRequesterSHA256:deploymentPin,
+    trustedClockUnix:clock,oidcFetcher:jwks,
+    // CI-only in-process simulated verifier callback: the data came from
+    // real Go FIPS204 tests, but this callback/file is NOT an authenticated
+    // remotely deployed Go service.
+    verifyGoFIPS204:async params=>{
+      goCallbacks++;
+      assert.equal(params.independentlyPinnedDeploymentRequesterSHA256,
+        deploymentPin);
+      return verified(params);
+    }
+  });
+  return {claim,db,get goCallbacks(){return goCallbacks;}};
+}
+const request=(authorization=signedOidc())=>({authorization,publicEvidence:{}});
+async function noFly(g,authorization,expected){
+  const response=await g.claim(request(authorization));
+  assert.equal(response.state,expected);
+  assert.equal(response.fly_launch_authorized,false);
+  assert.equal(response.mainnet_authorized,false);
+  return response;
+}
+
+test('real Go FIPS204 verified 14-field public receipt binds signed B OIDC to exact JS D1 INSERT',async()=>{
+  const g=localGate();
+  await noFly(g,signedOidc(),'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
+  assert.equal(g.goCallbacks,1);
+  assert.equal(g.db.rows.size,1);
+  const values=[...g.db.rows.values()][0];
+  assert.deepEqual(values,[
+    receipt.permitSHA256,source.sourceSHA,source.sourceRun,
+    source.sourceAttempt,source.sourceRequesterSHA256,
+    receipt.deploymentSHA,receipt.deploymentRun,receipt.deploymentAttempt,
+    bPin,source.operatorAuthoritySHA256,receipt.sourceEnrollmentSHA256,
+    receipt.sourceOriginalPacketSHA256,receipt.validFromUnix,
+    receipt.validUntilUnix,stamp
+  ]);
+  await noFly(g,signedOidc(),'ZEPHYR_V3_H2_NO_GO_PERMIT_ALREADY_CONSUMED');
+  assert.equal(g.db.rows.size,1);
+});
+
+test('same real Go permit concurrent JS D1 CAS claim is recognized only once',async()=>{
+  const g=localGate();
+  const out=await Promise.all(Array.from({length:8},()=>g.claim(request())));
+  assert.equal(out.filter(x=>x.state==='ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH').length,1);
+  assert.equal(out.filter(x=>x.state==='ZEPHYR_V3_H2_NO_GO_PERMIT_ALREADY_CONSUMED').length,7);
+  assert.ok(out.every(x=>x.fly_launch_authorized===false));
+  assert.equal(g.db.rows.size,1);
+});
+
+test('different Go B requester is never accepted just because its JSON is valid',async()=>{
+  const alternate='f'.repeat(64);
+  const g=localGate({deploymentPin:alternate});
+  await noFly(g,signedOidc(),'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
+  assert.equal(g.goCallbacks,1);
+  assert.equal(g.db.calls.length,0);
+  const forged=localGate({verified:()=>({...receipt,
+    deploymentRequesterSHA256:alternate})});
+  await noFly(forged,signedOidc(),'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
+  assert.equal(forged.db.calls.length,0);
+});
+
+test('foreign signed B-run JWT cannot route genuine Go receipt into D1',async()=>{
+  for(const changed of [{run_id:'67891'},{run_attempt:'2'},
+    {sha:'b'.repeat(40)},{workflow_ref:
+      'the-code-learner/Zephyr-Chain/.github/workflows/v3-fly-machine-source.yml@refs/heads/main'}]){
+    const g=localGate();
+    await noFly(g,signedOidc(changed),'ZEPHYR_V3_H2_NO_GO_GITHUB_B_OIDC');
+    assert.equal(g.goCallbacks,0);
+    assert.equal(g.db.calls.length,0);
+  }
+});
+
+test('untrusted B evidence cannot replace separately pinned key, or rewind JWT/permit time',async()=>{
+  const g=localGate();
+  const spoof=await g.claim({...request(),nowUnix:stamp-10000});
+  assert.equal(spoof.state,'ZEPHYR_V3_H2_NO_GO_BAD_ADMIN_INPUT');
+  assert.equal(g.db.calls.length,0);
+  for(const advanced of [stamp+601,stamp+1201]){
+    const expired=localGate({clock:()=>advanced});
+    await noFly(expired,signedOidc({
+      iat:advanced-10,nbf:advanced-11,exp:advanced+600
+    }), 'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
+    assert.equal(expired.db.calls.length,0);
+  }
+});
