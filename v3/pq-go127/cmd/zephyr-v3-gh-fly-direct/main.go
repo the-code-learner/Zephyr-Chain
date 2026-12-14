@@ -363,7 +363,21 @@ func serveOne(conn *tls.Conn, s scope) error {
 	return nil
 }
 func runServer(s scope, certB64, keyB64, bind string) error {
-	if !s.ok() {
+	// Existing physical Fly controller remains H1/H2-DISABLED by default.
+	return runServerWithOperatorEnrollment(s, certB64, keyB64, bind, "", "")
+}
+
+// Only a separately reviewed administrative Fly config is allowed to supply
+// the independent operator key fingerprint AND the signer-authenticated
+// source-run-scoped H0/H1/H2 enrollment. Verify them before net.Listen.
+// The default Fly -mode=serve calls the disabled wrapper above.
+func runServerWithOperatorEnrollment(
+	s scope, certB64, keyB64, bind, externalOperatorKeySHA256, enrollmentB64 string,
+) error {
+	if !s.ok() || s.RequireExecutedProof || s.RequireExecutedH2 ||
+		s.OperatorPinEnrollmentVerified ||
+		s.OperatorPinAuthoritySHA256 != ([32]byte{}) ||
+		(externalOperatorKeySHA256 == "") != (enrollmentB64 == "") {
 		return rejected
 	}
 	cfg, err := serverConfig(certB64, keyB64)
@@ -379,6 +393,17 @@ func runServer(s scope, certB64, keyB64, bind string) error {
 	}
 	s.PinnedGHKeyHash = pin
 	s.RequireGHRunnerPolka = true
+	if externalOperatorKeySHA256 != "" {
+		// Never populate expected trust from peer bytes, report hashes or
+		// even the signed enrollment's own OperatorKey field. The first
+		// independent argument must be a pre-pinned provider authority.
+		s, err = parseProviderOperatorEnrollment(
+			s, externalOperatorKeySHA256, enrollmentB64,
+		)
+		if err != nil {
+			return rejected
+		}
+	}
 	base, err := net.Listen("tcp", bind)
 	if err != nil {
 		return rejected
@@ -631,19 +656,45 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, publicDigest) // public commitment only, never seed
 		return 0
 	}
-	if *mode == "serve" {
+	if *mode == "serve" || *mode == "serve-executed-h2" {
 		certB64 := os.Getenv("ZEPHYR_V3_DIRECT_CERT_B64")
 		keyB64 := os.Getenv("ZEPHYR_V3_DIRECT_KEY_B64")
+		operatorKeyHash := os.Getenv("ZEPHYR_V3_DIRECT_OPERATOR_PIN_SHA256")
+		signedEnrollment := os.Getenv("ZEPHYR_V3_DIRECT_SIGNED_ENROLLMENT_B64")
 		if os.Getenv("ZEPHYR_V3_DIRECT_SOURCE_SHA") != s.SHA ||
-			os.Getenv("ZEPHYR_V3_DIRECT_RUN_ID") != s.Run || os.Getenv("ZEPHYR_V3_DIRECT_ATTEMPT") != s.Attempt ||
+			os.Getenv("ZEPHYR_V3_DIRECT_RUN_ID") != s.Run ||
+			os.Getenv("ZEPHYR_V3_DIRECT_ATTEMPT") != s.Attempt ||
 			*addr != "" || *certFile != "" || *out != "" || *polkaFile != "" {
 			return 2
 		}
-		if runServer(s, certB64, keyB64, ":8080") != nil {
-			fmt.Fprintln(stderr, "NO-GO: Fly direct source-only peer proof failed")
+		if *mode == "serve" {
+			// A misconfigured future admin must not silently fall back to
+			// the historical H1-only experiment after requesting H2.
+			if operatorKeyHash != "" || signedEnrollment != "" ||
+				os.Getenv("ZEPHYR_V3_DIRECT_H2_EXPERIMENT_ONLY") != "" {
+				return 2
+			}
+			if runServer(s, certB64, keyB64, ":8080") != nil {
+				fmt.Fprintln(stderr, "NO-GO: Fly direct source-only peer proof failed")
+				return 1
+			}
+			fmt.Fprintln(stdout, "PASS: Fly directly authenticated GH ML-DSA PREVOTE over source-bound hybrid TLS (NO BFT FINALITY)")
+			return 0
+		}
+		// Explicitly separate laboratory-only H2 startup from the
+		// existing Fly controller's fixed -mode=serve command.
+		// No request, validator artifact or public peer can set this flag.
+		if os.Getenv("ZEPHYR_V3_DIRECT_H2_EXPERIMENT_ONLY") != "1" ||
+			operatorKeyHash == "" || signedEnrollment == "" {
+			return 2
+		}
+		if runServerWithOperatorEnrollment(
+			s, certB64, keyB64, ":8080", operatorKeyHash, signedEnrollment,
+		) != nil {
+			fmt.Fprintln(stderr, "NO-GO: independent operator H0-H1-H2 pins or source-run hybrid TLS rejected")
 			return 1
 		}
-		fmt.Fprintln(stdout, "PASS: Fly directly authenticated GH ML-DSA PREVOTE over source-bound hybrid TLS (NO BFT FINALITY)")
+		fmt.Fprintln(stdout, "PASS: experimental Fly Go verified independently enrolled original H1-H2 ML-DSA and hybrid TLS; NO production BFT finality")
 		return 0
 	}
 	if *mode == "verify-conditional" {
