@@ -39,15 +39,16 @@ const (
 var (
 	errLiveHTTPS = errors.New("V3 research live public transport refused insecure, unscoped or malformed data")
 	errNotYet    = errors.New("V3 public message has not been published")
-	// Retryable GET transport edge failure is NEVER an authenticated phase,
-	// never POST-retry authorization, and never an ML-DSA/QC acceptance.
-	errLiveTemporaryGet = errors.New("V3 source-only GET had a transient network/edge failure")
 	jwtShape     = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$`)
 	shaShape     = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	numericShape = regexp.MustCompile(`^[1-9][0-9]*$`)
 )
 
 var errImmutableConflict = errors.New("V3 untrusted public phase slot is already permanently occupied by different bytes")
+
+// Retryable GET transport edge failure is NEVER an authenticated phase,
+// never POST-retry authorization, and never an ML-DSA/QC acceptance.
+var errLiveTemporaryGet = errors.New("V3 source-only GET had a transient network/edge failure")
 
 type identity struct {
 	Commit  string
