@@ -322,6 +322,89 @@ func TestExecutedLiveFourOriginalKeysReexecuteBeforeBlockPREVOTEAndConditionalPR
 		h2Report.MainnetAuthorized {
 		t.Fatal("source-only H1->H2 verified public evidence invalid")
 	}
+	// A different package's source-independent verifier (usable by a
+	// future Fly peer) MUST recompute both actual original-key H1/H2 QCs
+	// and exact H1 wallet execution from distinct trusted external pins.
+	// These test pins are synthetic/derived by CI, NOT public genesis.
+	externalProof := pqwire.GHRunnerExecutedTwoHeightBundle{
+		H1: h2Report.H1, H2: h2Report.H2,
+		H2Prevotes: h2Report.H2Prevotes, H2PrevoteQC: h2Report.H2PrevoteQC,
+		H2Precommits: h2Report.H2Precommits,
+		H2PrecommitQC: h2Report.H2PrecommitQC,
+		H2PolkaWitnesses: h2Report.H2PolkaWitnesses,
+	}
+	independent, err := pqwire.VerifyPinnedOriginalGHRunnerExecutedTwoHeight(
+		externalProof, manifest.Candidate.Parent, manifest.Candidate.ParentStateRoot,
+		report.PublicBundle.Candidate.Proposal.Target,
+		report.PublicBundle.Candidate.Header.StateRoot,
+		h2Report.H2.Proposal.Target, h2Report.H2.Header.StateRoot,
+		c.Commit, c.RunID, c.Attempt,
+	)
+	if err != nil || independent.H2BlockHash != h2Report.H2.Proposal.Target ||
+		independent.H2StateRoot != h2Report.H2.Header.StateRoot ||
+		independent.H1.ExecutedBlockHash != report.PublicBundle.Candidate.Proposal.Target {
+		t.Fatalf("source-independent original H1/H2 full-body remote verifier failed: %v %+v", err, independent)
+	}
+	mutateRemote := func(name string, edit func(*pqwire.GHRunnerExecutedTwoHeightBundle)) {
+		t.Helper()
+		t.Run("independent remote rejects "+name, func(t *testing.T) {
+			raw, err := json.Marshal(externalProof)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var altered pqwire.GHRunnerExecutedTwoHeightBundle
+			if json.Unmarshal(raw, &altered) != nil {
+				t.Fatal("could not clone canonical original proof")
+			}
+			edit(&altered)
+			if _, err := pqwire.VerifyPinnedOriginalGHRunnerExecutedTwoHeight(
+				altered, manifest.Candidate.Parent, manifest.Candidate.ParentStateRoot,
+				report.PublicBundle.Candidate.Proposal.Target,
+				report.PublicBundle.Candidate.Header.StateRoot,
+				h2Report.H2.Proposal.Target, h2Report.H2.Header.StateRoot,
+				c.Commit, c.RunID, c.Attempt,
+			); err == nil {
+				t.Fatal("untrusted mutated H1/H2 original proof accepted")
+			}
+		})
+	}
+	mutateRemote("H1 forged original wallet", func(b *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		b.H1.Candidate.Transfers[0].Amount++
+	})
+	mutateRemote("H2 substituted parent block", func(b *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		b.H2.Parent.BlockHash[0] ^= 1
+	})
+	mutateRemote("H2 omitted executed state history", func(b *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		b.H2.ParentAccounts[0].Balance++
+	})
+	mutateRemote("H2 early changed committee", func(b *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		b.H2.ActiveRoster[0].Power++
+	})
+	mutateRemote("H2 false signed proposer", func(b *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		b.H2.Proposal.Signature[0] ^= 1
+	})
+	mutateRemote("H2 substituted original voter", func(b *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		b.H2Prevotes[0] = b.H2Prevotes[1]
+	})
+	mutateRemote("H2 missing signed original voter", func(b *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		b.H2Prevotes = b.H2Prevotes[:3]
+	})
+	mutateRemote("H2 insufficient two-of-four PREVOTE QC", func(b *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		b.H2PrevoteQC = b.H2PrevoteQC[:len(b.H2PrevoteQC)-pqwire.WireSize]
+	})
+	mutateRemote("H2 PRECOMMIT substituted with PREVOTE QC", func(b *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		b.H2PrecommitQC = append([]byte(nil), b.H2PrevoteQC...)
+	})
+	mutateRemote("H2 forged original precommit signature", func(b *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		b.H2Precommits[1][200] ^= 1
+	})
+	mutateRemote("H2 wrong original polka witness", func(b *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		b.H2PolkaWitnesses[3][150] ^= 1
+	})
+	mutateRemote("H2 additional unapproved signed wallet transfer", func(b *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		b.H2.Transfers = append(b.H2.Transfers, b.H1.Candidate.Transfers[0])
+	})
+
 	signedRaw, err := os.ReadFile(h2Signed)
 	if err != nil {
 		t.Fatal(err)
