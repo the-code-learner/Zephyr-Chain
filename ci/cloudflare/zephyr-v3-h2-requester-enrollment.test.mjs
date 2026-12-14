@@ -180,6 +180,9 @@ test('actual SQLite blocks REPLACE, UPSERT, update/delete, expired and absent ch
  assert.equal(Number(issue.run(b,s.sha,'67891','1').changes),1);
  assert.equal(Number(consume.run(...bind(pin,b,{...s,run:'67891'})).changes),0);
  assert.equal(Number(consume.run(...bind(other,'d'.repeat(64))).changes),0);
+ // D1 REST query parameters may arrive as TEXT: compare as integers.
+ const expired=String(liveClock()-1);
+ assert.equal(Number(consume.run(other,expired,b,s.sha,'67891','1',expired).changes),0);
  sql.exec("INSERT INTO zephyr_v3_b_challenges VALUES ('"+'e'.repeat(64)+"','"+s.sha+"','67892','1',unixepoch()-301,unixepoch()-1)");
  assert.equal(Number(consume.run(...bind(other,'e'.repeat(64),{...s,run:'67892'})).changes),0);
  for(const table of ['zephyr_v3_b_challenges','zephyr_v3_b_challenge_consumptions']){

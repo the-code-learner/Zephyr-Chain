@@ -12,7 +12,7 @@ export const CONSUME_SQL=`INSERT INTO zephyr_v3_b_challenge_consumptions
  SELECT challenge,?,unixepoch(),? FROM zephyr_v3_b_challenges
  WHERE challenge=? AND sha=? AND run=? AND attempt=?
  AND unixepoch()>=issued_unix AND unixepoch()<expires_unix
- AND unixepoch()<? ON CONFLICT DO NOTHING`;
+ AND unixepoch()<CAST(? AS INTEGER) ON CONFLICT DO NOTHING`;
 const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&
  (Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null);
 const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)&&x!=='0'.repeat(64);
