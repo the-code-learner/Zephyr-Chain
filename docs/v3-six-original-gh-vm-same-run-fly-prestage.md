@@ -39,9 +39,20 @@ GitHub job downloads ONLY the sixth source verifier's own short-lived
 public artifact and checks the exact `GITHUB_SHA`, `GITHUB_RUN_ID`,
 `GITHUB_RUN_ATTEMPT`, H1 signed wallet body, all four original
 boots, H2 zero-body and four original H2 phase messages/witnesses.
-It hashes the public artifact, prints no private seeds, and
-explicitly states that source-lab synthetic genesis and signed
-proof are **NOT independently enrolled operator trust**.
+The seventh verifier no longer stops at JSON shape: Go 1.27
+re-executes the original signed H1 wallet transfer, verifies all four
+real original ML-DSA-65 boot and phase signatures, the scheduled
+H1/H2 proposers, exact 3/4 PREVOTE/PRECOMMIT QCs and polka witnesses,
+and the empty H2 state continuity. It checks the source/run/attempt
+synthetic H0 network and deterministic parent digest. It hashes the
+verified public packet, emits a bounded public verification report
+with explicitly **false** independent genesis, independent
+operators, direct peer TLS, executed finality and mainnet flags,
+and prints no private seeds.
+
+**This is a source-lab cryptographic replay, not an operator trust pin.**
+The seventh VM's H0 account snapshot and tip targets come from the
+public GH report, so they are not independently governed or enrolled.
 
 Most importantly, this stage does **not** create any Fly app,
 Machine, shared public IPv4, private WireGuard peer or controller
@@ -59,12 +70,28 @@ path remains unchanged for its original explicit dispatch.
 
 ## Reproduction & limitations
 
-No physical Fly launch was requested for this new stage. Source
-changes are CI-tested with `node --test
-ci/cloudflare/zephyr-v3-gh-fly-direct.test.mjs`, which statically
-asserts source-only dispatch flags, **every** old paid Fly gate,
-the same-run artifact source SHA/run/attempt constraints, missing
-Fly OIDC permissions and immutable original signer-workflow call.
+The original protected-main manual flag remains unchanged. A
+**new separate non-billable** workflow
+`.github/workflows/v3-gh-h2-seven-runner-source-only.yml` also
+calls the same reusable six-GitHub-VM source stage on selected PRs,
+main pushes, or direct manual dispatch, then performs the seventh
+VM's full signed verification. This makes the previously only
+statically checked `workflow_call` integration executable in CI
+without launching Fly. The GitHub Actions token has only
+`contents: read`, `actions: read`; no job has
+`id-token: write`, Fly token, D1 mutation or Cloudflare controller
+access. All artifacts are same-run and short retention.
+
+No physical Fly launch is requested. Existing source regression
+`node --test ci/cloudflare/zephyr-v3-gh-fly-direct.test.mjs`
+continues to assert every paid Fly gate and immutable source binding.
+An independent Go 1.27 CLI
+`exec-h2-verify-gh-fly-public` refuses forged H1 wallet payload,
+forged original H1/H2 PRECOMMIT, forged H2 witness, H2 2/4,
+foreign H0/parent, source-run replay, malformed/foreign file
+paths and tries again with authentic source-only evidence.
+Actual workflow execution, not the mere existence of its YAML,
+must succeed before the new seven-VM gate is considered tested.
 
 For an actual physical GH↔Fly executed-H2 experiment, a
 separate reviewed, explicit OIDC administrative enrollment flow
