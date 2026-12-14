@@ -216,3 +216,68 @@ python3 -m unittest -v ci/cloudflare/test_zephyr_v3_h2_permit_claims.py
 
 Actual cross-provider GH↔Fly executed H1/H2, independently controlled
 genesis/custody and production PQ WebPKI are **still NO-GO**.
+
+## 14 December 2026 — signed GitHub B OIDC → one-shot D1 admission composition (NOT ROUTED)
+
+`ci/cloudflare/zephyr-v3-h2-oidc-claim-source.mjs` composes the
+repository's existing actual **RS256 GitHub-issued OIDC JWT verification**
+with the previously reviewed one-shot Zephyr-only D1 `INSERT` contract.
+This is isolated, source-only research code, **NOT imported by the
+Cloudflare Worker's public `handle`, NOT deployed, NOT a Fly launch
+authorization**.
+
+The order is fail-closed:
+
+1. Verify the actual signature using the existing JWKS-backed OIDC
+   verifier with fixed audience, main branch, exact Zephyr repo/IDs,
+   `workflow_dispatch` and **the direct GH↔Fly deployment workflow**
+   identity (not arbitrary GH workflows). Reject source A equal to B.
+2. Use **separately preconfigured, non-public source A run identity and
+   operator key fingerprint**. Reject caller-supplied operator key
+   pinning or replacement of the A source run.
+3. Require a *trusted provider-owned Go 1.27 ML-DSA verifier* that
+   authenticates the exact A H0/H1/H2 independent operator enrollment,
+   original four ML-DSA validator boots, genuine signed wallet transfer,
+   both three-of-four PREVOTE/PRECOMMIT QCs, H2 zero-body lineage,
+   exact B requester's key, same reviewed code SHA and signed second
+   short-lived deployment B permit. The injected callback in the
+   source-only tests is a MOCK; it is **NOT an implementation of the
+   trusted cross-process Go verifier**.
+4. Cross-check the Go verification receipt against A's independently
+   configured keys, **B's actual verified OIDC claims** (SHA/run/attempt),
+   expiry, distinct requesters, operator key and strict SHA-256 digests.
+   A public `verified:true` value, peer claim or supplied B identity
+   does not authorize anything.
+5. Issue exactly ONE parameterized D1
+   `INSERT ... ON CONFLICT DO NOTHING`; accept only `meta.changes===1`
+   as a *recorded, consumed claim*, not a Machine permission. A duplicate,
+   error, unknown return or ambiguous D1 receipt is NO-GO, with no
+   automatic retry, SELECT override or Fly call.
+
+The public controller continues to return **404** for `h2-claim`.
+No source-only callback can activate `serve-executed-h2`, which
+remains unconditionally disabled. The SQL schema has not been installed
+into any D1. No credential, CORTEX app, shared Postmaster broker or
+operator private key is exposed or modified.
+
+The real RSA-signed synthetic JWT tests exercise the **actual**
+existing GitHub OIDC verifier and reject a foreign workflow,
+unauthorized event/repository, changed SHA/run, invalid JWT, absent or
+forged public evidence, ambiguous Go receipt, expired permit, duplicate
+claim, D1 failure and unintended public route. An eight-way Node
+concurrency test complements the prior eight-file-connection SQLite
+test, but **neither is a live D1 race test**.
+
+```bash
+node --test ci/cloudflare/zephyr-v3-h2-oidc-claim-source.test.mjs
+python3 -m unittest -v ci/cloudflare/test_zephyr_v3_h2_permit_claims.py
+```
+
+**Critical next blockers:** independently operated provider verifier
+with authenticated return channel, real externally enrolled operator
+trust, verified B-run requester identity and a feasible same-run
+operator-approval lifecycle, D1 deployment/remote concurrency test,
+actual physical A-consensus/B-transport split and rollback/fault
+recovery. GitHub RSA OIDC is an administrative control-plane token,
+not a PQ X.509 transport/production-chain security proof.
+**Mainnet remains NO-GO.**
