@@ -60,7 +60,9 @@ func TestV3GHFlyProviderAdminSignedH0H1H2EnrollmentStrictBeforeTLS(t *testing.T)
 	reject("unknown authority", initial, strings.Repeat("1", 64), packet)
 	reject("noncanonical uppercase authority fingerprint", initial, strings.ToUpper(fingerprint), packet)
 	reject("truncated public admin attestation", initial, fingerprint, packet[:len(packet)-4])
-	reject("noncanonical alternate base64", initial, fingerprint, strings.Replace(packet, "+", "-", 1))
+	// Outer encoding is ASCII JSON, so it may contain no '+' characters.
+	// Force one non-standard base64url alphabet byte deterministically.
+	reject("noncanonical alternate base64", initial, fingerprint, packet[:1]+"_"+packet[2:])
 	reject("unexpected literal newline", initial, fingerprint, packet+"\n")
 	reject("wrong source SHA", scope{SHA: strings.Repeat("b", 40), Run: initial.Run, Attempt: initial.Attempt,
 		RequireGHRunnerPolka: true, PinnedGHKeyHash: initial.PinnedGHKeyHash}, fingerprint, packet)
