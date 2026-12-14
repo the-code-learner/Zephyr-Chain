@@ -109,4 +109,14 @@ func TestV3GHFlyProviderResearchH2ModeNeverActivatedByLegacyServe(t *testing.T) 
 	if code := run(append([]string{"-mode=serve-executed-h2"}, args...), &out, &errOut); code == 0 {
 		t.Fatal("research H2 Fly server opened without any authenticated OIDC-provisioned GH certificate")
 	}
+	// A partial H2 request with a research flag but missing signed pins
+	// must NOT downgrade to H1-only success on the existing Fly CLI.
+	t.Setenv("ZEPHYR_V3_DIRECT_OPERATOR_PIN_SHA256", "")
+	t.Setenv("ZEPHYR_V3_DIRECT_SIGNED_ENROLLMENT_B64", "")
+	if code := run(append([]string{"-mode=serve"}, args...), &out, &errOut); code != 2 {
+		t.Fatalf("legacy Fly serve accepted partial experimental H2 configuration: %d", code)
+	}
+	if code := run(append([]string{"-mode=serve-executed-h2"}, args...), &out, &errOut); code != 2 {
+		t.Fatalf("experimental H2 server accepted unsigned or unpinned operator authorization: %d", code)
+	}
 }
