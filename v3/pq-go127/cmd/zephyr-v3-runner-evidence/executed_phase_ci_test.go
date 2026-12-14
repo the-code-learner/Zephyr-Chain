@@ -352,6 +352,101 @@ func TestExecutedLiveFourOriginalKeysReexecuteBeforeBlockPREVOTEAndConditionalPR
 		bytes.Contains(raw, []byte("independent_genesis")) {
 		t.Fatal("original GH-Fly source export unexpectedly contains secrets or self-trusted authority")
 	}
+	// A SEVENTH independent GitHub VM must revalidate all genuine ML-DSA
+	// original-key H1/H2 signatures and the executed H1 signed transfer,
+	// NOT merely check untrusted JSON field counts. The fixture has a
+	// synthetic self-contained H0 and cannot claim independent genesis.
+	publicPacket := filepath.Join(workspace, "public", "original-gh-fly-executed-h1-h2-public-bundle.json")
+	verificationOutput := filepath.Join(exportReport, "seventh-original-h1-h2-public-source-proof.json")
+	exportedBytes, err := os.ReadFile(exportOutput)
+	if err != nil || os.WriteFile(publicPacket, exportedBytes, 0600) != nil {
+		t.Fatal("cannot create seventh original GH VM public packet fixture")
+	}
+	executedMustRun(t, c, "exec-h2-verify-gh-fly-public", "-candidate", publicPacket, "-out", verificationOutput)
+	var independentReport seventhOriginalGHSourceReport
+	if readExecutedJSON(verificationOutput, maxReceiptSize, &independentReport) != nil ||
+		independentReport.Commit != c.Commit || independentReport.RunID != c.RunID ||
+		independentReport.Attempt != c.Attempt ||
+		!independentReport.OriginalFourKeyTwoHeightQCVerified ||
+		!independentReport.OriginalH1SignedTransferReexecuted ||
+		!independentReport.OriginalH2EmptyStateChainVerified ||
+		!independentReport.GitHubArtifactRelayOnly ||
+		independentReport.IndependentGenesisTrustVerified ||
+		independentReport.IndependentProviderOperatorsVerified ||
+		independentReport.DirectPeerHybridTLSVerified ||
+		independentReport.ExecutedBFTFinalityVerified ||
+		independentReport.MainnetAuthorized {
+		t.Fatal("seventh original GH VM falsely reported trust or did not cryptographically verify H1/H2")
+	}
+	if err := os.Remove(verificationOutput); err != nil {
+		t.Fatal(err)
+	}
+	seventhRefuse := func(name string, edit func(*pqwire.GHRunnerExecutedTwoHeightBundle)) {
+		t.Helper()
+		t.Run("seventh GH cryptographic refusal "+name, func(t *testing.T) {
+			var altered pqwire.GHRunnerExecutedTwoHeightBundle
+			if json.Unmarshal(exportedBytes, &altered) != nil {
+				t.Fatal("valid exported original packet decode failed")
+			}
+			edit(&altered)
+			raw, err := json.Marshal(altered)
+			if err != nil || os.WriteFile(publicPacket, raw, 0600) != nil {
+				t.Fatal("cannot write tampered seventh-VM source packet")
+			}
+			executedMustRefuse(t, c, "exec-h2-verify-gh-fly-public",
+				"-candidate", publicPacket, "-out", verificationOutput)
+			if _, err := os.Stat(verificationOutput); !os.IsNotExist(err) {
+				t.Fatal("forged public H1/H2 evidence created a seventh-GH success artifact")
+			}
+		})
+	}
+	seventhRefuse("H1 forged transfer amount", func(p *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		p.H1.Candidate.Transfers[0].Amount++
+	})
+	seventhRefuse("original H1 PRECOMMIT signature forged", func(p *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		p.H1.Precommits[1][200] ^= 1
+	})
+	seventhRefuse("original H2 PRECOMMIT signature forged", func(p *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		p.H2Precommits[1][200] ^= 1
+	})
+	seventhRefuse("original H2 polka witness forged", func(p *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		p.H2PolkaWitnesses[0][200] ^= 1
+	})
+	seventhRefuse("original H2 only 2 of 4 votes", func(p *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		p.H2Prevotes = p.H2Prevotes[:2]
+	})
+	seventhRefuse("original H2 forged parent hash", func(p *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		p.H2.Parent.BlockHash[0] ^= 1
+	})
+	seventhRefuse("cross-run replay", func(p *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		p.H1.RunID = "7"
+	})
+	seventhRefuse("source synthetic H0 substitution", func(p *pqwire.GHRunnerExecutedTwoHeightBundle) {
+		p.H1.Candidate.Parent.BlockHash[0] ^= 1
+	})
+	if err := os.WriteFile(publicPacket, exportedBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	executedMustRefuse(t, c, "exec-h2-verify-gh-fly-public",
+		"-candidate", exportOutput, "-out", verificationOutput)
+	executedMustRefuse(t, c, "exec-h2-verify-gh-fly-public",
+		"-candidate", publicPacket, "-out", publicPacket)
+	if err := os.WriteFile(publicPacket,
+		append(append([]byte(nil), exportedBytes...), []byte("{}")...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	executedMustRefuse(t, c, "exec-h2-verify-gh-fly-public",
+		"-candidate", publicPacket, "-out", verificationOutput)
+	if err := os.WriteFile(publicPacket, exportedBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// The genuine source-only packet remains re-verifiable after all
+	// forged/truncated/foreign input trials.
+	executedMustRun(t, c, "exec-h2-verify-gh-fly-public",
+		"-candidate", publicPacket, "-out", verificationOutput)
+	if err := os.Remove(verificationOutput); err != nil {
+		t.Fatal(err)
+	}
 	if os.Remove(exportOutput) != nil {
 		t.Fatal("cannot reset exclusive public proof export")
 	}
