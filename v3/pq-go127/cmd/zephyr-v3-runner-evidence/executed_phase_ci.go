@@ -408,6 +408,20 @@ func runExecutedLive(args []string, out, stderr io.Writer) int {
 		return 2
 	}
 	switch mode {
+	case "exec-h2-verify-gh-fly-public":
+		// The seventh separate GH VM sees only the sixth verifier's
+		// public artifact. Never treat its self-contained source H0 state
+		// as an externally governed or enrolled genesis checkpoint.
+		if *slot != -1 || *dir != "" || *qcPath != "" || *witness != "" ||
+			*candidate != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "public", "original-gh-fly-executed-h1-h2-public-bundle.json") ||
+			*output != filepath.Join(os.Getenv("GITHUB_WORKSPACE"), "report", "seventh-original-h1-h2-public-source-proof.json") {
+			return refuse("seventh independent GH source-only verifier exact artifact paths")
+		}
+		if verifyOriginalGHFlyH1H2PublicFromSeventhVM(c, *candidate, *output) != nil {
+			return refuse("seventh GH VM rejected original executed H1/H2 ML-DSA, state or quorum evidence")
+		}
+		fmt.Fprintln(out, "PASS: seventh GH VM independently reverified FIPS204 H1/H2 proposer, signed transfer and four original-key phase QCs; SOURCE-ONLY, NO Fly or independent genesis")
+		return 0
 	case "exec-h2-export-gh-fly":
 		// The sixth GH VM, after full original signed H1/H2 verification,
 		// creates ONLY a public canonical source-lab transport packet.
