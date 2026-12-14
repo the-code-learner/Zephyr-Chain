@@ -153,6 +153,110 @@ func TestV3GHFlyTwoScopeIndependentOperatorOriginalH1H2SourceAndLaterDeployment(
 		fields["permitSHA256"] != hex.EncodeToString(wantPermitHash[:]) {
 		t.Fatal("Go public receipt contract does not match the Cloudflare source-only D1 claim field names")
 	}
+	// Use a FOURTH distinct laboratory key: the independent provider-side
+	// verifier is not the source requester, B requester or operator.
+	verifierKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifierPin := sha256.Sum256(verifierKey.PublicKey().Bytes())
+	loadCalls := 0
+	loader := func() (*mldsa.PrivateKey, error) {
+		loadCalls++
+		return verifierKey, nil
+	}
+	attestation, err := verifyAndAttestProviderH2(source, deployment, values,
+		originalEnvelope, originalRaw, genuinePermit, verifierPin, fixedNow, loader)
+	if err != nil || loadCalls != 1 || attestation.Receipt != receipt ||
+		attestation.Protocol != h2GoAttestationProtocol || attestation.IssuedUnix != fixedNow.Unix() {
+		t.Fatal("real independent verifier attestation failed:", err)
+	}
+	attestationJSON, err := json.Marshal(attestation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("attestation refuses malformed evidence before reading key", func(t *testing.T) {
+		bad := values
+		bad.DeploymentRun = "67891"
+		for _, invalid := range []struct {
+			review twoScopeH2DeploymentValues
+			packet []byte
+			pin    [32]byte
+			now    time.Time
+		}{
+			{bad, originalRaw, verifierPin, fixedNow},
+			{values, []byte("{}"), verifierPin, fixedNow},
+			{values, originalRaw, authority, fixedNow},
+			{values, originalRaw, deployment.PinnedGHKeyHash, fixedNow},
+			{values, originalRaw, verifierPin, fixedNow.Add(11 * time.Minute)},
+		} {
+			loadCalls = 0
+			got, err := verifyAndAttestProviderH2(source, deployment, invalid.review,
+				originalEnvelope, invalid.packet, genuinePermit, invalid.pin, invalid.now, loader)
+			if err == nil || got != (h2GoAttestation{}) || loadCalls != 0 {
+				t.Fatal("untrusted evidence reached verifier key loader")
+			}
+		}
+	})
+	t.Run("offline verifier exports only a verified public attestation", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		review := offlineTwoScopeH2Review{}
+		review.Protocol = offlineTwoScopeH2ReviewProtocol
+		review.SourceSHA, review.SourceRun, review.SourceAttempt = source.SHA, source.Run, source.Attempt
+		review.SourceRequesterSHA256 = hex.EncodeToString(source.PinnedGHKeyHash[:])
+		review.DeploymentSHA, review.DeploymentRun, review.DeploymentAttempt = deployment.SHA, deployment.Run, deployment.Attempt
+		review.DeploymentRequesterSHA256 = hex.EncodeToString(deployment.PinnedGHKeyHash[:])
+		review.SourceOperatorEnvelopeSHA256 = hex.EncodeToString(wantSourceEnvelopeHash[:])
+		review.SourceOriginalPacketSHA256 = hex.EncodeToString(wantOriginalHash[:])
+		review.OperatorAuthoritySHA256 = hex.EncodeToString(authority[:])
+		review.ValidFromUnix, review.ValidUntilUnix = values.ValidFromUnix, values.ValidUntilUnix
+		reviewRaw, err := json.Marshal(review)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{"review.json", "enrollment.json", "packet.json", "permit.json", "verifier.seed"}
+		material := [][]byte{reviewRaw, originalEnvelope, originalRaw, genuinePermit, verifierKey.Bytes()}
+		for i := range names {
+			names[i] = filepath.Join(dir, names[i])
+			if err := os.WriteFile(names[i], material[i], 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("CI", "true")
+		t.Setenv("GITHUB_ACTIONS", "true")
+		output := filepath.Join(dir, "attestation.json")
+		call := func(pin string) (string, error) {
+			return attestOfflineH2Deployment(deployment, names[0], names[1], names[2],
+				names[3], names[4], pin, output, fixedNow)
+		}
+		pinHex := hex.EncodeToString(verifierPin[:])
+		if _, err := call(pinHex); err == nil {
+			t.Fatal("offline verifier must not sign on CI")
+		}
+		t.Setenv("CI", "")
+		t.Setenv("GITHUB_ACTIONS", "")
+		if _, err := call(strings.Repeat("f", 64)); err == nil {
+			t.Fatal("foreign verifier pin accepted")
+		}
+		if _, err := os.Lstat(output); !os.IsNotExist(err) {
+			t.Fatal("attestation file created on refusal")
+		}
+		if got, err := call(pinHex); err != nil || got != pinHex {
+			t.Fatal("offline verified attestation:", err)
+		}
+		out, err := os.ReadFile(output)
+		var decoded h2GoAttestation
+		if err != nil || json.Unmarshal(out, &decoded) != nil || decoded.Receipt != receipt ||
+			decoded.VerifierPublicKeyB64 != attestation.VerifierPublicKeyB64 {
+			t.Fatal("incorrect offline attestation export")
+		}
+		if _, err := call(pinHex); err == nil {
+			t.Fatal("offline signer overwrote public attestation")
+		}
+	})
 	// The CI-only cross-runtime contract test consumes an ephemeral PUBLIC
 	// receipt generated *after* genuine Go FIPS204 verification. Only the
 	// 14-field public digest record is written, never the synthetic operator
@@ -175,6 +279,17 @@ func TestV3GHFlyTwoScopeIndependentOperatorOriginalH1H2SourceAndLaterDeployment(
 		}
 		if err := out.Close(); err != nil {
 			t.Fatal("failed to finalize verified public fixture:", err)
+		}
+		signed, err := os.OpenFile(expected+".attestation", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal("refuse overwrite of signed test fixture:", err)
+		}
+		if _, err := signed.Write(append(attestationJSON, '\n')); err != nil {
+			signed.Close()
+			t.Fatal("write signed test fixture:", err)
+		}
+		if err := signed.Close(); err != nil {
+			t.Fatal(err)
 		}
 	}
 
