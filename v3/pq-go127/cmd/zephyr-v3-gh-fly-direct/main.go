@@ -699,7 +699,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, publicDigest) // public commitment only, never seed
 		return 0
 	}
-	if *mode == "serve" || *mode == "serve-executed-h2" {
+	// Historical H2 listened on a SINGLE GitHub run with only source-run
+	// operator enrollment. That is insufficient once an independent source
+	// run A must be reviewed BEFORE a distinct deployment run B can exist.
+	// Keep the internal H2 TLS/reexecution code testable, but deny the
+	// public CLI until the provider verifies A+B, authenticates B's OIDC,
+	// atomically consumes its short-lived permit and preserves separate
+	// A consensus / B TLS identities. A source-only preflight alone
+	// MUST NOT enable a paid Fly listener.
+	if *mode == "serve-executed-h2" {
+		fmt.Fprintln(stderr, "NO-GO: H2 listener requires provider-verified dual-run operator permit, B OIDC, durable one-use CAS and split transport scopes")
+		return 2
+	}
+	if *mode == "serve" {
 		certB64 := os.Getenv("ZEPHYR_V3_DIRECT_CERT_B64")
 		keyB64 := os.Getenv("ZEPHYR_V3_DIRECT_KEY_B64")
 		operatorKeyHash := os.Getenv("ZEPHYR_V3_DIRECT_OPERATOR_PIN_SHA256")
@@ -707,37 +719,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if os.Getenv("ZEPHYR_V3_DIRECT_SOURCE_SHA") != s.SHA ||
 			os.Getenv("ZEPHYR_V3_DIRECT_RUN_ID") != s.Run ||
 			os.Getenv("ZEPHYR_V3_DIRECT_ATTEMPT") != s.Attempt ||
-			*addr != "" || *certFile != "" || *out != "" || *polkaFile != "" {
+			*addr != "" || *certFile != "" || *out != "" || *polkaFile != "" ||
+			operatorKeyHash != "" || signedEnrollment != "" ||
+			os.Getenv("ZEPHYR_V3_DIRECT_H2_EXPERIMENT_ONLY") != "" {
 			return 2
 		}
-		if *mode == "serve" {
-			// A misconfigured future admin must not silently fall back to
-			// the historical H1-only experiment after requesting H2.
-			if operatorKeyHash != "" || signedEnrollment != "" ||
-				os.Getenv("ZEPHYR_V3_DIRECT_H2_EXPERIMENT_ONLY") != "" {
-				return 2
-			}
-			if runServer(s, certB64, keyB64, ":8080") != nil {
-				fmt.Fprintln(stderr, "NO-GO: Fly direct source-only peer proof failed")
-				return 1
-			}
-			fmt.Fprintln(stdout, "PASS: Fly directly authenticated GH ML-DSA PREVOTE over source-bound hybrid TLS (NO BFT FINALITY)")
-			return 0
-		}
-		// Explicitly separate laboratory-only H2 startup from the
-		// existing Fly controller's fixed -mode=serve command.
-		// No request, validator artifact or public peer can set this flag.
-		if os.Getenv("ZEPHYR_V3_DIRECT_H2_EXPERIMENT_ONLY") != "1" ||
-			operatorKeyHash == "" || signedEnrollment == "" {
-			return 2
-		}
-		if runServerWithOperatorEnrollment(
-			s, certB64, keyB64, ":8080", operatorKeyHash, signedEnrollment,
-		) != nil {
-			fmt.Fprintln(stderr, "NO-GO: independent operator H0-H1-H2 pins or source-run hybrid TLS rejected")
+		if runServer(s, certB64, keyB64, ":8080") != nil {
+			fmt.Fprintln(stderr, "NO-GO: Fly direct source-only peer proof failed")
 			return 1
 		}
-		fmt.Fprintln(stdout, "PASS: experimental Fly Go verified independently enrolled original H1-H2 ML-DSA and hybrid TLS; NO production BFT finality")
+		fmt.Fprintln(stdout, "PASS: Fly directly authenticated GH ML-DSA PREVOTE over source-bound hybrid TLS (NO BFT FINALITY)")
 		return 0
 	}
 	if *mode == "verify-executed-h2" {
