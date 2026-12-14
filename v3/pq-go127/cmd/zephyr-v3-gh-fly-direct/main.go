@@ -62,6 +62,10 @@ type scope struct {
 	RequireExecutedH2   bool
 	ExecutedH2BlockHash [32]byte
 	ExecutedH2StateRoot [32]byte
+	// Only off-path verified ML-DSA operator enrollment may arm H2.
+	// Never set this based on the received peer packet or GH artifacts.
+	OperatorPinEnrollmentVerified bool
+	OperatorPinAuthoritySHA256    [32]byte
 }
 
 func (s scope) ok() bool {

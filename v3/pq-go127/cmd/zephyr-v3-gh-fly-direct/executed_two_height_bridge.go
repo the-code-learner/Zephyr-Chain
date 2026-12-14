@@ -26,6 +26,9 @@ func verifyOriginalExecutedTwoHeightBridgeProof(
 	fail := func() (originalBridgeProof, error) { return originalBridgeProof{}, rejected }
 	if !s.ok() || b == nil || !s.RequireGHRunnerPolka ||
 		!s.RequireExecutedProof || !s.RequireExecutedH2 ||
+		!s.OperatorPinEnrollmentVerified ||
+		s.OperatorPinAuthoritySHA256 == ([32]byte{}) ||
+		s.OperatorPinAuthoritySHA256 == s.PinnedGHKeyHash ||
 		s.ExecutedParentPin.Network == ([32]byte{}) ||
 		s.ExecutedParentPin.BlockHash == ([32]byte{}) ||
 		s.ExecutedParentPin.ActiveRosterRoot == ([32]byte{}) ||
@@ -35,6 +38,14 @@ func verifyOriginalExecutedTwoHeightBridgeProof(
 		s.ExecutedH2BlockHash == ([32]byte{}) ||
 		s.ExecutedH2StateRoot == ([32]byte{}) {
 		return fail()
+	}
+	// Enrolling a current validator's private key as the "independent"
+	// operator authority does not prove separation. Reject it, even when
+	// the signed off-path enrollment itself was cryptographically valid.
+	for _, original := range b.H1.Boots {
+		if sha256.Sum256(original.PublicKey) == s.OperatorPinAuthoritySHA256 {
+			return fail()
+		}
 	}
 	canonical, err := json.Marshal(b)
 	if err != nil || len(canonical) == 0 ||

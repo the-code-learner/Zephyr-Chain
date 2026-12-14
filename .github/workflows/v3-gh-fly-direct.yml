@@ -75,6 +75,9 @@ jobs:
       - name: Four original ML-DSA-65 keys execute H1-H2 on real inner hybrid TLS; refuse two-of-four, downgrade, unpinned state
         working-directory: v3/pq-go127
         run: go test -race -v -count=2 ./cmd/zephyr-v3-gh-fly-direct -run '^TestV3GHFlyExecutedH1H2' -timeout=5m
+      - name: Off-path ML-DSA-65 operator-signed H0-H1-H2 pins reject self-enrollment, forged trust and source-run replay
+        working-directory: v3/pq-go127
+        run: go test -race -v -count=2 ./cmd/zephyr-v3-gh-fly-direct -run '^TestV3GHFlyOffpathMLDSA' -timeout=5m
       - name: New Go1.27 source fully gofmt-canonical
         working-directory: v3/pq-go127
         run: test -z "$(gofmt -l cmd/zephyr-v3-gh-fly-direct/*.go)"

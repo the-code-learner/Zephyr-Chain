@@ -20,8 +20,13 @@ import (
 // Every H1/H2 vote and polka witness here is a GENUINE ML-DSA-65 signature
 // from one of the SAME four original fixture keys. Source proof chronology,
 // distinct physical signers, external genesis and remote HSM are NOT asserted.
-func testOriginalExecutedH1H2TLSFixture(t *testing.T, s scope) (pqwire.GHRunnerExecutedTwoHeightBundle, scope) {
+func testOriginalExecutedH1H2TLSFixture(t *testing.T, s scope) (pqwire.GHRunnerExecutedTwoHeightBundle, scope, *mldsa.PrivateKey) {
 	t.Helper()
+	gh, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.PinnedGHKeyHash = sha256.Sum256(gh.PublicKey().Bytes())
 	h1, parent, start, tip, keys := testExecutedFlyOriginalH1WithKeys(t, s)
 	network := h1.Candidate.Header.Network
 	roster := h1.Candidate.ActiveRoster
@@ -116,18 +121,22 @@ func testOriginalExecutedH1H2TLSFixture(t *testing.T, s scope) (pqwire.GHRunnerE
 		}
 	}
 	s.RequireGHRunnerPolka = true
-	s.RequireExecutedProof = true
-	s.RequireExecutedH2 = true
-	s.ExecutedParentPin = parent
-	s.ExecutedParentStateRoot = start
-	s.ExecutedTipBlockHash = h1.Candidate.Proposal.Target
-	s.ExecutedTipStateRoot = tip
-	s.ExecutedH2BlockHash = targetBlock
-	s.ExecutedH2StateRoot = tip
+	pins := operatorTwoHeightPinValues{
+		Protocol:  twoHeightPinEnrollmentProtocol,
+		SourceSHA: s.SHA, RunID: s.Run, Attempt: s.Attempt,
+		GHRequesterSHA256: s.PinnedGHKeyHash, H0: parent,
+		H0StateRoot: start, H1BlockHash: h1.Candidate.Proposal.Target,
+		H1StateRoot: tip, H2BlockHash: targetBlock, H2StateRoot: tip,
+	}
+	signed, externalOperatorKeyPin := testSignOperatorTwoHeightPins(t, s, pins)
+	s, err = enrollOriginalTwoHeightOperatorPins(s, externalOperatorKeyPin, signed)
+	if err != nil {
+		t.Fatalf("independent test operator failed pre-server source-bound H0-H1-H2 key enrollment: %v", err)
+	}
 	if _, err := verifyOriginalExecutedTwoHeightBridgeProof(s, &b); err != nil {
 		t.Fatalf("genuine two-height original-key evidence failed preflight: %v", err)
 	}
-	return b, s
+	return b, s, gh
 }
 
 func TestV3GHFlyExecutedH1H2RealInnerHybridTLSOriginalKeysAndRemotePins(t *testing.T) {
@@ -149,6 +158,10 @@ func TestV3GHFlyExecutedH1H2RealInnerHybridTLSOriginalKeysAndRemotePins(t *testi
 		{name: "H2 original committee power substituted", mutation: "roster"},
 		{name: "H2 unexpected wallet transfer", mutation: "extra-transfer"},
 		{name: "H2 mode not explicitly enabled", mutation: "disabled"},
+		{name: "H2 source lacks verified off-path operator enrollment", mutation: "no-operator-enrollment"},
+		{name: "H2 source lacks independently trusted operator fingerprint", mutation: "no-operator-key"},
+		{name: "H2 falsely treats GH request key as independent operator", mutation: "self-signed-operator"},
+		{name: "H2 operator key wrongly aliases an original validator", mutation: "validator-as-operator"},
 		{name: "H1-only downgrade despite mandatory H2", mutation: "h1-downgrade"},
 		{name: "mixed H1 and H2 proof injection", mutation: "mixed"},
 		{name: "wrong INNER TLS exporter in signed GH transport", mutation: "exporter"},
@@ -157,7 +170,7 @@ func TestV3GHFlyExecutedH1H2RealInnerHybridTLSOriginalKeysAndRemotePins(t *testi
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := scope{SHA: strings.Repeat("a", 40), Run: "12345", Attempt: "1"}
-			b, s := testOriginalExecutedH1H2TLSFixture(t, s)
+			b, s, gh := testOriginalExecutedH1H2TLSFixture(t, s)
 			switch tc.mutation {
 			case "missing-h2-block":
 				s.ExecutedH2BlockHash = [32]byte{}
@@ -193,17 +206,20 @@ func TestV3GHFlyExecutedH1H2RealInnerHybridTLSOriginalKeysAndRemotePins(t *testi
 				b.H2.Transfers = append(b.H2.Transfers, b.H1.Candidate.Transfers[0])
 			case "disabled":
 				s.RequireExecutedH2 = false
+			case "no-operator-enrollment":
+				s.OperatorPinEnrollmentVerified = false
+			case "no-operator-key":
+				s.OperatorPinAuthoritySHA256 = [32]byte{}
+			case "self-signed-operator":
+				s.OperatorPinAuthoritySHA256 = s.PinnedGHKeyHash
+			case "validator-as-operator":
+				s.OperatorPinAuthoritySHA256 = sha256.Sum256(b.H1.Boots[0].PublicKey)
 			}
 			certB64, keyB64, certPEM := fixturePEM(t)
 			cfg, err := serverConfig(certB64, keyB64)
 			if err != nil {
 				t.Fatal(err)
 			}
-			gh, err := mldsa.GenerateKey(mldsa.MLDSA65())
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.PinnedGHKeyHash = sha256.Sum256(gh.PublicKey().Bytes())
 			ln, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -319,7 +335,7 @@ func TestV3GHFlyExecutedH1H2RealInnerHybridTLSOriginalKeysAndRemotePins(t *testi
 
 func TestV3GHFlyExecutedH1H2PublicPreflightStrictNoSelfPin(t *testing.T) {
 	s := scope{SHA: strings.Repeat("a", 40), Run: "12345", Attempt: "1"}
-	b, s := testOriginalExecutedH1H2TLSFixture(t, s)
+	b, s, _ := testOriginalExecutedH1H2TLSFixture(t, s)
 	raw, err := json.Marshal(b)
 	if err != nil {
 		t.Fatal(err)
