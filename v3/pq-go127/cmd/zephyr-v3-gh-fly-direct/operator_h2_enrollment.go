@@ -67,8 +67,17 @@ func enrollOriginalTwoHeightOperatorPins(
 	if !s.ok() || expectedOperatorKeySHA256 == ([32]byte{}) ||
 		s.PinnedGHKeyHash == ([32]byte{}) ||
 		expectedOperatorKeySHA256 == s.PinnedGHKeyHash ||
-		s.RequireExecutedH2 || s.OperatorPinEnrollmentVerified ||
+		// A partially pre-enrolled scope can carry conflicting trust pins.
+		// Never let an operator packet silently overwrite prior authority.
+		s.RequireExecutedProof || s.RequireExecutedH2 ||
+		s.OperatorPinEnrollmentVerified ||
 		s.OperatorPinAuthoritySHA256 != ([32]byte{}) ||
+		s.ExecutedParentPin != (pqwire.ExperimentalCheckpoint{}) ||
+		s.ExecutedParentStateRoot != ([32]byte{}) ||
+		s.ExecutedTipBlockHash != ([32]byte{}) ||
+		s.ExecutedTipStateRoot != ([32]byte{}) ||
+		s.ExecutedH2BlockHash != ([32]byte{}) ||
+		s.ExecutedH2StateRoot != ([32]byte{}) ||
 		!s.RequireGHRunnerPolka ||
 		len(in.OperatorKey) != pqwire.PublicKeySize ||
 		len(in.SignedWitness) != pqwire.WireSize ||
@@ -76,7 +85,9 @@ func enrollOriginalTwoHeightOperatorPins(
 		v.Protocol != twoHeightPinEnrollmentProtocol ||
 		v.SourceSHA != s.SHA || v.RunID != s.Run || v.Attempt != s.Attempt ||
 		v.GHRequesterSHA256 != s.PinnedGHKeyHash ||
-		v.H0.Network == ([32]byte{}) || v.H0.Height != 0 ||
+		// The signed H0 must be in the exact source/run/attempt chain.
+		// A genuine operator signature must not authorize foreign-network H0.
+		v.H0.Network != s.network() || v.H0.Height != 0 ||
 		v.H0.ActiveEpoch != 0 || v.H0.BlockHash == ([32]byte{}) ||
 		v.H0.ActiveRosterRoot == ([32]byte{}) ||
 		v.H0StateRoot == ([32]byte{}) ||
