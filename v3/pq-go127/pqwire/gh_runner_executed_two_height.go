@@ -10,23 +10,23 @@ import (
 // This packet proves neither cross-host live network finality nor signing
 // chronology, remotely nonrollbackable custody or trusted public genesis.
 type GHRunnerExecutedTwoHeightBundle struct {
-	H1                 GHRunnerExecutedPhaseBundle
-	H2                 ExperimentalProposedCandidate
-	H2Prevotes         [][]byte
-	H2PrevoteQC        []byte
-	H2Precommits       [][]byte
-	H2PrecommitQC      []byte
-	H2PolkaWitnesses   [][]byte
+	H1               GHRunnerExecutedPhaseBundle
+	H2               ExperimentalProposedCandidate
+	H2Prevotes       [][]byte
+	H2PrevoteQC      []byte
+	H2Precommits     [][]byte
+	H2PrecommitQC    []byte
+	H2PolkaWitnesses [][]byte
 }
 
 // GHRunnerExecutedTwoHeightResult contains only independently reverified
 // canonical public commitments. It conveys NO production safety claim.
 type GHRunnerExecutedTwoHeightResult struct {
-	H1                    GHRunnerExecutedPhaseResult
-	H2BlockHash           [32]byte
-	H2StateRoot           [32]byte
-	H2PrevoteQCSHA256     [32]byte
-	H2PrecommitQCSHA256   [32]byte
+	H1                  GHRunnerExecutedPhaseResult
+	H2BlockHash         [32]byte
+	H2StateRoot         [32]byte
+	H2PrevoteQCSHA256   [32]byte
+	H2PrecommitQCSHA256 [32]byte
 }
 
 // VerifyPinnedOriginalGHRunnerExecutedTwoHeight rechecks both heights from
@@ -171,7 +171,7 @@ func VerifyPinnedOriginalGHRunnerExecutedTwoHeight(
 	}
 	return GHRunnerExecutedTwoHeightResult{
 		H1: h1, H2BlockHash: target, H2StateRoot: expectedH2StateRoot,
-		H2PrevoteQCSHA256: polkaDigest,
+		H2PrevoteQCSHA256:   polkaDigest,
 		H2PrecommitQCSHA256: sha256.Sum256(b.H2PrecommitQC),
 	}, nil
 }
