@@ -225,10 +225,10 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 	// become persistent when the independently reviewed input is valid.
 	if _, err := readOfflineOriginalH2Packet(s,
 		operatorTwoHeightPinValues{
-			Protocol: twoHeightPinEnrollmentProtocol,
+			Protocol:  twoHeightPinEnrollmentProtocol,
 			SourceSHA: s.SHA, RunID: s.Run, Attempt: s.Attempt,
 			GHRequesterSHA256: approved.PinnedGHKeyHash,
-			H0: approved.ExecutedParentPin, H0StateRoot: approved.ExecutedParentStateRoot,
+			H0:                approved.ExecutedParentPin, H0StateRoot: approved.ExecutedParentStateRoot,
 			H1BlockHash: approved.ExecutedTipBlockHash, H1StateRoot: approved.ExecutedTipStateRoot,
 			H2BlockHash: approved.ExecutedH2BlockHash, H2StateRoot: approved.ExecutedH2StateRoot,
 		}, publicPath); err != nil {
