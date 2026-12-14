@@ -11,6 +11,8 @@ on:
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/zephyr-v3-fly-controller.test.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-deployment-permit-claims.sql'
+      - 'ci/cloudflare/test_zephyr_v3_h2_permit_claims.py'
       - 'scripts/v3-gh-fly-direct-controller.sh'
       - '.github/workflows/v3-gh-fly-direct.yml'
       - 'docs/v3-gh-fly-direct-boundary.md'
@@ -81,6 +83,8 @@ jobs:
           cache: false
       - name: Existing private broker and V3 controller signed RSA OIDC and exact source app allowlist
         run: node --test ci/cloudflare/zephyr-v3-fly-controller.test.mjs ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs ci/cloudflare/zephyr-v3-gh-fly-direct.test.mjs
+      - name: Separate-run H2 permit D1 one-shot claim schema and multi-connection replay/concurrency tests (NO Cloudflare write)
+        run: python3 -m unittest -v ci/cloudflare/test_zephyr_v3_h2_permit_claims.py
       - name: V3 canonical AST sourceguard forbids all classical imports in non-test Go source
         working-directory: v3/pq-go127
         run: go run ./cmd/zephyr-v3-sourceguard -root .
