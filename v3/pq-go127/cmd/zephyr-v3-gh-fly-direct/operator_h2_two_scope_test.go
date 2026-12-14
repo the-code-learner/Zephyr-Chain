@@ -1,0 +1,251 @@
+package main
+
+import (
+	"bytes"
+	"crypto/mldsa"
+	"crypto/sha256"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zephyr-chain/zephyr-chain/v3/pq-go127/pqwire"
+)
+
+func TestV3GHFlyTwoScopeIndependentOperatorOriginalH1H2SourceAndLaterDeployment(t *testing.T) {
+	source := scope{
+		SHA: strings.Repeat("a", 40), Run: "12345", Attempt: "1",
+		RequireGHRunnerPolka: true,
+	}
+	bundle, originalScope, _ := testOriginalExecutedH1H2TLSFixture(t, source)
+	source.PinnedGHKeyHash = originalScope.PinnedGHKeyHash
+	// The separate deployment GH VM has a newly provisioned transport
+	// ML-DSA-65 key and OIDC run identity. These must NEVER be silently
+	// set to the old original-validator run's key or run ID.
+	newRequester, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployment := scope{
+		SHA: source.SHA, Run: "67890", Attempt: "1",
+		PinnedGHKeyHash: sha256.Sum256(newRequester.PublicKey().Bytes()),
+	}
+	operator, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	operatorKey := operator.PublicKey().Bytes()
+	authority := sha256.Sum256(operatorKey)
+	oldPin := operatorTwoHeightPinValues{
+		Protocol:  twoHeightPinEnrollmentProtocol,
+		SourceSHA: source.SHA, RunID: source.Run, Attempt: source.Attempt,
+		GHRequesterSHA256: source.PinnedGHKeyHash,
+		H0:                originalScope.ExecutedParentPin,
+		H0StateRoot:       originalScope.ExecutedParentStateRoot,
+		H1BlockHash:       originalScope.ExecutedTipBlockHash,
+		H1StateRoot:       originalScope.ExecutedTipStateRoot,
+		H2BlockHash:       originalScope.ExecutedH2BlockHash,
+		H2StateRoot:       originalScope.ExecutedH2StateRoot,
+	}
+	pinTarget, err := operatorTwoHeightPinTarget(oldPin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldWitness, err := pqwire.SignExperimental(
+		operator, pqwire.PurposeWitness, source.network(), 0, 2, 0, pinTarget,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldWire, err := oldWitness.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalEnvelope, err := json.Marshal(signedOperatorTwoHeightPins{
+		Values: oldPin, OperatorKey: operatorKey, SignedWitness: oldWire,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixedNow := time.Unix(1800000000, 0).UTC()
+	originalRaw, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := twoScopeH2DeploymentValues{
+		Protocol:  twoScopeH2DeploymentProtocol,
+		SourceSHA: source.SHA, SourceRun: source.Run, SourceAttempt: source.Attempt,
+		DeploymentSHA: deployment.SHA, DeploymentRun: deployment.Run,
+		DeploymentAttempt:            deployment.Attempt,
+		SourceOperatorEnvelopeSHA256: sha256.Sum256(originalEnvelope),
+		SourceOriginalPacketSHA256:   sha256.Sum256(originalRaw),
+		OperatorAuthoritySHA256:      authority,
+		DeploymentRequesterSHA256:    deployment.PinnedGHKeyHash,
+		ValidFromUnix:                fixedNow.Unix() - 3,
+		ValidUntilUnix:               fixedNow.Unix() + 600,
+	}
+	sign := func(v twoScopeH2DeploymentValues) []byte {
+		t.Helper()
+		target, err := twoScopeH2DeploymentTarget(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := pqwire.SignExperimental(
+			operator, pqwire.PurposeWitness, deployment.network(), 0, 2, 0, target,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := e.MarshalBinary()
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := json.Marshal(signedTwoScopeH2Deployment{
+			Values: v, OperatorKey: operatorKey, SignedWitness: wire,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	genuinePermit := sign(values)
+	got, err := verifyTwoScopeH2ResearchGate(
+		source, deployment, authority, originalEnvelope, &bundle,
+		genuinePermit, fixedNow,
+	)
+	if err != nil || !got.Source.OperatorPinEnrollmentVerified ||
+		!got.Source.RequireExecutedH2 || got.Deployment != deployment ||
+		got.Source.OperatorPinAuthoritySHA256 != authority ||
+		got.Original.h2Hash != originalScope.ExecutedH2BlockHash ||
+		got.Original.h2Root != originalScope.ExecutedH2StateRoot ||
+		got.Original.executedHash != originalScope.ExecutedTipBlockHash ||
+		got.Original.executedRoot != originalScope.ExecutedTipStateRoot ||
+		got.PermitHash != sha256.Sum256(genuinePermit) {
+		t.Fatalf("genuine two-scope signed source and independent deployment admission failed: %v", err)
+	}
+
+	refuse := func(name string, src, dep scope, anchor [32]byte, old []byte,
+		b *pqwire.GHRunnerExecutedTwoHeightBundle, permit []byte, now time.Time) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			got, e := verifyTwoScopeH2ResearchGate(src, dep, anchor, old, b, permit, now)
+			if e == nil || got != (verifiedTwoScopeH2Research{}) {
+				t.Fatal("foreign, expired, replaced or self-pinned dual-scope deployment accepted")
+			}
+		})
+	}
+	refuse("no independent operator authority", source, deployment, [32]byte{},
+		originalEnvelope, &bundle, genuinePermit, fixedNow)
+	refuse("substituted operator anchor", source, deployment,
+		sha256.Sum256([]byte("forged independent operator")),
+		originalEnvelope, &bundle, genuinePermit, fixedNow)
+	refuse("original source and deployment cannot be same run", source,
+		scope{SHA: source.SHA, Run: source.Run, Attempt: "2",
+			PinnedGHKeyHash: deployment.PinnedGHKeyHash}, authority,
+		originalEnvelope, &bundle, genuinePermit, fixedNow)
+	changedDeployment := deployment
+	changedDeployment.Run = "67891"
+	refuse("foreign deployment GH OIDC run", source, changedDeployment,
+		authority, originalEnvelope, &bundle, genuinePermit, fixedNow)
+	changedDeployment = deployment
+	changedDeployment.Attempt = "2"
+	refuse("replayed deployment attempt", source, changedDeployment,
+		authority, originalEnvelope, &bundle, genuinePermit, fixedNow)
+	changedDeployment = deployment
+	changedDeployment.SHA = strings.Repeat("b", 40)
+	refuse("changed reviewed deployment source SHA", source, changedDeployment,
+		authority, originalEnvelope, &bundle, genuinePermit, fixedNow)
+	changedDeployment = deployment
+	changedDeployment.PinnedGHKeyHash = sha256.Sum256([]byte("second GH transport key"))
+	refuse("deployment swaps original pinned GH transport requester",
+		source, changedDeployment, authority, originalEnvelope, &bundle,
+		genuinePermit, fixedNow)
+	changedDeployment = deployment
+	changedDeployment.PinnedGHKeyHash = source.PinnedGHKeyHash
+	refuse("transport GH self-reuses original source requester identity",
+		source, changedDeployment, authority, originalEnvelope, &bundle,
+		genuinePermit, fixedNow)
+	changedDeployment = deployment
+	changedDeployment.RequireExecutedH2 = true
+	refuse("tainted prearmed deployment trust scope", source,
+		changedDeployment, authority, originalEnvelope, &bundle,
+		genuinePermit, fixedNow)
+	changedSource := source
+	changedSource.Run = "12346"
+	refuse("foreign original source GH run", changedSource, deployment,
+		authority, originalEnvelope, &bundle, genuinePermit, fixedNow)
+	changedSource = source
+	changedSource.PinnedGHKeyHash = deployment.PinnedGHKeyHash
+	refuse("original requester changed after separate approval", changedSource,
+		deployment, authority, originalEnvelope, &bundle, genuinePermit, fixedNow)
+	changedSource = source
+	changedSource.OperatorPinEnrollmentVerified = true
+	refuse("partly preenrolled source may not overwrite offpath pin", changedSource,
+		deployment, authority, originalEnvelope, &bundle, genuinePermit, fixedNow)
+	refuse("no original public packet", source, deployment, authority,
+		originalEnvelope, nil, genuinePermit, fixedNow)
+	badBundle := bundle
+	badBundle.H2Precommits = append([][]byte(nil), bundle.H2Precommits...)
+	badBundle.H2Precommits[0] = append([]byte(nil), bundle.H2Precommits[0]...)
+	badBundle.H2Precommits[0][len(badBundle.H2Precommits[0])-1] ^= 0x10
+	refuse("tampered original H2 FIPS204 precommit before deployment",
+		source, deployment, authority, originalEnvelope, &badBundle,
+		genuinePermit, fixedNow)
+	refuse("unknown original operator JSON", source, deployment, authority,
+		append(append([]byte(nil), originalEnvelope...), []byte("{}")...),
+		&bundle, genuinePermit, fixedNow)
+	refuse("duplicate original operator H0-H1-H2 key", source, deployment,
+		authority, bytes.Replace(originalEnvelope, []byte(`"Values":`),
+			[]byte(`"Values":null,"Values":`), 1),
+		&bundle, genuinePermit, fixedNow)
+	refuse("trailing deployment permit", source, deployment, authority,
+		originalEnvelope, &bundle, append(append([]byte(nil), genuinePermit...), []byte("{}")...),
+		fixedNow)
+	refuse("duplicate deployment permit values", source, deployment, authority,
+		originalEnvelope, &bundle,
+		bytes.Replace(genuinePermit, []byte(`"Values":`),
+			[]byte(`"Values":null,"Values":`), 1), fixedNow)
+	refuse("not before validity window", source, deployment, authority,
+		originalEnvelope, &bundle, genuinePermit, fixedNow.Add(-time.Hour))
+	refuse("expired approval", source, deployment, authority,
+		originalEnvelope, &bundle, genuinePermit, fixedNow.Add(11*time.Minute))
+	refuse("zero verifier wall clock", source, deployment, authority,
+		originalEnvelope, &bundle, genuinePermit, time.Time{})
+	changed := values
+	changed.ValidUntilUnix = changed.ValidFromUnix + int64(twoScopeH2MaxPermitLifetime/time.Second) + 1
+	refuse("separately signed too long permit", source, deployment, authority,
+		originalEnvelope, &bundle, sign(changed), fixedNow)
+	changed = values
+	changed.SourceOriginalPacketSHA256 = sha256.Sum256([]byte("substituted original six-host proof"))
+	refuse("operator signed a different exact original six-VM packet", source,
+		deployment, authority, originalEnvelope, &bundle, sign(changed), fixedNow)
+	changed = values
+	changed.SourceOperatorEnvelopeSHA256 = sha256.Sum256([]byte("different original envelope"))
+	refuse("real signature on swapped original operator approval", source,
+		deployment, authority, originalEnvelope, &bundle, sign(changed), fixedNow)
+	changed = values
+	changed.DeploymentRun = "98765"
+	refuse("real signature on different deployment run", source, deployment,
+		authority, originalEnvelope, &bundle, sign(changed), fixedNow)
+	changed = values
+	changed.OperatorAuthoritySHA256 = sha256.Sum256([]byte("other authority"))
+	refuse("real signature endorses foreign authority", source, deployment,
+		authority, originalEnvelope, &bundle, sign(changed), fixedNow)
+	changed = values
+	changed.DeploymentRequesterSHA256 = sha256.Sum256([]byte("forged deployment requester"))
+	refuse("real signature endorses foreign GH transport requester",
+		source, deployment, authority, originalEnvelope, &bundle, sign(changed), fixedNow)
+	// Invalid ML-DSA wire must fail even with perfectly matching public
+	// hashes and all correctly approved original source checkpoint pins.
+	var wire signedTwoScopeH2Deployment
+	if err := json.Unmarshal(genuinePermit, &wire); err != nil {
+		t.Fatal(err)
+	}
+	wire.SignedWitness[100] ^= 0x10
+	badPermit, err := json.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse("forged deployment ML-DSA-65 operator signature", source, deployment,
+		authority, originalEnvelope, &bundle, badPermit, fixedNow)
+}
