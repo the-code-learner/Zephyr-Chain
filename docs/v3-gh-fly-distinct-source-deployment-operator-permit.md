@@ -281,3 +281,48 @@ actual physical A-consensus/B-transport split and rollback/fault
 recovery. GitHub RSA OIDC is an administrative control-plane token,
 not a PQ X.509 transport/production-chain security proof.
 **Mainnet remains NO-GO.**
+
+
+## 14 December 2026 — provider-owned time, OIDC expiration and post-Go CAS fence (NOT ROUTED)
+
+Source-only H2 admission previously accepted `nowUnix` as a
+`claimOnce` request parameter. A future endpoint wrapping that
+function could accidentally pass attacker-controlled time into both
+GitHub RS256 OIDC authentication and one-use D1 receipt validation,
+making replay of expired JWTs or operator permits possible.
+
+The isolated `createResearchOnlyH2ClaimGate` now reads the time
+**only** from a provider-owned `trustedClockUnix` factory parameter
+(defaulting to the Worker process clock). The public request accepts
+exactly `authorization` and `publicEvidence`; any third key,
+including `nowUnix`, is rejected **before** JWKS, Go verification or
+D1. Tests may inject a fake clock at construction, not via a request.
+
+The real GitHub RS256 OIDC verifier now retains `expiresAtUnix` from
+the **verified signed JWT**, alongside SHA/run/attempt, in its private
+identity object; no claim was added to the JWT itself and existing
+public Worker endpoints are unchanged. The H2 gate checks provider
+time before OIDC, after JWKS authentication, and again after the Go
+FIPS204 verification returns. It denies a missing/invalid or
+backward-moving clock, a JWT expired during any intermediate step,
+more than 90 seconds of total admission work, and a permit expired
+while Go was running. Exactly one SQL INSERT can occur only after
+the final clock/JWT/permit/identity checks; `claimed_unix` uses that
+last trusted time sample, **not** a caller-provided value. All
+responses continue to include `fly_launch_authorized:false` and
+`mainnet_authorized:false`.
+
+Adversarial Node tests use genuine RSA-signed synthetic GitHub JWTs
+to exercise requester time spoofing, expired token replay, clock
+rollback and unknown provider clock, expiry while awaiting JWKS,
+time changes during the Go mock, elapsed-work threshold, and an
+operator permit expiring after cryptographic verification started.
+No test deploys Cloudflare D1 or Fly, starts the disabled H2 server
+mode, or replaces the actual Go ML-DSA-65 verification requirements.
+
+**Mainnet remains NO-GO.** This prevents a future time-control
+bypass, but it does not provide an independently operated signer,
+a trusted Go↔controller interprocess channel, the H2 deployed D1
+table, or multi-provider executed H1→H2 BFT finality. Cloudflare
+continues to be administrative only; GitHub Actions holds no Fly
+API credentials and the actual V3 peer data plane is separate.
