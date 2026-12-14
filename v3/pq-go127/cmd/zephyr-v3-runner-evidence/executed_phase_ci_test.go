@@ -322,6 +322,88 @@ func TestExecutedLiveFourOriginalKeysReexecuteBeforeBlockPREVOTEAndConditionalPR
 		h2Report.MainnetAuthorized {
 		t.Fatal("source-only H1->H2 verified public evidence invalid")
 	}
+	// The separate physical GH-Fly transport is allowed to receive ONLY
+	// a source-run-scoped, independently reverified PUBLIC H1/H2 packet,
+	// never the source report's self-asserted independent-genesis flags.
+	workspace := filepath.Dir(dir)
+	t.Setenv("GITHUB_WORKSPACE", workspace)
+	exportReport := filepath.Join(workspace, "report")
+	if err := os.Mkdir(exportReport, 0700); err != nil {
+		t.Fatal(err)
+	}
+	exportInput := filepath.Join(exportReport, "original-gh-executed-h1-h2-source-proof.json")
+	exportOutput := filepath.Join(exportReport, "original-gh-fly-executed-h1-h2-public-bundle.json")
+	sourceRaw, err := os.ReadFile(h2ReportPath)
+	if err != nil || os.WriteFile(exportInput, sourceRaw, 0600) != nil {
+		t.Fatal("cannot create original source-run public export fixture")
+	}
+	executedMustRun(t, c, "exec-h2-export-gh-fly", "-candidate", exportInput, "-out", exportOutput)
+	var exported pqwire.GHRunnerExecutedTwoHeightBundle
+	if readExecutedJSON(exportOutput, maxExecutedFlyH1H2BundleBytes, &exported) != nil ||
+		!bytes.Equal(exported.H1.Boots[0].PublicKey, h2Report.H1.Boots[0].PublicKey) ||
+		exported.H1.Candidate.Proposal.Target != h2Report.H1.Candidate.Proposal.Target ||
+		exported.H2.Proposal.Target != h2Report.H2.Proposal.Target ||
+		len(exported.H2Precommits) != 4 || len(exported.H2PolkaWitnesses) != 4 {
+		t.Fatal("canonical H1/H2 original GH-Fly public packet lost signed proof")
+	}
+	if raw, err := os.ReadFile(exportOutput); err != nil ||
+		bytes.Contains(raw, []byte("OperatorKey")) ||
+		bytes.Contains(raw, []byte("PrivateKey")) ||
+		bytes.Contains(raw, []byte("independent_genesis")) {
+		t.Fatal("original GH-Fly source export unexpectedly contains secrets or self-trusted authority")
+	}
+	if os.Remove(exportOutput) != nil {
+		t.Fatal("cannot reset exclusive public proof export")
+	}
+	rejectExport := func(name string, edit func(*executedH2PublicProof)) {
+		t.Helper()
+		t.Run("GH-Fly export rejects "+name, func(t *testing.T) {
+			var forged executedH2PublicProof
+			if json.Unmarshal(sourceRaw, &forged) != nil {
+				t.Fatal("invalid original public report")
+			}
+			edit(&forged)
+			encoded, err := json.Marshal(forged)
+			if err != nil || os.WriteFile(exportInput, encoded, 0600) != nil {
+				t.Fatal("could not create modified public report")
+			}
+			executedMustRefuse(t, c, "exec-h2-export-gh-fly",
+				"-candidate", exportInput, "-out", exportOutput)
+			if _, err := os.Stat(exportOutput); !os.IsNotExist(err) {
+				t.Fatal("exporter created a success artifact from invalid signed H1/H2 evidence")
+			}
+		})
+	}
+	rejectExport("wrong original H1 proposer signed target", func(p *executedH2PublicProof) {
+		p.H1.Candidate.Proposal.Target[0] ^= 1
+	})
+	rejectExport("H2 PRECOMMIT original ML-DSA signature", func(p *executedH2PublicProof) {
+		p.H2Precommits[1][200] ^= 1
+	})
+	rejectExport("two-of-four H2 PREVOTEs", func(p *executedH2PublicProof) {
+		p.H2Prevotes = p.H2Prevotes[:2]
+	})
+	rejectExport("remote trust self-assertion", func(p *executedH2PublicProof) {
+		p.ExternalGenesisTrustVerified = true
+	})
+	rejectExport("claim physical Fly peers", func(p *executedH2PublicProof) {
+		p.RealWANTransportVerified = true
+	})
+	rejectExport("foreign source SHA", func(p *executedH2PublicProof) {
+		p.Commit = strings.Repeat("a", 40)
+	})
+	rejectExport("H1 hash mismatch in signed report", func(p *executedH2PublicProof) {
+		p.H1Hash = strings.Repeat("0", 64)
+	})
+	rejectExport("H2 reported hash mismatch", func(p *executedH2PublicProof) {
+		p.H2Hash = strings.Repeat("f", 64)
+	})
+	rejectExport("false H2 state continuity", func(p *executedH2PublicProof) {
+		p.H2StateRoot = strings.Repeat("a", 64)
+	})
+	if os.WriteFile(exportInput, sourceRaw, 0600) != nil {
+		t.Fatal("cannot restore original verified public source report")
+	}
 	// A different package's source-independent verifier (usable by a
 	// future Fly peer) MUST recompute both actual original-key H1/H2 QCs
 	// and exact H1 wallet execution from distinct trusted external pins.

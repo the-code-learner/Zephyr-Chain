@@ -841,11 +841,24 @@ jobs:
             (.verified_h1_hash_hex|test("^[0-9a-f]{64}$")) and
             (.verified_h2_hash_hex|test("^[0-9a-f]{64}$"))
           ' "$GITHUB_WORKSPACE/report/original-gh-executed-h1-h2-source-proof.json"
+      - name: Sixth GH VM exports separately reverified original-signed H1-H2 public packet for future off-path-pinned GH-Fly transport
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence exec-h2-export-gh-fly \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -candidate "$GITHUB_WORKSPACE/report/original-gh-executed-h1-h2-source-proof.json" \
+            -out "$GITHUB_WORKSPACE/report/original-gh-fly-executed-h1-h2-public-bundle.json"
+          test "$(stat -c '%a' "$GITHUB_WORKSPACE/report/original-gh-fly-executed-h1-h2-public-bundle.json")" = 600
+          test "$(wc -c < "$GITHUB_WORKSPACE/report/original-gh-fly-executed-h1-h2-public-bundle.json")" -le 524288
+          jq -e '(.H1.SourceSHA==$ENV.GITHUB_SHA) and (.H1.RunID==$ENV.GITHUB_RUN_ID) and (.H1.Attempt==$ENV.GITHUB_RUN_ATTEMPT) and (.H2.Transfers|length)==0 and (.H2Prevotes|length)==4 and (.H2Precommits|length)==4 and (.H2PolkaWitnesses|length)==4' \
+            "$GITHUB_WORKSPACE/report/original-gh-fly-executed-h1-h2-public-bundle.json"
       - uses: actions/upload-artifact@v6
         with:
           name: v3-original-four-GH-executed-H1-H2-same-key-public-proof
           path: |
             report/original-gh-executed-h1-h2-source-proof.json
+            report/original-gh-fly-executed-h1-h2-public-bundle.json
             report/original-gh-two-of-four-no-quorum-proof.json
           if-no-files-found: error
           retention-days: 7
