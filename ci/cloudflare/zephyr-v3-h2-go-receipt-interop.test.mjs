@@ -10,6 +10,7 @@ import {join} from 'node:path';
 import {createResearchOnlyH2ClaimGate,H2_SOURCE_ONLY_INSERT_SQL}
   from './zephyr-v3-h2-oidc-claim-source.mjs';
 import {createResearchOnlyH2AttestedClaimGate} from './zephyr-v3-h2-attested-claim-source.mjs';
+import {createTemporaryH2RuntimeProbe} from './zephyr-v3-h2-native-runtime-probe.mjs';
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const stamp=1800000000;
@@ -295,3 +296,59 @@ test('signed attestation remains B-OIDC bound and one-use across concurrent call
   assert.equal(out.filter(s=>s==='ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH').length,1);
   assert.equal(out.filter(s=>s==='ZEPHYR_V3_H2_NO_GO_PERMIT_ALREADY_CONSUMED').length,7);
 });
+
+test('isolated LAB-only runtime probe verifies actual Go receipt and rejects altered signature and payload',async()=>{
+  const handler=createTemporaryH2RuntimeProbe(Math.floor(Date.now()/1000)+60);
+  const url='https://lab.invalid/v3-native-fips204-lab';
+  const body=JSON.stringify(signed);
+  const request=(data=body,headers={'Content-Type':'application/json'})=>
+    new Request(url,{method:'POST',headers,body:data});
+  const response=await handler(request());
+  assert.equal(response.status,200);
+  const result=await response.json();
+  assert.equal(result.probe,'ZEPHYR_V3_NATIVE_MLDSA65_LAB_ONLY');
+  assert.equal(result.pass,true);
+  assert.equal(result.signatureVerified,true);
+  assert.equal(result.alteredRejected,true);
+  assert.equal(result.payloadRejected,true);
+  assert.equal(result.publicKeyBytes,1952);
+  assert.equal(result.signatureBytes,3309);
+  assert.equal(result.fly_launch_authorized,false);
+  assert.equal(result.mainnet_authorized,false);
+  assert.equal(result.bodySHA256,Buffer.from(await crypto.subtle.digest('SHA-256',
+    new TextEncoder().encode(body))).toString('hex'));
+  assert.equal((await handler(new Request(url))).status,404);
+  assert.equal((await handler(request('x'.repeat(16385)))).status,413);
+  assert.equal((await handler(request(body,{}))).status,415);
+  assert.equal((await handler(request(JSON.stringify({...signed,receipt:{
+    ...receipt,deploymentRun:'98765'}})))).status,400);
+  const expired=createTemporaryH2RuntimeProbe(Math.floor(Date.now()/1000)-1);
+  assert.equal((await expired(request())).status,410);
+});
+
+// A deliberately opt-in network test of an isolated, zero-binding, expiring
+// diagnostic Worker. Never a required production dependency. The endpoint
+// is pinned to the dedicated Zephyr test hostname and exact lab route.
+const probeURL=process.env.ZEPHYR_V3_H2_RUNTIME_PROBE_URL;
+if(probeURL){
+  test('real Cloudflare Worker runtime verifies Go FIPS204 public receipt',async()=>{
+    assert.match(probeURL,/^https:\/\/zephyr-v3-h2-runtime-probe-[a-z0-9-]{1,36}\.partnerships-536\.workers\.dev\/v3-native-fips204-lab$/);
+    const body=JSON.stringify(signed);
+    const response=await fetch(probeURL,{method:'POST',redirect:'error',
+      headers:{'Content-Type':'application/json'},body,signal:AbortSignal.timeout(20000)});
+    assert.equal(response.status,200);
+    const r=await response.json();
+    assert.equal(r.probe,'ZEPHYR_V3_NATIVE_MLDSA65_LAB_ONLY');
+    assert.equal(r.pass,true);
+    assert.equal(r.signatureVerified,true);
+    assert.equal(r.alteredRejected,true);
+    assert.equal(r.payloadRejected,true);
+    assert.equal(r.bodySHA256,Buffer.from(await crypto.subtle.digest('SHA-256',
+      new TextEncoder().encode(body))).toString('hex'));
+    assert.equal(r.publicKeyBytes,1952);
+    assert.equal(r.signatureBytes,3309);
+    assert.equal(r.fly_launch_authorized,false);
+    assert.equal(r.mainnet_authorized,false);
+    console.log('REMOTE_FIPS204_LAB_PASS: Go signature verified by Cloudflare runtime; signature and payload mutations refused; body hash '+r.bodySHA256);
+  });
+}

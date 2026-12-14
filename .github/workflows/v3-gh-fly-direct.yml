@@ -16,6 +16,8 @@ on:
       - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.test.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-go-receipt-interop.test.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-attested-claim-source.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-attestation-verifier.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-native-runtime-probe.mjs'
       - 'ci/cloudflare/test_zephyr_v3_h2_permit_claims.py'
       - 'scripts/v3-gh-fly-direct-controller.sh'
       - '.github/workflows/v3-gh-fly-direct.yml'
@@ -33,6 +35,8 @@ on:
       - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.test.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-go-receipt-interop.test.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-attested-claim-source.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-attestation-verifier.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-native-runtime-probe.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'scripts/v3-gh-fly-direct-controller.sh'
       - '.github/workflows/v3-gh-fly-direct.yml'
@@ -130,6 +134,7 @@ jobs:
       - name: Genuine Go FIPS204 H1-H2 signed attestation verified by native ML-DSA-65 Web Crypto, B OIDC and atomic D1 mock (NO Fly)
         env:
           ZEPHYR_V3_H2_GO_D1_RECEIPT_OUTPUT: ${{ runner.temp }}/zephyr-v3-h2-go-verified-public-receipt.json
+          ZEPHYR_V3_H2_RUNTIME_PROBE_URL: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'security/v3-native-cloudflare-go-attestation-probe-20261214' && 'https://zephyr-v3-h2-runtime-probe-435-20261214.partnerships-536.workers.dev/v3-native-fips204-lab' || '' }}
         shell: bash
         run: |
           set -euo pipefail
