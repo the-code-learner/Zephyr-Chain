@@ -68,12 +68,17 @@ func TestV3GHFlyTwoScopeIndependentOperatorOriginalH1H2SourceAndLaterDeployment(
 		t.Fatal(err)
 	}
 	fixedNow := time.Unix(1800000000, 0).UTC()
+	originalRaw, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
 	values := twoScopeH2DeploymentValues{
 		Protocol: twoScopeH2DeploymentProtocol,
 		SourceSHA: source.SHA, SourceRun: source.Run, SourceAttempt: source.Attempt,
 		DeploymentSHA: deployment.SHA, DeploymentRun: deployment.Run,
 		DeploymentAttempt: deployment.Attempt,
 		SourceOperatorEnvelopeSHA256: sha256.Sum256(originalEnvelope),
+		SourceOriginalPacketSHA256: sha256.Sum256(originalRaw),
 		OperatorAuthoritySHA256: authority,
 		DeploymentRequesterSHA256: deployment.PinnedGHKeyHash,
 		ValidFromUnix: fixedNow.Unix() - 3,
@@ -210,6 +215,10 @@ func TestV3GHFlyTwoScopeIndependentOperatorOriginalH1H2SourceAndLaterDeployment(
 	changed.ValidUntilUnix = changed.ValidFromUnix + int64(twoScopeH2MaxPermitLifetime/time.Second) + 1
 	refuse("separately signed too long permit", source, deployment, authority,
 		originalEnvelope, &bundle, sign(changed), fixedNow)
+	changed = values
+	changed.SourceOriginalPacketSHA256 = sha256.Sum256([]byte("substituted original six-host proof"))
+	refuse("operator signed a different exact original six-VM packet", source,
+		deployment, authority, originalEnvelope, &bundle, sign(changed), fixedNow)
 	changed = values
 	changed.SourceOperatorEnvelopeSHA256 = sha256.Sum256([]byte("different original envelope"))
 	refuse("real signature on swapped original operator approval", source,
