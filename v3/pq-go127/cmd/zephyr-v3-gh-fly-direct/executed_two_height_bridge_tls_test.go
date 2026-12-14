@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"os"
@@ -129,7 +131,14 @@ func testOriginalExecutedH1H2TLSFixture(t *testing.T, s scope) (pqwire.GHRunnerE
 		H1StateRoot: tip, H2BlockHash: targetBlock, H2StateRoot: tip,
 	}
 	signed, externalOperatorKeyPin := testSignOperatorTwoHeightPins(t, s, pins)
-	s, err = enrollOriginalTwoHeightOperatorPins(s, externalOperatorKeyPin, signed)
+	adminJSON, err := json.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err = parseProviderOperatorEnrollment(
+		s, hex.EncodeToString(externalOperatorKeyPin[:]),
+		base64.StdEncoding.EncodeToString(adminJSON),
+	)
 	if err != nil {
 		t.Fatalf("independent test operator failed pre-server source-bound H0-H1-H2 key enrollment: %v", err)
 	}
