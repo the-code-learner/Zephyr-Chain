@@ -5,7 +5,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
-import {readFileSync,statSync} from 'node:fs';
+import {readFileSync,openSync,fstatSync,closeSync,constants} from 'node:fs';
 import {join} from 'node:path';
 import {createResearchOnlyH2ClaimGate,H2_SOURCE_ONLY_INSERT_SQL}
   from './zephyr-v3-h2-oidc-claim-source.mjs';
@@ -17,9 +17,22 @@ assert.equal(process.env.GITHUB_ACTIONS,'true');
 assert.equal(process.env.GITHUB_REPOSITORY,'the-code-learner/Zephyr-Chain');
 assert.equal(file,join(process.env.RUNNER_TEMP,
   'zephyr-v3-h2-go-verified-public-receipt.json'));
-assert.ok(statSync(file).isFile());
-assert.equal(statSync(file).mode&0o077,0,'ephemeral public fixture is not world-accessible');
-const receipt=JSON.parse(readFileSync(file,'utf8'));
+// One O_NOFOLLOW open, then inspect and read the SAME descriptor. Avoid
+// check-then-reopen TOCTOU (CodeQL: potential file system race condition).
+// O_EXCL|O_CREAT in the Go producer separately forbids symlink overwrite.
+const fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW);
+let raw;
+try{
+  const stat=fstatSync(fd);
+  assert.ok(stat.isFile(),'verified public fixture must be a regular file');
+  assert.equal(stat.nlink,1,'hard-linked fixture must be refused');
+  assert.equal(stat.mode&0o077,0,'ephemeral public fixture is not world-accessible');
+  assert.ok(stat.size>1&&stat.size<4096,'bounded public receipt');
+  raw=readFileSync(fd,'utf8');
+}finally{
+  closeSync(fd);
+}
+const receipt=JSON.parse(raw);
 const expectedKeys=[
   'deploymentAttempt','deploymentRequesterSHA256','deploymentRun','deploymentSHA',
   'operatorAuthoritySHA256','permitSHA256','sourceAttempt',
