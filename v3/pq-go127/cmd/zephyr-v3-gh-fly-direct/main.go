@@ -644,11 +644,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	verifierKeyFile := f.String("verifier-key-file", "", "independently controlled verifier seed; offline only")
 	verifierSHA := f.String("verifier-sha256", "", "independently pinned verifier public key SHA-256; offline only")
 	out := f.String("out", "", "")
+	challenge := f.String("b-challenge", "", "public provider challenge SHA256-sized hex")
+	requesterPin := f.String("b-requester-sha256", "", "public requester key fingerprint")
+	jwtDigest := f.String("b-oidc-sha256", "", "SHA256 of compact JWT; never the token itself")
 	if f.Parse(args) != nil || f.NArg() != 0 {
 		return 2
 	}
 	s := scope{SHA: *sha, Run: *rid, Attempt: *attempt}
 	if !s.ok() {
+		return 2
+	}
+	if *mode != "prove-b-requester" && *mode != "prove-b-requester-lab" &&
+		(*challenge != "" || *requesterPin != "" || *jwtDigest != "") {
 		return 2
 	}
 	if *mode == "offline-verifier-attest-h2" {
@@ -710,6 +717,40 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// server, probe, issuance or transport mode.
 	if *approvalFile != "" || *operatorKeyFile != "" || *sourceEnrollmentFile != "" {
 		return 2
+	}
+	if *mode == "prove-b-requester" || *mode == "prove-b-requester-lab" {
+		lab := *mode == "prove-b-requester-lab"
+		if *addr != "" || *certFile != "" || *polkaFile != "" || *out != "" ||
+			(lab && !originalBRequesterLabRunner(s)) ||
+			(!lab && (!originalGHRunner(s) || os.Getenv("GITHUB_WORKFLOW_REF") != bRequesterMainWorkflow)) ||
+			!validBRequesterDigest(*challenge) || !validBRequesterDigest(*requesterPin) ||
+			!validBRequesterDigest(*jwtDigest) {
+			return 2
+		}
+		key, err := loadPinnedGHKey()
+		if err != nil {
+			return 2
+		}
+		proof, err := makeBRequesterProof(s, *challenge, *requesterPin, *jwtDigest, key)
+		if err != nil || json.NewEncoder(stdout).Encode(proof) != nil {
+			return 2
+		}
+		return 0
+	}
+	if *challenge != "" || *requesterPin != "" || *jwtDigest != "" {
+		return 2
+	}
+	if *mode == "issue-b-requester-lab-key" {
+		if !originalBRequesterLabRunner(s) || *addr != "" || *certFile != "" ||
+			*out != pinnedGHKeyFile() || *polkaFile != "" {
+			return 2
+		}
+		publicDigest, err := issuePinnedGHKey(*out)
+		if err != nil {
+			return 2
+		}
+		fmt.Fprintln(stdout, publicDigest)
+		return 0
 	}
 	if *mode == "issue-key" {
 		if !originalGHRunner(s) || *addr != "" || *certFile != "" ||

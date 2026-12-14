@@ -14,6 +14,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,10 +81,22 @@ func loadPinnedGHKey() (*mldsa.PrivateKey, error) {
 		info.Size() < 1 || info.Size() > 4096 {
 		return nil, rejected
 	}
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, rejected
 	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() ||
+		opened.Mode().Perm() != 0600 || opened.Size() != mldsa.PrivateKeySize {
+		return nil, rejected
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, mldsa.PrivateKeySize+1))
+	if err != nil || len(raw) != mldsa.PrivateKeySize {
+		clear(raw)
+		return nil, rejected
+	}
+	defer clear(raw)
 	key, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), raw)
 	if err != nil {
 		return nil, rejected

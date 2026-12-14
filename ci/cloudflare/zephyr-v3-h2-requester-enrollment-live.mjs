@@ -1,7 +1,11 @@
 // Same-repository PR laboratory, real GitHub OIDC + native ML-DSA-65.
-// Only in-memory token/key handling; no artifact, Fly, Worker or D1 access.
+// Bearer stays in JS memory. Go owns the exclusive runner-local seed.
+// No artifact, Fly, Worker or D1 access.
 import {webcrypto} from 'node:crypto';
-import {labBEnrollmentAudience,bRequesterProofMessage,requesterSHA256,
+import {execFileSync} from 'node:child_process';
+import {join} from 'node:path';
+import {unlinkSync} from 'node:fs';
+import {labBEnrollmentAudience,requesterSHA256,
   verifyLabBRequesterEnrollment,verifyBRequesterEnrollment}
   from './zephyr-v3-h2-requester-enrollment.mjs';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
@@ -13,10 +17,20 @@ async function main(){
     attempt:process.env.GITHUB_RUN_ATTEMPT,ref:process.env.GITHUB_REF,
     workflowSHA:process.env.GITHUB_WORKFLOW_SHA,
     challenge:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex')};
-  const algorithm={name:'ML-DSA-65'};
-  const key=await crypto.subtle.generateKey(algorithm,false,['sign','verify']);
-  const pub=await crypto.subtle.exportKey('raw-public',key.publicKey);
-  const pin=await requesterSHA256(pub);
+  const bin=join(process.env.RUNNER_TEMP,'zephyr-v3-h2-requester-lab');
+  const seedPath=join(process.env.RUNNER_TEMP,'zephyr-v3-gh-fly-direct-mldsa.key');
+  // Child does not inherit bearer minting credentials or the JWT. Only
+  // public digest arguments and the fixed runner-local seed path are used.
+  const env=Object.fromEntries(['RUNNER_TEMP','RUNNER_OS','GITHUB_ACTIONS',
+    'GITHUB_REPOSITORY','GITHUB_EVENT_NAME','GITHUB_REF','GITHUB_WORKFLOW_REF',
+    'GITHUB_SHA','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT'].map(k=>[k,process.env[k]]));
+  const args=['-sha='+e.sha,'-run='+e.run,'-attempt='+e.attempt];
+  const go=extra=>execFileSync(bin,[...args,...extra],{
+    env,encoding:'utf8',timeout:10000,maxBuffer:16384,stdio:['ignore','pipe','pipe']
+  });
+  const pin=go(['-mode=issue-b-requester-lab-key','-out='+seedPath]).trim();
+  if(!/^[a-f0-9]{64}$/.test(pin))throw Error('invalid Go fingerprint');
+  try{
   const url=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
   if(url.protocol!=='https:'||!url.hostname.endsWith('.actions.githubusercontent.com')||
     url.username||url.password||url.port||!process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN)
@@ -29,21 +43,24 @@ async function main(){
   const token=(await response.json()).value;
   if(typeof token!=='string'||token.length>14000)throw Error('invalid GitHub response');
   const digest=await requesterSHA256(new TextEncoder().encode(token));
-  const sig=await crypto.subtle.sign(algorithm,key.privateKey,bRequesterProofMessage(e,pin,digest));
-  const proof={protocol:'zephyr/v3/h2/b-requester-proof/1',sha:e.sha,run:e.run,
-    attempt:e.attempt,challenge:e.challenge,publicKeyB64:Buffer.from(pub).toString('base64'),
-    signatureB64:Buffer.from(sig).toString('base64')};
+  const proof=JSON.parse(go(['-mode=prove-b-requester-lab',
+    '-b-challenge='+e.challenge,'-b-requester-sha256='+pin,
+    '-b-oidc-sha256='+digest]));
+  if(await requesterSHA256(Buffer.from(proof.publicKeyB64,'base64'))!==pin)
+    throw Error('Go proof substituted requester');
+  const sig=Buffer.from(proof.signatureB64,'base64');
   const authorization='Bearer '+token;
   const ok=await verifyLabBRequesterEnrollment({authorization,proof},e);
   if(!ok||ok.requesterSHA256!==pin||ok.labOnly!==true||ok.fly_launch_authorized!==false)
     throw Error('live GitHub OIDC and requester proof rejected');
-  const corrupted=new Uint8Array(sig.slice(0));corrupted[0]^=1;
+  const corrupted=new Uint8Array(sig);corrupted[0]^=1;
   if(await verifyLabBRequesterEnrollment({authorization,proof:{...proof,
     signatureB64:Buffer.from(corrupted).toString('base64')}},e)!==null)
     throw Error('altered proof accepted');
   const {ref,workflowSHA,...productionScope}=e;
   if(await verifyBRequesterEnrollment({authorization,proof},productionScope)!==null)
     throw Error('lab credential accepted as deployment B');
-  console.log('REAL_GITHUB_B_REQUESTER_LAB_PASS: GitHub-issued RSA JWT and native ML-DSA-65 possession bound; modified signature and production admission refused; no Fly launch.');
+  console.log('REAL_GO_GITHUB_B_REQUESTER_LAB_PASS: Go-owned ML-DSA-65 key and GitHub-issued JWT bound; modified signature and production admission refused; no Fly launch.');
+  }finally{unlinkSync(seedPath);}
 }
 main().catch(()=>{console.error('NO-GO: isolated GitHub OIDC/requester proof laboratory failed');process.exitCode=1;});

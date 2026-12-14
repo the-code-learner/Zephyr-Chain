@@ -34,3 +34,24 @@ foreign runs, key/challenge substitutions, signature tampering, clock
 rollback and expiry. No permanent verifier, D1 mutation, Fly credential
 or independent operator custody is asserted. The Go runner-local key
 issuance and live B ceremony still need to consume this proof contract.
+
+
+## Follow-up — use the actual Go requester key
+
+The new Go proof modes sign the same domain-separated seven-field JSON
+array with the existing exclusive runner-local ML-DSA-65 requester key.
+The protected-main mode requires the exact direct workflow; the separate
+PR-lab mode requires the dedicated PR workflow. The command accepts only
+public challenge, public fingerprint and compact-JWT SHA256, not a JWT,
+key seed or arbitrary message. It checks the public fingerprint against
+the actual key before signing. The seed reader checks the opened file
+identity and mode, bounds the read, and clears the seed buffer.
+
+The real PR lab now builds the actual Go binary, issues a local key,
+obtains the real GitHub OIDC token for its fingerprint and challenge,
+passes only the token digest to Go, and verifies the returned public
+proof with the existing Web Crypto verifier. The bearer is kept in JS
+memory and the child environment excludes bearer minting credentials.
+The private seed is removed after the test. This is still a non-authorizing
+lab, not provider-side enrollment. The production mode is a prerequisite
+for the later protected-main ceremony; no live route or Fly launch is enabled.

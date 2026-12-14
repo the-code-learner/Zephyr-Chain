@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*.mjs'
+      - 'v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/**'
       - '.github/workflows/v3-h2-requester-enrollment.yml'
   push:
     branches: [main]
     paths:
       - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*.mjs'
+      - 'v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/**'
       - '.github/workflows/v3-h2-requester-enrollment.yml'
 
 permissions:
@@ -29,7 +31,7 @@ jobs:
   real-lab:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
@@ -40,5 +42,13 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24.22.2'
-      - name: Real GitHub-issued lab-audience OIDC and native ML-DSA possession (no external provider)
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: v3/pq-go127/go.mod
+      - name: Go requester proof unit tests and original-key build
+        working-directory: v3/pq-go127
+        run: |
+          go test -race -count=1 -run '^TestV3GHFlyBRequesterGoProofUsesOriginalKey$' ./cmd/zephyr-v3-gh-fly-direct -timeout=3m
+          go build -o "$RUNNER_TEMP/zephyr-v3-h2-requester-lab" ./cmd/zephyr-v3-gh-fly-direct
+      - name: Real GitHub-issued lab-audience OIDC and original Go ML-DSA possession (no external provider)
         run: node ci/cloudflare/zephyr-v3-h2-requester-enrollment-live.mjs
