@@ -410,3 +410,48 @@ persistent remotely nonrollbackable signer custody or public
 trusted H0 genesis. No wallet PQ production proof; no mainnet GO.
 Future protocol remains only V3; Fly is an interchangeable lab host,
 not required for nodes or wallets.
+
+
+## 14 December 2026 — explicit operator policy: Fly API credentials NEVER in GitHub
+
+Architecture decision: retain the existing **credentialless GitHub OIDC →
+dedicated Zephyr Cloudflare Worker → narrowly allowlisted private Fly
+broker/API** for infrastructure provisioning, status and cleanup. Fly
+API credentials remain exclusively in the Cloudflare-side broker. Never
+copy them to GitHub Actions `secrets` or `vars`, workflow inputs,
+repository files, artifacts, runner environment or logs. **GitHub's
+short-lived OIDC JWT is an identity proof for the administrative Worker,
+not a Fly API access token**. Do not copy Cloudflare API tokens either.
+
+Only the administration/provisioning path passes through Cloudflare;
+once started, original GH and Fly Go V3 peers establish their own
+end-to-end application channel and verify ML-DSA-65 identities. **No
+Cloudflare Worker in consensus, signed transfers, wallets, or BFT quorum.**
+Actual Fly organization/app mutating privileges must remain scoped and
+the private broker must continue rejecting foreign apps/CORTEX resources.
+
+The REQUIRED `CI / Go checks` source-security audit now calls
+`github_fly_credential_policy` across tracked GitHub workflows and
+the four V3 GH Fly control scripts. It rejects Fly secret-variable
+bindings, Fly-named `secrets` or `vars` expressions, recognized Fly
+API bearer literals, **any GitHub secrets reference** from V3 Fly
+workflows, and direct Fly CLI/API bypass of the Cloudflare broker from
+V3 Fly workflows/scripts. It deliberately allows GitHub-issued OIDC
+tokens and the Cloudflare Worker URL. Adversarial regression tests
+inject forbidden assignments/secret references/direct Fly calls and
+must fail closed.
+
+This is a **static checkout policy**, NOT proof about GitHub account
+secret settings, historical commits, or Cloudflare's deployed
+configuration. No live Cloudflare resources, Fly credentials or tokens
+are read by the test. The paid Fly launch is still manual
+`workflow_dispatch` with `launch_fly:true`, source SHA/run-bound,
+single-active, bounded-duration and independently cleaned up.
+Existing signed OIDC/source-only two-layer GH↔Fly proof can be
+reused without requiring a new permanently running verifier service.
+
+The new H2 dual-run signed operator permit, dedicated D1 claim schema
+and real Go ML-DSA-65 D1 receipt are still **source-only**: physical
+H2 remains disabled until independent operator authority and
+authenticated cross-boundary authorization can actually be proven.
+No V2 production activation or MAINNET GO.

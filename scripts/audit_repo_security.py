@@ -33,6 +33,60 @@ RISK_PATTERNS = {
 }
 MAX_FILE_BYTES = 8 * 1024 * 1024
 
+# Fly credentials belong exclusively to the Cloudflare-side administrative
+# broker, NEVER GitHub Actions / the checked-in repository. GH runners obtain
+# a short-lived GitHub OIDC identity, not a Fly API token. This is a lexical
+# negative control (not an audit of GitHub secret settings or git history).
+FLY_CREDENTIAL_ASSIGNMENT = re.compile(
+    r'(?im)^\s*(?:export\s+)?(?:FLY_API_TOKEN|FLY_READONLY_TOKEN|'
+    r'FLY_ACCESS_TOKEN|FLY_TOKEN|FLY_ORG_TOKEN)\s*(?::|=)'
+)
+FLY_SECRET_EXPRESSION = re.compile(
+    r'(?i)\x24\{\{\s*(?:secrets|vars)\s*(?:\.\s*[a-z0-9_]*fly[a-z0-9_]*|'
+    r"""\[\s*['"][a-z0-9_]*fly[a-z0-9_]*['"]\s*\])"""
+)
+GH_SECRET_EXPRESSION = re.compile(r'(?i)\x24\{\{\s*secrets\s*(?:\.|\[)')
+FLY_API_BEARER = re.compile(r'(?i)FlyV1\s+fm2_[a-z0-9_-]{20,}')
+# Restrict V3 GitHub workflows to the brokered administrative flow;
+# direct provider interaction belongs in Cloudflare's trusted broker.
+DIRECT_PROVIDER_COMMAND = re.compile(
+    r'(?im)^\s*(?:sudo\s+)?(?:flyctl|fly)\s+(?:auth|deploy|machine|apps|'
+    r'ips|wireguard|secrets|tokens)\b|https://api\.(?:machines\.dev|fly\.io)/(?:v1/|graphql)'
+)
+V3_GH_FLY_CONTROL_SCRIPTS = frozenset({
+    "scripts/v3-gh-fly-controller.sh",
+    "scripts/v3-gh-fly-direct-controller.sh",
+    "scripts/v3-fly-6pn-readonly-capability.sh",
+    "scripts/v3-gh-fly-peer-readonly.sh",
+})
+
+
+def github_fly_credential_policy(name: str, source: str) -> list[str]:
+    """Fail closed on direct Fly API access or Fly-token acquisition in GH.
+
+    Source text/secret values MUST NOT be included in violation reports.
+    GitHub-issued ephemeral OIDC tokens are intentionally allowed.
+    """
+    workflow = name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))
+    v3_fly_workflow = workflow and name.rsplit("/", 1)[-1].startswith("v3-") and (
+        "fly" in name.rsplit("/", 1)[-1])
+    gh_control_script = name in V3_GH_FLY_CONTROL_SCRIPTS
+    if not (workflow or gh_control_script):
+        return []
+    found: list[str] = []
+    if FLY_CREDENTIAL_ASSIGNMENT.search(source) or FLY_SECRET_EXPRESSION.search(source):
+        found.append(f"Fly credentials may not be introduced into GitHub workflow/script: {name}")
+    if FLY_API_BEARER.search(source):
+        found.append(f"Fly API bearer material prohibited in GitHub workflow/script: {name}")
+    # V3 Fly workflows may use id-token:write for genuine GitHub OIDC,
+    # but must NEVER read *any* GitHub Actions secret.
+    if v3_fly_workflow and GH_SECRET_EXPRESSION.search(source):
+        found.append(f"V3 Fly GitHub workflow must be OIDC-only, no GitHub secrets: {name}")
+    if (v3_fly_workflow or gh_control_script) and DIRECT_PROVIDER_COMMAND.search(source):
+        found.append(f"V3 GH control plane must use Cloudflare broker, not Fly API directly: {name}")
+    return found
+
+
 
 def git_paths(root: Path) -> list[str]:
     result = subprocess.run(
@@ -87,6 +141,7 @@ def scan(root: Path, paths: list[str]) -> dict:
                 name.startswith(".github/workflows/")):
             continue
         source = data.decode("utf-8", "replace")
+        violations.extend(github_fly_credential_policy(name, source))
         for code, pattern in RISK_PATTERNS.items():
             occurrences = len(pattern.findall(source))
             if occurrences:
