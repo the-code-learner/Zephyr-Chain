@@ -345,6 +345,34 @@ func TestExecutedLiveFourOriginalKeysReexecuteBeforeBlockPREVOTEAndConditionalPR
 		independent.H1.ExecutedBlockHash != report.PublicBundle.Candidate.Proposal.Target {
 		t.Fatalf("source-independent original H1/H2 full-body remote verifier failed: %v %+v", err, independent)
 	}
+	// Independent external tip anchors MUST be supplied separately.
+	// A matching source-provided packet cannot select its own H1/H2 pins.
+	if _, err := pqwire.VerifyPinnedOriginalGHRunnerExecutedTwoHeight(
+		externalProof, manifest.Candidate.Parent, manifest.Candidate.ParentStateRoot,
+		[32]byte{0x19}, report.PublicBundle.Candidate.Header.StateRoot,
+		h2Report.H2.Proposal.Target, h2Report.H2.Header.StateRoot,
+		c.Commit, c.RunID, c.Attempt,
+	); err == nil {
+		t.Fatal("remote independent verifier accepted wrong externally pinned H1 block")
+	}
+	if _, err := pqwire.VerifyPinnedOriginalGHRunnerExecutedTwoHeight(
+		externalProof, manifest.Candidate.Parent, manifest.Candidate.ParentStateRoot,
+		report.PublicBundle.Candidate.Proposal.Target,
+		report.PublicBundle.Candidate.Header.StateRoot,
+		[32]byte{0x1a}, h2Report.H2.Header.StateRoot,
+		c.Commit, c.RunID, c.Attempt,
+	); err == nil {
+		t.Fatal("remote independent verifier accepted wrong externally pinned H2 block")
+	}
+	if _, err := pqwire.VerifyPinnedOriginalGHRunnerExecutedTwoHeight(
+		externalProof, manifest.Candidate.Parent, manifest.Candidate.ParentStateRoot,
+		report.PublicBundle.Candidate.Proposal.Target,
+		report.PublicBundle.Candidate.Header.StateRoot,
+		h2Report.H2.Proposal.Target, [32]byte{0x1b},
+		c.Commit, c.RunID, c.Attempt,
+	); err == nil {
+		t.Fatal("remote independent verifier accepted wrong externally pinned H2 state")
+	}
 	mutateRemote := func(name string, edit func(*pqwire.GHRunnerExecutedTwoHeightBundle)) {
 		t.Helper()
 		t.Run("independent remote rejects "+name, func(t *testing.T) {
