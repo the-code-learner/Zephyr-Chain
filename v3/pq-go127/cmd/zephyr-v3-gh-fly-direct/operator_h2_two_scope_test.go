@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +153,31 @@ func TestV3GHFlyTwoScopeIndependentOperatorOriginalH1H2SourceAndLaterDeployment(
 		fields["permitSHA256"] != hex.EncodeToString(wantPermitHash[:]) {
 		t.Fatal("Go public receipt contract does not match the Cloudflare source-only D1 claim field names")
 	}
+	// The CI-only cross-runtime contract test consumes an ephemeral PUBLIC
+	// receipt generated *after* genuine Go FIPS204 verification. Only the
+	// 14-field public digest record is written, never the synthetic operator
+	// private key, OIDC token, Fly token or signed original packet.
+	// This file is NOT an authenticated production Go -> Worker channel.
+	if requested := os.Getenv("ZEPHYR_V3_H2_GO_D1_RECEIPT_OUTPUT"); requested != "" {
+		expected := filepath.Join(os.Getenv("RUNNER_TEMP"), "zephyr-v3-h2-go-verified-public-receipt.json")
+		if os.Getenv("GITHUB_ACTIONS") != "true" ||
+			os.Getenv("GITHUB_REPOSITORY") != "the-code-learner/Zephyr-Chain" ||
+			os.Getenv("RUNNER_TEMP") == "" || requested != expected {
+			t.Fatal("refuse cross-runtime fixture outside exact source-only GH runner scope")
+		}
+		out, err := os.OpenFile(expected, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal("refuse overwrite/symlink of provider verified test fixture:", err)
+		}
+		if _, err := out.Write(append(receiptJSON, '\n')); err != nil {
+			out.Close()
+			t.Fatal("failed to write verified public fixture:", err)
+		}
+		if err := out.Close(); err != nil {
+			t.Fatal("failed to finalize verified public fixture:", err)
+		}
+	}
+
 	refuseReceipt := func(name string, src, dep scope, operatorHex, enrollment, packet, permit string, now time.Time) {
 		t.Helper()
 		t.Run("receipt "+name, func(t *testing.T) {
