@@ -79,7 +79,26 @@ jobs:
                 a.workflow_run?.head_sha === expectedHead
               );
               if (found.length === 1) {
-                core.setOutput('artifact-id', String(found[0].id));
+                // GitHub Actions artifact listing is not atomic with the
+                // archive download endpoint. A newly LISTED finalised ID
+                // can still return HTTP 404 when download-artifact opens
+                // it a few milliseconds later on another GH runner.
+                // Keep EXACT same-run/commit/ID pins and allow bounded
+                // propagation. Never accept a replacement/foreign ID.
+                const originalID = found[0].id;
+                await new Promise(resolve => setTimeout(resolve, 12000));
+                const { data: stable } = await github.rest.actions.listWorkflowRunArtifacts({
+                  owner, repo, run_id: context.runId, per_page: 100
+                });
+                const confirmed = stable.artifacts.filter(a =>
+                  a.id === originalID && a.name === wanted && !a.expired &&
+                  a.workflow_run?.id === context.runId &&
+                  a.workflow_run?.head_sha === expectedHead
+                );
+                if (confirmed.length !== 1) {
+                  throw Error('same-run signed polka artifact changed during archive finalization');
+                }
+                core.setOutput('artifact-id', String(originalID));
                 return;
               }
               if (found.length > 1) throw Error('duplicate polka artifact');
@@ -160,6 +179,24 @@ jobs:
                 ids.push(matching[0].id);
               }
               if (ids.length === 4) {
+                // Four separately scheduled GitHub-hosted validator VMs can
+                // expose original ML-DSA PREVOTE artifacts in list before
+                // all ZIPs are downloadable. Wait bounded propagation,
+                // then require exactly the SAME four IDs/run/head.
+                await new Promise(resolve => setTimeout(resolve, 12000));
+                const { data: stable } = await github.rest.actions.listWorkflowRunArtifacts({
+                  owner, repo, run_id: context.runId, per_page: 100
+                });
+                for (let i = 0; i < names.length; i++) {
+                  const confirmed = stable.artifacts.filter(a =>
+                    a.id === ids[i] && a.name === names[i] && !a.expired &&
+                    a.workflow_run?.id === context.runId &&
+                    a.workflow_run?.head_sha === expectedHead
+                  );
+                  if (confirmed.length !== 1) {
+                    throw Error('original VM PREVOTE archive ID changed during finalization');
+                  }
+                }
                 core.setOutput('artifact-ids', ids.join(','));
                 return;
               }
