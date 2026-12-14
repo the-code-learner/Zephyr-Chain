@@ -61,16 +61,16 @@ func verifyOriginalExecutedTwoHeightBridgeProof(
 	var binding [32]byte
 	copy(binding[:], h.Sum(nil))
 	return originalBridgeProof{
-		prevoteSHA: result.H1.PrevoteQCSHA256,
+		prevoteSHA:   result.H1.PrevoteQCSHA256,
 		precommitSHA: result.H1.PrecommitQCSHA256,
-		rosterRoot: result.H1.OriginalRosterRoot,
-		binding: binding,
-		conditional: true, executed: true, executedH2: true,
-		executedHash: result.H1.ExecutedBlockHash,
-		executedRoot: result.H1.ExecutedStateRoot,
-		h2Hash: result.H2BlockHash,
-		h2Root: result.H2StateRoot,
-		h2PrevoteSHA: result.H2PrevoteQCSHA256,
+		rosterRoot:   result.H1.OriginalRosterRoot,
+		binding:      binding,
+		conditional:  true, executed: true, executedH2: true,
+		executedHash:   result.H1.ExecutedBlockHash,
+		executedRoot:   result.H1.ExecutedStateRoot,
+		h2Hash:         result.H2BlockHash,
+		h2Root:         result.H2StateRoot,
+		h2PrevoteSHA:   result.H2PrevoteQCSHA256,
 		h2PrecommitSHA: result.H2PrecommitQCSHA256,
 	}, nil
 }
