@@ -59,9 +59,9 @@ type scope struct {
 	// A separate reviewed opt-in for FULL H1->H2 verification. Both H2
 	// expected pins are provisioned independently, NEVER from a peer packet.
 	// The deployed Fly 'serve' CLI intentionally never enables this.
-	RequireExecutedH2      bool
-	ExecutedH2BlockHash    [32]byte
-	ExecutedH2StateRoot    [32]byte
+	RequireExecutedH2   bool
+	ExecutedH2BlockHash [32]byte
+	ExecutedH2StateRoot [32]byte
 }
 
 func (s scope) ok() bool {
@@ -85,14 +85,14 @@ func target(domain string, s scope, nonce, exporter [32]byte, prior []byte) [32]
 }
 
 type message struct {
-	SHA, Run, Attempt        string
-	Nonce                    [32]byte
-	Prevote                  []byte
-	OriginalRunnerPolka      *pqwire.GHRunnerPolkaBundle
-	OriginalConditionalPolka *pqwire.GHRunnerConditionalPhaseBundle
-	OriginalExecutedBlock    *pqwire.GHRunnerExecutedPhaseBundle
+	SHA, Run, Attempt         string
+	Nonce                     [32]byte
+	Prevote                   []byte
+	OriginalRunnerPolka       *pqwire.GHRunnerPolkaBundle
+	OriginalConditionalPolka  *pqwire.GHRunnerConditionalPhaseBundle
+	OriginalExecutedBlock     *pqwire.GHRunnerExecutedPhaseBundle
 	OriginalExecutedTwoHeight *pqwire.GHRunnerExecutedTwoHeightBundle
-	Production               bool
+	Production                bool
 }
 type answer struct {
 	SHA, Run, Attempt                    string
@@ -134,8 +134,8 @@ type report struct {
 	OriginalExecutedBlockVerified, FlyReexecutedSignedWalletTransfer                     bool
 	OriginalExecutedBlockHashSHA256, OriginalExecutedStateRootSHA256                     string
 	OriginalExecutedH2Verified                                                           bool
-	OriginalH2BlockHashSHA256, OriginalH2StateRootSHA256                                  string
-	OriginalH2PrevoteQCSHA256, OriginalH2PrecommitQCSHA256                                string
+	OriginalH2BlockHashSHA256, OriginalH2StateRootSHA256                                 string
+	OriginalH2PrevoteQCSHA256, OriginalH2PrecommitQCSHA256                               string
 }
 
 // GitHub creates a fresh short-lived self-signed TEST certificate + private
@@ -418,6 +418,7 @@ func probeConditional(ctx context.Context, s scope, certPEM []byte, address stri
 func probeExecuted(ctx context.Context, s scope, certPEM []byte, address string, throughFlyProxy bool, ghKey *mldsa.PrivateKey, b *pqwire.GHRunnerExecutedPhaseBundle) (report, error) {
 	return probeProof(ctx, s, certPEM, address, throughFlyProxy, ghKey, nil, nil, b)
 }
+
 // Test-only original H1->H2 verification over the already existing INNER
 // hybrid TLS channel. No CLI route, provider deployment or public trust pins
 // are enabled by introducing this helper.
@@ -591,10 +592,10 @@ func probeProofTwoHeight(ctx context.Context, s scope, certPEM []byte, address s
 		OriginalExecutedBlockHashSHA256:            executedHashText,
 		OriginalExecutedStateRootSHA256:            executedStateText,
 		OriginalExecutedH2Verified:                 proof.executedH2,
-		OriginalH2BlockHashSHA256:                 h2HashText,
-		OriginalH2StateRootSHA256:                 h2RootText,
-		OriginalH2PrevoteQCSHA256:                 h2PrevoteText,
-		OriginalH2PrecommitQCSHA256:               h2PrecommitText}, nil
+		OriginalH2BlockHashSHA256:                  h2HashText,
+		OriginalH2StateRootSHA256:                  h2RootText,
+		OriginalH2PrevoteQCSHA256:                  h2PrevoteText,
+		OriginalH2PrecommitQCSHA256:                h2PrecommitText}, nil
 }
 func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zephyr-v3-gh-fly-direct", flag.ContinueOnError)
