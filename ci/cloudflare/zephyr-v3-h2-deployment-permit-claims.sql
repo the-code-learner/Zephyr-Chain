@@ -48,6 +48,22 @@ CREATE TABLE IF NOT EXISTS zephyr_v3_h2_deployment_permit_claims (
 CREATE UNIQUE INDEX IF NOT EXISTS zephyr_v3_h2_one_claim_per_deployment_run
   ON zephyr_v3_h2_deployment_permit_claims
      (deployment_sha,deployment_run,deployment_attempt);
+-- SQLite REPLACE resolves UNIQUE conflicts by internally deleting an old
+-- row, which can bypass DELETE triggers when recursive_triggers is OFF.
+-- This was reproduced on a disposable real Cloudflare D1 database.
+-- Refuse BOTH occupied identities before any conflict-resolution strategy
+-- can change the stored claim. RAISE(IGNORE) deliberately preserves the
+-- existing gate's one-shot changes=0 acknowledgement on a replay.
+CREATE TRIGGER IF NOT EXISTS zephyr_v3_h2_claim_no_replace
+  BEFORE INSERT ON zephyr_v3_h2_deployment_permit_claims
+  WHEN EXISTS (
+    SELECT 1 FROM zephyr_v3_h2_deployment_permit_claims AS existing
+    WHERE existing.permit_sha256=NEW.permit_sha256
+       OR (existing.deployment_sha=NEW.deployment_sha AND
+           existing.deployment_run=NEW.deployment_run AND
+           existing.deployment_attempt=NEW.deployment_attempt)
+  )
+  BEGIN SELECT RAISE(IGNORE); END;
 -- These triggers forbid a normal SQL caller from resetting or deleting a
 -- used claim; account-level DB restore or privileged schema mutation remains
 -- an external governance/antirollback concern, NOT a proved HSM property.

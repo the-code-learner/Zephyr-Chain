@@ -91,6 +91,76 @@ class TestV3H2PermitOneTimeSQLiteContract(unittest.TestCase):
         self.assertFalse(errors, errors)
         self.assertEqual(sorted(results), [0] * (count - 1) + [1])
 
+    def test_replace_and_upsert_cannot_overwrite_committed_claim(self):
+        table = 'zephyr_v3_h2_deployment_permit_claims'
+        plain_insert = INSERT.removesuffix(' ON CONFLICT DO NOTHING')
+        replace = plain_insert.replace('INSERT INTO', 'INSERT OR REPLACE INTO', 1)
+        replace_alias = plain_insert.replace('INSERT INTO', 'REPLACE INTO', 1)
+        upsert = plain_insert + ' ON CONFLICT DO UPDATE SET claimed_unix=excluded.claimed_unix'
+        initial = claim_values()
+        with self.connect() as db:
+            self.assertEqual(db.execute(INSERT, initial).rowcount, 1)
+        # Test both modes explicitly; SQLite's implicit conflict delete
+        # can skip DELETE triggers when recursive_triggers is disabled.
+        for recursive in (0, 1):
+            with self.connect() as db:
+                db.execute(f'PRAGMA recursive_triggers={recursive}')
+                for statement in (replace, replace_alias, upsert):
+                    for altered in (
+                        claim_values(claimed_unix=1800000002),
+                        claim_values(deployment_run='67891', claimed_unix=1800000002),
+                        claim_values(permit_sha256='7' * 64, deployment_requester_sha256='8' * 64),
+                    ):
+                        with self.subTest(recursive=recursive, sql=statement, values=altered):
+                            self.assertEqual(db.execute(statement, altered).rowcount, 0)
+                            self.assertEqual(db.execute(f'SELECT {",".join(COLUMNS)} FROM {table}').fetchall(), [initial])
+        # Do not accidentally prohibit a genuinely distinct permit/scope.
+        fresh = claim_values(deployment_run='67891', permit_sha256='7' * 64)
+        with self.connect() as db:
+            self.assertEqual(db.execute(INSERT, fresh).rowcount, 1)
+            self.assertEqual(db.execute(f'SELECT count(*) FROM {table}').fetchone()[0], 2)
+            # A REPLACE that collides with TWO different existing rows
+            # must leave both untouched, rather than implicitly deleting either.
+            cross = claim_values(deployment_run='67891', claimed_unix=1800000002)
+            self.assertEqual(db.execute(replace, cross).rowcount, 0)
+            rows = db.execute(f'SELECT {",".join(COLUMNS)} FROM {table} ORDER BY permit_sha256').fetchall()
+            self.assertEqual(rows, [initial, fresh])
+
+    def test_parallel_distinct_permits_same_deployment_cannot_replace_winner(self):
+        count = 8
+        barrier = threading.Barrier(count)
+        results = []
+        errors = []
+        lock = threading.Lock()
+        replace = INSERT.replace('INSERT INTO', 'INSERT OR REPLACE INTO', 1).removesuffix(' ON CONFLICT DO NOTHING')
+
+        def attempt(i):
+            try:
+                candidate = claim_values(permit_sha256=f'{i + 1:064x}')
+                with self.connect() as db:
+                    db.execute('PRAGMA recursive_triggers=OFF')
+                    barrier.wait(timeout=10)
+                    won = db.execute(replace, candidate).rowcount
+                with lock:
+                    results.append((won, candidate))
+            except BaseException as e:
+                with lock:
+                    errors.append(e)
+
+        workers = [threading.Thread(target=attempt, args=(i,)) for i in range(count)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=15)
+        self.assertFalse(any(worker.is_alive() for worker in workers))
+        self.assertFalse(errors, errors)
+        self.assertEqual(sorted(won for won, _ in results), [0] * (count - 1) + [1])
+        winner = next(candidate for won, candidate in results if won == 1)
+        with self.connect() as db:
+            self.assertEqual(db.execute(
+                f'SELECT {",".join(COLUMNS)} FROM zephyr_v3_h2_deployment_permit_claims'
+            ).fetchall(), [winner])
+
     def test_foreign_provenance_expiry_and_weak_hashes_fail_closed(self):
         cases = (
             {'source_sha': 'b' * 40},
