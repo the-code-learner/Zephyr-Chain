@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/mldsa"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -109,6 +111,67 @@ func TestV3GHFlyTwoScopeIndependentOperatorOriginalH1H2SourceAndLaterDeployment(
 		return result
 	}
 	genuinePermit := sign(values)
+	// Exercise the exact future provider ADMIN input boundary, rather than
+	// only the in-memory cryptographic helper. Public JSON cannot self-pin.
+	authorityHex := hex.EncodeToString(authority[:])
+	enrollmentB64 := base64.StdEncoding.EncodeToString(originalEnvelope)
+	packetB64 := base64.StdEncoding.EncodeToString(originalRaw)
+	permitB64 := base64.StdEncoding.EncodeToString(genuinePermit)
+	provider, err := parseProviderTwoScopeH2Admission(
+		source, deployment, authorityHex,
+		enrollmentB64, packetB64, permitB64, fixedNow,
+	)
+	if err != nil || provider.PermitHash != sha256.Sum256(genuinePermit) ||
+		!provider.Source.OperatorPinEnrollmentVerified ||
+		!provider.Source.RequireExecutedH2 || provider.Deployment != deployment {
+		t.Fatalf("provider two-run independent FIPS 204 preflight rejected genuine signed original H1/H2: %v", err)
+	}
+	// Deliberate replay: cryptographic read-only preflight is stateless.
+	// Only the future provider-side durable atomic CAS can reject reuse.
+	repeated, err := parseProviderTwoScopeH2Admission(
+		source, deployment, authorityHex,
+		enrollmentB64, packetB64, permitB64, fixedNow,
+	)
+	if err != nil || repeated.PermitHash != provider.PermitHash {
+		t.Fatal("provider preflight unexpectedly claimed to be a durable one-use permit CAS")
+	}
+	refuseProvider := func(name string, src, dep scope, trusted, enrollment, packet, permit string, now time.Time) {
+		t.Helper()
+		t.Run("provider "+name, func(t *testing.T) {
+			got, e := parseProviderTwoScopeH2Admission(
+				src, dep, trusted, enrollment, packet, permit, now,
+			)
+			if e == nil || got != (verifiedTwoScopeH2Research{}) {
+				t.Fatal("provider accepted malformed, swapped or untrusted source/deployment authority")
+			}
+		})
+	}
+	refuseProvider("missing independent authority", source, deployment, "",
+		enrollmentB64, packetB64, permitB64, fixedNow)
+	refuseProvider("uppercase authority not canonical", source, deployment,
+		strings.ToUpper(authorityHex), enrollmentB64, packetB64, permitB64, fixedNow)
+	refuseProvider("public source self-pin is not authority", source, deployment,
+		hex.EncodeToString(source.PinnedGHKeyHash[:]), enrollmentB64, packetB64, permitB64, fixedNow)
+	refuseProvider("malformed original packet base64", source, deployment,
+		authorityHex, enrollmentB64, packetB64+"\\n", permitB64, fixedNow)
+	refuseProvider("noncanonical deployment permit base64", source, deployment,
+		authorityHex, enrollmentB64, packetB64, "_"+permitB64[1:], fixedNow)
+	refuseProvider("oversized enrollment", source, deployment,
+		authorityHex, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("X"), maxSourceRunOperatorEnrollmentBytes+1)), packetB64, permitB64, fixedNow)
+	refuseProvider("ambiguous original H1 packet JSON", source, deployment,
+		authorityHex, enrollmentB64,
+		base64.StdEncoding.EncodeToString(bytes.Replace(originalRaw,
+			[]byte(`"H1":`), []byte(`"H1":null,"H1":`), 1)), permitB64, fixedNow)
+	refuseProvider("foreign source GH attempt", scope{
+		SHA: source.SHA, Run: source.Run, Attempt: "2",
+		PinnedGHKeyHash: source.PinnedGHKeyHash, RequireGHRunnerPolka: true,
+	}, deployment, authorityHex, enrollmentB64, packetB64, permitB64, fixedNow)
+	otherDeployment := deployment
+	otherDeployment.Run = "67891"
+	refuseProvider("foreign verified B OIDC run", source, otherDeployment,
+		authorityHex, enrollmentB64, packetB64, permitB64, fixedNow)
+	refuseProvider("expired B permit", source, deployment, authorityHex,
+		enrollmentB64, packetB64, permitB64, fixedNow.Add(11*time.Minute))
 	got, err := verifyTwoScopeH2ResearchGate(
 		source, deployment, authority, originalEnvelope, &bundle,
 		genuinePermit, fixedNow,

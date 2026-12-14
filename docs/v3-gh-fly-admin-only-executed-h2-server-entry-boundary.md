@@ -2,6 +2,27 @@
 
 **14 December 2026 · P0 #327 / #290 / #298 / #292 / #42 · MAINNET NO-GO**
 
+## Current fail-closed status (14 December 2026)
+
+**This document preserves the earlier source-run-only H2 laboratory
+design; it is no longer an executable H2 CLI deployment recipe.**
+After introducing independent signed run A → run B permits, the old
+`-mode=serve-executed-h2` CLI is **intentionally denied before any
+TLS listener**, even when the previous source-only H0/H1/H2 operator
+enrollment and experiment flag are valid. A separate signed deployment
+B authorization plus provider OIDC and atomic single-use permit CAS
+must be enforced, and the runtime must separate A's consensus network
+from B's transport identity. The internal `runServerWithOperatorEnrollment`
+test helper remains research-only. The Cloudflare controller/broker still
+launch only `-mode=serve` and do not enable H2.
+
+The provider's new `parseProviderTwoScopeH2Admission` checks the public
+source envelope, full original signed H1/H2 packet and separate B
+ML-DSA permit cryptographically under separately pinned identities.
+**It does not perform CAS or launch a Machine**; no production GO
+is implied. See
+[v3-gh-fly-distinct-source-deployment-operator-permit.md](v3-gh-fly-distinct-source-deployment-operator-permit.md).
+
 ## The exact gap
 
 The opt-in inner TLS receiver already verifies four original GH runner
@@ -17,7 +38,7 @@ separate Go entry that verifies provider-admin H0/H1/H2 enrollment
 **before** creating any public TLS listener, without silently
 changing the existing command or trusting the source report.
 
-## New research-only executable path
+## Historical research-only source-run implementation (now CLI-disabled)
 
 `-mode=serve-executed-h2` requires all original exact-run Fly lab
 variables plus the following separately supplied private
