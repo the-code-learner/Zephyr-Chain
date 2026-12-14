@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zephyr-chain/zephyr-chain/v3/pq-go127/pqwire"
 )
 
 func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t *testing.T) {
@@ -131,6 +133,100 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 	runApproval(t, false)
 	if os.Remove(out) != nil {
 		t.Fatal("remove approved output")
+	}
+	refusePublic := func(name string, modified []byte) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			if os.WriteFile(publicPath, modified, 0600) != nil {
+				t.Fatal("alter source public packet")
+			}
+			defer func() {
+				if os.WriteFile(publicPath, public, 0600) != nil {
+					t.Error("failed to restore public source packet")
+				}
+			}()
+			runApproval(t, false)
+			if _, e := os.Lstat(out); !os.IsNotExist(e) {
+				t.Fatal("signed H0/H1/H2 approval despite unauthenticated original GH evidence")
+			}
+		})
+	}
+	alterH1 := bundle
+	alterH1.H1.Prevotes = append([][]byte(nil), bundle.H1.Prevotes...)
+	alterH1.H1.Prevotes[0] = append([]byte(nil), bundle.H1.Prevotes[0]...)
+	alterH1.H1.Prevotes[0][len(alterH1.H1.Prevotes[0])-1] ^= 1
+	alterH1JSON, err := json.Marshal(alterH1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusePublic("original H1 PREVOTE signature corrupted", alterH1JSON)
+	alterH2 := bundle
+	alterH2.H2Precommits = append([][]byte(nil), bundle.H2Precommits...)
+	alterH2.H2Precommits[0] = append([]byte(nil), bundle.H2Precommits[0]...)
+	alterH2.H2Precommits[0][len(alterH2.H2Precommits[0])-1] ^= 1
+	alterH2JSON, err := json.Marshal(alterH2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusePublic("original H2 PRECOMMIT signature corrupted", alterH2JSON)
+	alterTransfer := bundle
+	alterTransfer.H1.Candidate.Transfers = append([]pqwire.ExperimentalTransfer(nil), bundle.H1.Candidate.Transfers...)
+	alterTransfer.H1.Candidate.Transfers[0].Amount++
+	alterTransferJSON, err := json.Marshal(alterTransfer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusePublic("H1 signed wallet transfer altered", alterTransferJSON)
+	alterSource := bundle
+	alterSource.H1.SourceSHA = strings.Repeat("b", 40)
+	alterSourceJSON, err := json.Marshal(alterSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusePublic("authentic original signature packet replayed under foreign SHA", alterSourceJSON)
+	refusePublic("trailing second source packet", append(append([]byte(nil), public...), public...))
+	refusePublic("ambiguous duplicate H1 source", bytes.Replace(
+		public, []byte(`"H1":`), []byte(`"H1":null,"H1":`), 1))
+	t.Run("source packet missing", func(t *testing.T) {
+		if os.Remove(publicPath) != nil {
+			t.Fatal("remove source packet")
+		}
+		defer func() {
+			if os.WriteFile(publicPath, public, 0600) != nil {
+				t.Error("restore original public evidence")
+			}
+		}()
+		runApproval(t, false)
+	})
+	t.Run("source packet 0644", func(t *testing.T) {
+		if os.Chmod(publicPath, 0644) != nil {
+			t.Fatal("chmod source")
+		}
+		defer os.Chmod(publicPath, 0600)
+		runApproval(t, false)
+	})
+	t.Run("source packet symlink", func(t *testing.T) {
+		linked := filepath.Join(dir, "source-symlink.json")
+		if os.Symlink(publicPath, linked) != nil {
+			t.Fatal("symlink source")
+		}
+		original := args[6]
+		args[6] = "-polka-file=" + linked
+		defer func() { args[6] = original }()
+		runApproval(t, false)
+	})
+	// Restore original full public proof; no earlier rejection can
+	// become persistent when the independently reviewed input is valid.
+	if _, err := readOfflineOriginalH2Packet(s,
+		operatorTwoHeightPinValues{
+			Protocol: twoHeightPinEnrollmentProtocol,
+			SourceSHA: s.SHA, RunID: s.Run, Attempt: s.Attempt,
+			GHRequesterSHA256: approved.PinnedGHKeyHash,
+			H0: approved.ExecutedParentPin, H0StateRoot: approved.ExecutedParentStateRoot,
+			H1BlockHash: approved.ExecutedTipBlockHash, H1StateRoot: approved.ExecutedTipStateRoot,
+			H2BlockHash: approved.ExecutedH2BlockHash, H2StateRoot: approved.ExecutedH2StateRoot,
+		}, publicPath); err != nil {
+		t.Fatalf("authentic original source packet failed recovery preflight: %v", err)
 	}
 	refuse := func(name string, changed offlineH2OperatorApproval) {
 		t.Helper()
