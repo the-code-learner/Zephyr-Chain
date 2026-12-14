@@ -76,6 +76,21 @@ func TestV3GHFlyProviderAdminSignedH0H1H2EnrollmentStrictBeforeTLS(t *testing.T)
 	differentGH.PinnedGHKeyHash = sha256.Sum256([]byte("other pinned GH requester"))
 	reject("other requester key", differentGH, fingerprint, packet)
 	reject("duplicate enrollment", s, fingerprint, packet)
+	// Keep the full provider ADMIN boundary fail-closed, not only the
+	// lower-level enrollment helper: this envelope has a fresh genuine
+	// ML-DSA operator signature but its H0 is for a foreign network.
+	foreign := pins
+	foreign.H0.Network = sha256.Sum256([]byte("authentically-approved-foreign-provider-H0"))
+	foreignSigned, foreignFingerprint := testSignOperatorTwoHeightPins(t, initial, foreign)
+	foreignJSON, err := json.Marshal(foreignSigned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reject("genuinely signed but foreign-network provider H0", initial,
+		hex.EncodeToString(foreignFingerprint[:]), base64.StdEncoding.EncodeToString(foreignJSON))
+	stale := initial
+	stale.ExecutedParentPin = pins.H0
+	reject("provider already has a conflicting H0 trust pin", stale, fingerprint, packet)
 	reject("duplicate outer JSON property", initial, fingerprint,
 		base64.StdEncoding.EncodeToString(bytes.Replace(
 			raw, []byte(`"Values":`), []byte(`"Values":null,"Values":`), 1)))

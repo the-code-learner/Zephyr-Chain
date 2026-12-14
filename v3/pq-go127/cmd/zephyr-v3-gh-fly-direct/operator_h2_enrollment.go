@@ -64,11 +64,27 @@ func enrollOriginalTwoHeightOperatorPins(
 ) (scope, error) {
 	refuse := func() (scope, error) { return scope{}, rejected }
 	v := in.Values
+	// The GH validator's source-run consensus network has a DIFFERENT
+	// domain from the GH/Fly transport witness network (s.network()).
+	// Never mistake transport identity for a genesis/validator network.
+	expectedConsensusNetwork, networkErr := pqwire.OriginalGHRunnerSourceNetwork(s.SHA, s.Run, s.Attempt)
+	if networkErr != nil {
+		return refuse()
+	}
 	if !s.ok() || expectedOperatorKeySHA256 == ([32]byte{}) ||
 		s.PinnedGHKeyHash == ([32]byte{}) ||
 		expectedOperatorKeySHA256 == s.PinnedGHKeyHash ||
-		s.RequireExecutedH2 || s.OperatorPinEnrollmentVerified ||
+		// A partially pre-enrolled scope can carry conflicting trust pins.
+		// Never let an operator packet silently overwrite prior authority.
+		s.RequireExecutedProof || s.RequireExecutedH2 ||
+		s.OperatorPinEnrollmentVerified ||
 		s.OperatorPinAuthoritySHA256 != ([32]byte{}) ||
+		s.ExecutedParentPin != (pqwire.ExperimentalCheckpoint{}) ||
+		s.ExecutedParentStateRoot != ([32]byte{}) ||
+		s.ExecutedTipBlockHash != ([32]byte{}) ||
+		s.ExecutedTipStateRoot != ([32]byte{}) ||
+		s.ExecutedH2BlockHash != ([32]byte{}) ||
+		s.ExecutedH2StateRoot != ([32]byte{}) ||
 		!s.RequireGHRunnerPolka ||
 		len(in.OperatorKey) != pqwire.PublicKeySize ||
 		len(in.SignedWitness) != pqwire.WireSize ||
@@ -76,7 +92,9 @@ func enrollOriginalTwoHeightOperatorPins(
 		v.Protocol != twoHeightPinEnrollmentProtocol ||
 		v.SourceSHA != s.SHA || v.RunID != s.Run || v.Attempt != s.Attempt ||
 		v.GHRequesterSHA256 != s.PinnedGHKeyHash ||
-		v.H0.Network == ([32]byte{}) || v.H0.Height != 0 ||
+		// A genuine operator signature must not authorize a foreign
+		// ORIGINAL-validator network, even if its transport witness is valid.
+		v.H0.Network != expectedConsensusNetwork || v.H0.Height != 0 ||
 		v.H0.ActiveEpoch != 0 || v.H0.BlockHash == ([32]byte{}) ||
 		v.H0.ActiveRosterRoot == ([32]byte{}) ||
 		v.H0StateRoot == ([32]byte{}) ||
