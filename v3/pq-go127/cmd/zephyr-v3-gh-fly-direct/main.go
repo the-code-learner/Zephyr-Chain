@@ -640,12 +640,36 @@ func run(args []string, stdout, stderr io.Writer) int {
 	approvalFile := f.String("approval-file", "", "separately reviewed offline H0/H1/H2 pins JSON, never a GitHub artifact")
 	sourceEnrollmentFile := f.String("source-enrollment-file", "", "preapproved original A-run signed public H0/H1/H2 enrollment; offline only")
 	operatorKeyFile := f.String("operator-key-file", "", "preexisting independently held ML-DSA-65 private key; offline only")
+	permitFile := f.String("permit-file", "", "public signed B permit; offline verifier only")
+	verifierKeyFile := f.String("verifier-key-file", "", "independently controlled verifier seed; offline only")
+	verifierSHA := f.String("verifier-sha256", "", "independently pinned verifier public key SHA-256; offline only")
 	out := f.String("out", "", "")
 	if f.Parse(args) != nil || f.NArg() != 0 {
 		return 2
 	}
 	s := scope{SHA: *sha, Run: *rid, Attempt: *attempt}
 	if !s.ok() {
+		return 2
+	}
+	if *mode == "offline-verifier-attest-h2" {
+		if *addr != "" || *certFile != "" || *operatorKeyFile != "" ||
+			*approvalFile == "" || *sourceEnrollmentFile == "" ||
+			*polkaFile == "" || *permitFile == "" || *verifierKeyFile == "" ||
+			*verifierSHA == "" || *out == "" {
+			return 2
+		}
+		fingerprint, err := attestOfflineH2Deployment(
+			s, *approvalFile, *sourceEnrollmentFile, *polkaFile, *permitFile,
+			*verifierKeyFile, *verifierSHA, *out, time.Now(),
+		)
+		if err != nil {
+			fmt.Fprintln(stderr, "NO-GO: independently reviewed offline H2 verifier attestation refused")
+			return 2
+		}
+		fmt.Fprintln(stdout, fingerprint) // only the PUBLIC verifier key fingerprint
+		return 0
+	}
+	if *permitFile != "" || *verifierKeyFile != "" || *verifierSHA != "" {
 		return 2
 	}
 	if *mode == "offline-operator-sign-h2" {
