@@ -154,16 +154,51 @@ func offlineOperatorH2Values(s scope, raw []byte) (operatorTwoHeightPinValues, e
 	}, nil
 }
 
+// readOfflineOriginalH2Packet re-executes the full ORIGINAL four-key
+// signed H1 wallet transfer and H2 empty-body continuity against the
+// independently supplied H0, H1 and H2 operator-approved targets.
+// GH public artifacts are evidence to CHECK, never the trusted pin source.
+// No operator private key is read or used if this verification fails.
+func readOfflineOriginalH2Packet(
+	s scope, pins operatorTwoHeightPinValues, publicPath string,
+) (*pqwire.GHRunnerExecutedTwoHeightBundle, error) {
+	fail := func() (*pqwire.GHRunnerExecutedTwoHeightBundle, error) {
+		return nil, rejected
+	}
+	raw, err := readOfflineOwnerFile(publicPath, maxOriginalExecutedTwoHeightTransportBytes)
+	if err != nil || rejectAmbiguousBridgeJSON(raw) != nil {
+		return fail()
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	var packet pqwire.GHRunnerExecutedTwoHeightBundle
+	if d.Decode(&packet) != nil || d.Decode(new(any)) != io.EOF {
+		return fail()
+	}
+	_, err = pqwire.VerifyPinnedOriginalGHRunnerExecutedTwoHeight(
+		packet, pins.H0, pins.H0StateRoot,
+		pins.H1BlockHash, pins.H1StateRoot,
+		pins.H2BlockHash, pins.H2StateRoot,
+		s.SHA, s.Run, s.Attempt,
+	)
+	if err != nil {
+		return fail()
+	}
+	return &packet, nil
+}
+
 // signOfflineOperatorH2Approval only runs on a separately operated, non-CI
 // Linux operator workstation. It NEVER generates a signing key, never sends
 // an operator private seed to GitHub/Cloudflare/Fly, and never opens WAN.
 // Output is PUBLIC signed approval. The expected public-key fingerprint
 // must be enrolled into Fly provider administration independently of it.
-func signOfflineOperatorH2Approval(s scope, approvalPath, keyPath, outPath string) (string, error) {
+func signOfflineOperatorH2Approval(s scope, approvalPath, publicPacketPath, keyPath, outPath string) (string, error) {
 	fail := func() (string, error) { return "", rejected }
 	if !s.ok() || os.Getenv("GITHUB_ACTIONS") == "true" ||
 		os.Getenv("CI") == "true" ||
-		approvalPath == keyPath || outPath == approvalPath || outPath == keyPath ||
+		approvalPath == keyPath || publicPacketPath == approvalPath ||
+		publicPacketPath == keyPath || outPath == publicPacketPath ||
+		outPath == approvalPath || outPath == keyPath ||
 		!filepath.IsAbs(outPath) || filepath.Clean(outPath) != outPath {
 		return fail()
 	}
@@ -179,6 +214,14 @@ func signOfflineOperatorH2Approval(s scope, approvalPath, keyPath, outPath strin
 		return fail()
 	}
 	values, err := offlineOperatorH2Values(s, approval)
+	if err != nil {
+		return fail()
+	}
+	// The authenticated human-reviewed targets are installed only as
+	// EXPECTATIONS, not chosen from the source packet. Cryptographic
+	// execution and source-run replay checks happen before the operator
+	// key is even opened.
+	original, err := readOfflineOriginalH2Packet(s, values, publicPacketPath)
 	if err != nil {
 		return fail()
 	}
@@ -198,6 +241,13 @@ func signOfflineOperatorH2Approval(s scope, approvalPath, keyPath, outPath strin
 	fingerprint := sha256.Sum256(pub)
 	if fingerprint == values.GHRequesterSHA256 {
 		return fail()
+	}
+	// A genuine operator key must not also be any of the four original
+	// consensus validators. The signed boots were authenticated above.
+	for _, boot := range original.H1.Boots {
+		if sha256.Sum256(boot.PublicKey) == fingerprint {
+			return fail()
+		}
 	}
 	target, err := operatorTwoHeightPinTarget(values)
 	if err != nil {
@@ -225,6 +275,12 @@ func signOfflineOperatorH2Approval(s scope, approvalPath, keyPath, outPath strin
 	verified, err := enrollOriginalTwoHeightOperatorPins(preflight, fingerprint, signed)
 	if err != nil || !verified.OperatorPinEnrollmentVerified ||
 		!verified.RequireExecutedH2 {
+		return fail()
+	}
+	// Reuse the exact remote Fly Go H1/H2 admission check, including
+	// the operator-vs-validator collision guard, before any public
+	// operator witness is exported.
+	if _, err := verifyOriginalExecutedTwoHeightBridgeProof(verified, original); err != nil {
 		return fail()
 	}
 	encoded, err := json.Marshal(signed)

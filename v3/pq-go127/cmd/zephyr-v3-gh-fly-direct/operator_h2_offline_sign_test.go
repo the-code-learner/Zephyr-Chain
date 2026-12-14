@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zephyr-chain/zephyr-chain/v3/pq-go127/pqwire"
 )
 
 func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t *testing.T) {
 	s := scope{SHA: strings.Repeat("a", 40), Run: "12345", Attempt: "1"}
-	_, approved, _ := testOriginalExecutedH1H2TLSFixture(t, s)
+	bundle, approved, _ := testOriginalExecutedH1H2TLSFixture(t, s)
 	operator, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
@@ -28,6 +30,7 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 	}
 	approvalPath := filepath.Join(dir, "human-reviewed-h0-h1-h2.json")
 	keyPath := filepath.Join(dir, "offline-independent-operator-private.key")
+	publicPath := filepath.Join(dir, "untrusted-original-gh-H1-H2-public.json")
 	out := filepath.Join(dir, "public-operator-signed-enrollment.json")
 	authority := sha256.Sum256(operator.PublicKey().Bytes())
 	approval := offlineH2OperatorApproval{
@@ -43,7 +46,15 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 		H2StateRoot:       hex.EncodeToString(approved.ExecutedH2StateRoot[:]),
 	}
 	rawApproval, err := json.Marshal(approval)
-	if err != nil || os.WriteFile(approvalPath, rawApproval, 0600) != nil ||
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := json.Marshal(bundle)
+	if err != nil || len(public) > maxOriginalExecutedTwoHeightTransportBytes {
+		t.Fatal("invalid authentic full original H1/H2 public evidence", err)
+	}
+	if os.WriteFile(approvalPath, rawApproval, 0600) != nil ||
+		os.WriteFile(publicPath, public, 0600) != nil ||
 		os.WriteFile(keyPath, operator.Bytes(), 0600) != nil {
 		t.Fatal("cannot create simulated, test-only offline operator input")
 	}
@@ -70,7 +81,8 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 		"-mode=offline-operator-sign-h2", "-sha=" + s.SHA,
 		"-run=" + s.Run, "-attempt=" + s.Attempt,
 		"-approval-file=" + approvalPath,
-		"-operator-key-file=" + keyPath, "-out=" + out,
+		"-operator-key-file=" + keyPath,
+		"-polka-file=" + publicPath, "-out=" + out,
 	}
 	var stdout, stderr bytes.Buffer
 	runApproval := func(t *testing.T, wantSuccess bool) {
@@ -122,6 +134,106 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 	if os.Remove(out) != nil {
 		t.Fatal("remove approved output")
 	}
+	refusePublic := func(name string, modified []byte) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			if os.WriteFile(publicPath, modified, 0600) != nil {
+				t.Fatal("alter source public packet")
+			}
+			defer func() {
+				if os.WriteFile(publicPath, public, 0600) != nil {
+					t.Error("failed to restore public source packet")
+				}
+			}()
+			runApproval(t, false)
+			if _, e := os.Lstat(out); !os.IsNotExist(e) {
+				t.Fatal("signed H0/H1/H2 approval despite unauthenticated original GH evidence")
+			}
+		})
+	}
+	alterH1 := bundle
+	alterH1.H1.Prevotes = append([][]byte(nil), bundle.H1.Prevotes...)
+	alterH1.H1.Prevotes[0] = append([]byte(nil), bundle.H1.Prevotes[0]...)
+	alterH1.H1.Prevotes[0][len(alterH1.H1.Prevotes[0])-1] ^= 1
+	alterH1JSON, err := json.Marshal(alterH1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusePublic("original H1 PREVOTE signature corrupted", alterH1JSON)
+	alterH2 := bundle
+	alterH2.H2Precommits = append([][]byte(nil), bundle.H2Precommits...)
+	alterH2.H2Precommits[0] = append([]byte(nil), bundle.H2Precommits[0]...)
+	alterH2.H2Precommits[0][len(alterH2.H2Precommits[0])-1] ^= 1
+	alterH2JSON, err := json.Marshal(alterH2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusePublic("original H2 PRECOMMIT signature corrupted", alterH2JSON)
+	alterTransfer := bundle
+	alterTransfer.H1.Candidate.Transfers = append([]pqwire.ExperimentalTransfer(nil), bundle.H1.Candidate.Transfers...)
+	alterTransfer.H1.Candidate.Transfers[0].Amount++
+	alterTransferJSON, err := json.Marshal(alterTransfer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusePublic("H1 signed wallet transfer altered", alterTransferJSON)
+	alterSource := bundle
+	alterSource.H1.SourceSHA = strings.Repeat("b", 40)
+	alterSourceJSON, err := json.Marshal(alterSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusePublic("authentic original signature packet replayed under foreign SHA", alterSourceJSON)
+	refusePublic("trailing second source packet", append(append([]byte(nil), public...), public...))
+	refusePublic("ambiguous duplicate H1 source", bytes.Replace(
+		public, []byte(`"H1":`), []byte(`"H1":null,"H1":`), 1))
+	t.Run("source packet missing", func(t *testing.T) {
+		if os.Remove(publicPath) != nil {
+			t.Fatal("remove source packet")
+		}
+		defer func() {
+			if os.WriteFile(publicPath, public, 0600) != nil {
+				t.Error("restore original public evidence")
+			}
+		}()
+		runApproval(t, false)
+	})
+	t.Run("source packet 0644", func(t *testing.T) {
+		if os.Chmod(publicPath, 0644) != nil {
+			t.Fatal("chmod source")
+		}
+		defer os.Chmod(publicPath, 0600)
+		runApproval(t, false)
+	})
+	t.Run("no public packet argument", func(t *testing.T) {
+		original := args[6]
+		args[6] = ""
+		defer func() { args[6] = original }()
+		runApproval(t, false)
+	})
+	t.Run("source packet symlink", func(t *testing.T) {
+		linked := filepath.Join(dir, "source-symlink.json")
+		if os.Symlink(publicPath, linked) != nil {
+			t.Fatal("symlink source")
+		}
+		original := args[6]
+		args[6] = "-polka-file=" + linked
+		defer func() { args[6] = original }()
+		runApproval(t, false)
+	})
+	// Restore original full public proof; no earlier rejection can
+	// become persistent when the independently reviewed input is valid.
+	if _, err := readOfflineOriginalH2Packet(s,
+		operatorTwoHeightPinValues{
+			Protocol:  twoHeightPinEnrollmentProtocol,
+			SourceSHA: s.SHA, RunID: s.Run, Attempt: s.Attempt,
+			GHRequesterSHA256: approved.PinnedGHKeyHash,
+			H0:                approved.ExecutedParentPin, H0StateRoot: approved.ExecutedParentStateRoot,
+			H1BlockHash: approved.ExecutedTipBlockHash, H1StateRoot: approved.ExecutedTipStateRoot,
+			H2BlockHash: approved.ExecutedH2BlockHash, H2StateRoot: approved.ExecutedH2StateRoot,
+		}, publicPath); err != nil {
+		t.Fatalf("authentic original source packet failed recovery preflight: %v", err)
+	}
 	refuse := func(name string, changed offlineH2OperatorApproval) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
@@ -162,6 +274,19 @@ func TestV3GHFlyOfflineOperatorH2RealOriginalExecutedApprovalAndHostileInputs(t 
 	bad = approval
 	bad.GHRequesterSHA256 = hex.EncodeToString(authority[:])
 	refuse("operator tries to be the original requester", bad)
+	bad = approval
+	bad.H0BlockHash = bad.H2BlockHash
+	refuse("nonzero operator-approved H0 replaced by authentic H2", bad)
+	bad = approval
+	bad.H0RosterRoot = bad.H2BlockHash
+	refuse("nonzero operator-approved original roster replaced", bad)
+	bad = approval
+	bad.H1StateRoot = bad.H0StateRoot
+	bad.H2StateRoot = bad.H0StateRoot
+	refuse("matching but incorrect H1 and H2 state roots", bad)
+	bad = approval
+	bad.H1BlockHash = bad.H0BlockHash
+	refuse("nonzero operator-approved H1 target replaced", bad)
 	if os.WriteFile(approvalPath, rawApproval, 0600) != nil {
 		t.Fatal("restore")
 	}
