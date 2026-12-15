@@ -44,10 +44,11 @@ type signedTwoScopeH2Deployment struct {
 }
 
 type verifiedTwoScopeH2Research struct {
-	Source     scope
-	Deployment scope
-	Original   originalBridgeProof
-	PermitHash [32]byte
+	Source         scope
+	Deployment     scope
+	Original       originalBridgeProof
+	PermitHash     [32]byte
+	ValidUntilUnix int64
 }
 
 // The signed target commits to BOTH source and deployment identities, to
@@ -240,5 +241,6 @@ func verifyTwoScopeH2ResearchGate(
 	return verifiedTwoScopeH2Research{
 		Source: trustedSource, Deployment: deployment,
 		Original: proof, PermitHash: sha256.Sum256(publicDeploymentPermit),
+		ValidUntilUnix: v.ValidUntilUnix,
 	}, nil
 }
