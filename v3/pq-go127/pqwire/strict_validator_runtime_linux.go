@@ -30,12 +30,13 @@ const (
 // This is NOT a public request handler, HSM or live BFT scheduler.
 // Raw key aliases and direct lab APIs outside it remain out of scope.
 type ExperimentalStrictValidatorRuntime struct {
-	mu      sync.Mutex
-	dir     string
-	key     *mldsa.PrivateKey
-	store   ExperimentalAnchoredFloorStore
-	current ExperimentalAnchoredValidatorRecord
-	stopped bool
+	mu         sync.Mutex
+	dir        string
+	key        *mldsa.PrivateKey
+	store      ExperimentalAnchoredFloorStore
+	current    ExperimentalAnchoredValidatorRecord
+	stopped    bool
+	roundProof bool
 }
 
 func copyStrictValidatorRecord(r ExperimentalAnchoredValidatorRecord) ExperimentalAnchoredValidatorRecord {
@@ -71,7 +72,7 @@ func (v *ExperimentalStrictValidatorRuntime) Snapshot() (ExperimentalAnchoredVal
 // operation is serialized with all advances. Inputs are caller-owned
 // immutable public evidence for the duration of the call.
 func (v *ExperimentalStrictValidatorRuntime) Vote(ctx context.Context, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, phase Purpose, qc *ExperimentalPhaseCertificate, mode ExperimentalAnchoredMode) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
-	return v.vote(ctx, h, c, phase, qc, mode, false)
+	return v.vote(ctx, h, c, phase, qc, mode, false, nil)
 }
 
 // ErrExperimentalVoteAdmission means no reservation was attempted and
@@ -86,10 +87,10 @@ var ErrExperimentalVoteAdmission = errors.New("experimental vote evidence reject
 // local/external state or any failure after reservation stops it.
 // Advances remain operator-facing and fail-stop.
 func (v *ExperimentalStrictValidatorRuntime) VoteAdmitted(ctx context.Context, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, phase Purpose, qc *ExperimentalPhaseCertificate, mode ExperimentalAnchoredMode) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
-	return v.vote(ctx, h, c, phase, qc, mode, true)
+	return v.vote(ctx, h, c, phase, qc, mode, true, nil)
 }
 
-func (v *ExperimentalStrictValidatorRuntime) vote(ctx context.Context, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, phase Purpose, qc *ExperimentalPhaseCertificate, mode ExperimentalAnchoredMode, admission bool) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
+func (v *ExperimentalStrictValidatorRuntime) vote(ctx context.Context, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, phase Purpose, qc *ExperimentalPhaseCertificate, mode ExperimentalAnchoredMode, admission bool, proof []ExperimentalRoundTimeoutCertificate) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
 	fail := func() (ExperimentalAnchoredValidatorRecord, Evidence, error) {
 		return ExperimentalAnchoredValidatorRecord{}, Evidence{}, ErrExperimentalFencing
 	}
@@ -106,7 +107,8 @@ func (v *ExperimentalStrictValidatorRuntime) vote(ctx context.Context, h Experim
 		v.stopped = true
 		return fail()
 	}
-	if mode < ExperimentalAnchoredOrdinary || mode > ExperimentalAnchoredActivation {
+	if mode < ExperimentalAnchoredOrdinary || mode > ExperimentalAnchoredActivation ||
+		!v.admitsRound(ctx, h, c.Proposal.Round, mode, proof) {
 		if admission && ctx.Err() == nil {
 			return ExperimentalAnchoredValidatorRecord{}, Evidence{}, ErrExperimentalVoteAdmission
 		}

@@ -88,6 +88,10 @@ func (v *ExperimentalAnchoredValidator) proposeReserved(ctx context.Context, key
 // released prevote signature). An acknowledged or ambiguous reservation
 // cannot be retried in that round. Raw lab keys remain outside this fence.
 func (v *ExperimentalStrictValidatorRuntime) ProposeAdmitted(ctx context.Context, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, round uint64, mode ExperimentalAnchoredMode) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
+	return v.proposeAdmitted(ctx, h, c, round, mode, nil)
+}
+
+func (v *ExperimentalStrictValidatorRuntime) proposeAdmitted(ctx context.Context, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, round uint64, mode ExperimentalAnchoredMode, proof []ExperimentalRoundTimeoutCertificate) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
 	fail := func() (ExperimentalAnchoredValidatorRecord, Evidence, error) {
 		return ExperimentalAnchoredValidatorRecord{}, Evidence{}, ErrExperimentalFencing
 	}
@@ -104,7 +108,12 @@ func (v *ExperimentalStrictValidatorRuntime) ProposeAdmitted(ctx context.Context
 		v.stopped = true
 		return fail()
 	}
-	if mode < ExperimentalAnchoredOrdinary || mode > ExperimentalAnchoredActivation {
+	if mode < ExperimentalAnchoredOrdinary || mode > ExperimentalAnchoredActivation ||
+		!v.admitsRound(ctx, h, round, mode, proof) {
+		if ctx.Err() != nil {
+			v.stopped = true
+			return fail()
+		}
 		return ExperimentalAnchoredValidatorRecord{}, Evidence{}, ErrExperimentalVoteAdmission
 	}
 	next, e, err := handle.proposeReserved(ctx, v.key, h, c, round, mode == ExperimentalAnchoredActivation, mode == ExperimentalAnchoredHandover)
