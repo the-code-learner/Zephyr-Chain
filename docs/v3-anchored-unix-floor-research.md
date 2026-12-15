@@ -1,0 +1,5 @@
+# Research: ZSA3 Unix floor service boundary
+
+P0 #290/#327. Adds bounded fixed-length ZSF3 request / ZSR3 reply IPC for the existing local durable CAS adapter. Each connection is one operation; exact EOF is required before mutation, the namespace is installed locally, Linux SO_PEERCRED checks the expected UID on both sides, deadlines bound reads and there is no retry or network enrollment. The test starts a separate OS service process with public floor configuration only, obtains a real verified handover prevote, kills and restarts the service using the original disk floor, rejects stale opening and a wrong server UID, and produces a real precommit using the same signer identity. The precommit quorum in this fixture is a signed test QC, not a network consensus run.
+
+This is trusted local Unix IPC, not independent operator custody, hostile same-UID isolation, PQ transport, remote service, whole-host rollback defense or WAN finality. The operator must supply a private socket directory, installed peer UID, exclusive enrollment and a trusted local filesystem. The library does not publish a TCP listener. No D1/Fly dependency.
