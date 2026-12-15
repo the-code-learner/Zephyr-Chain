@@ -64,10 +64,6 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := mldsa.GenerateKey(mldsa.MLDSA65())
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	if os.Mkdir(bin, 0o700) != nil {
@@ -94,12 +90,52 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Use the original local preparation helper with the existing voter
+	// seed, independent public inputs, and a fresh client seed on disk.
+	pinFile := writeMaterialInput("material-genesis.json", pinJSON)
+	historyFile := writeMaterialInput("material-history.json", hw)
+	localVoterSeed := voter.Bytes()
+	localVoterPath := writeMaterialInput("original-voter.seed", localVoterSeed)
+	clear(localVoterSeed)
+	localDir := filepath.Join(dir, "local-enrollment")
+	if os.Mkdir(localDir, 0o700) != nil {
+		t.Fatal("local enrollment directory")
+	}
+	enroll := filepath.Join(bin, "zephyr-v3-enroll-research")
+	prepare := func(work, pin, history string) *exec.Cmd {
+		return exec.CommandContext(ctx, "/bin/bash", "../../../scripts/v3-wan-prepare-local-enrollment.sh",
+			enroll, work, pin, history, localVoterPath)
+	}
+	output, err := prepare(localDir, pinFile, historyFile).Output()
+	if err != nil || string(output) != "ZAR3_WAN_LOCAL_ENROLLMENT_PREPARED; INDEPENDENT REVIEW REQUIRED\n" {
+		t.Fatal("original local enrollment preparation", err)
+	}
+	localClientPath := filepath.Join(localDir, "client.seed")
+	clientBytes, err := os.ReadFile(localClientPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), clientBytes)
+	clear(clientBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(localClientPath); err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0o600 {
+		t.Fatal("local client seed permissions")
+	}
+	localClientPub := filepath.Join(localDir, "client.pub")
+	localVoterPub := filepath.Join(localDir, "voter.pub")
+	clientReadback, e1 := os.ReadFile(localClientPub)
+	voterReadback, e2 := os.ReadFile(localVoterPub)
+	initialReadback, e3 := os.ReadFile(filepath.Join(localDir, "initial.zar3"))
+	if e1 != nil || e2 != nil || e3 != nil || !bytes.Equal(clientReadback, client.PublicKey().Bytes()) ||
+		!bytes.Equal(voterReadback, voter.PublicKey().Bytes()) || !bytes.Equal(initialReadback, wire) {
+		t.Fatal("local public enrollment readback")
+	}
 	materialArgs := []string{"-operation", "prepare-wan-material",
-		"-genesis-pin", writeMaterialInput("material-genesis.json", pinJSON),
-		"-history", writeMaterialInput("material-history.json", hw),
-		"-voter-public", writeMaterialInput("material-voter.pub", voter.PublicKey().Bytes()),
-		"-wan-client-public", writeMaterialInput("material-client.pub", client.PublicKey().Bytes())}
-	materialWire, err := exec.CommandContext(ctx, filepath.Join(bin, "zephyr-v3-enroll-research"), materialArgs...).Output()
+		"-genesis-pin", pinFile, "-history", historyFile,
+		"-voter-public", localVoterPub, "-wan-client-public", localClientPub}
+	materialWire, err := os.ReadFile(filepath.Join(localDir, "material.json"))
 	var material struct {
 		InitialB64      string `json:"initialB64"`
 		HistoryB64      string `json:"historyB64"`
@@ -138,6 +174,28 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 			t.Fatal("invalid public material emitted materialWire", bad.index)
 		}
 	}
+	// No second enrollment on the same directory; no new client seed
+	// or public candidate if the independently supplied genesis is wrong.
+	if out, err := prepare(localDir, pinFile, historyFile).Output(); err == nil || len(out) != 0 {
+		t.Fatal("local enrollment directory reused")
+	}
+	refusedDir := filepath.Join(dir, "refused-enrollment")
+	if os.Mkdir(refusedDir, 0o700) != nil {
+		t.Fatal("refused enrollment directory")
+	}
+	if out, err := prepare(refusedDir, writeMaterialInput("local-wrong-pin.json", badPinJSON), historyFile).Output(); err == nil || len(out) != 0 {
+		t.Fatal("wrong genesis locally enrolled")
+	}
+	for _, name := range []string{"client.seed", "material.json"} {
+		if _, err := os.Lstat(filepath.Join(refusedDir, name)); !os.IsNotExist(err) {
+			t.Fatal("wrong genesis produced local client or material", name)
+		}
+	}
+	retained, err := os.ReadFile(filepath.Join(localDir, "material.json"))
+	if err != nil || !bytes.Equal(retained, materialWire) {
+		t.Fatal("local enrollment changed after refusal")
+	}
+	t.Log("ZAR3_WAN_ORIGINAL_LOCAL_ENROLLMENT_EXECUTABLE_PASS")
 	t.Log("ZAR3_WAN_PUBLIC_MATERIAL_PREPARATION_EXECUTABLE_PASS")
 	state := filepath.Join(dir, "state")
 	script := "../../../ci/cloudflare/zephyr-v3-wan-floor-bootstrap.sh"
@@ -366,12 +424,9 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 	// Exercise the real validator executable, not just its Go constructor.
 	// Retain independent scope, operator pin and initial record separately.
 	currentPath := write("current.zar3", wire)
-	voterSeed := voter.Bytes()
-	voterPath := write("voter.seed", voterSeed)
-	clear(voterSeed)
-	clientSeed := client.Bytes()
-	clientPath := write("client.seed", clientSeed)
-	clear(clientSeed)
+	voterPath := localVoterPath
+	// Use the original generated seed directly, without copying it.
+	clientPath := localClientPath
 	args := []string{"-journal-dir", journal, "-expected", currentPath, "-voter-seed", voterPath,
 		"-client-seed", clientPath, "-server-public", responderPath,
 		"-floor-address", addr, "-floor-hostname", "zephyr-floor.invalid", "-tls-root", certificatePath}
