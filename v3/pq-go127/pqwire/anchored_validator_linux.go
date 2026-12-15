@@ -224,9 +224,14 @@ type ExperimentalValidatorHistory struct {
 	Blocks     []ExperimentalV3OnlyProposedBlock
 }
 
-func verifyAnchoredValidatorParent(r ExperimentalAnchoredValidatorRecord, h ExperimentalValidatorHistory) error {
+func verifyAnchoredValidatorParent(r ExperimentalAnchoredValidatorRecord, h ExperimentalValidatorHistory, pending bool) error {
 	if r.validate() != nil || r.Parent.Height != uint64(len(h.Blocks)) || len(h.Blocks) >= MaxExperimentalChainBlocks {
 		return ErrExperimentalFencing
+	}
+	if pending {
+		if _, err := VerifyPinnedExperimentalPendingRosterActivation(h.Genesis, r.GenesisPin, h.Council, h.Validators, h.Accounts, h.Blocks, r.Parent, r.ParentRoot); err != nil {
+			return ErrExperimentalFencing
+		}
 	}
 	roster := h.Validators
 	if len(h.Blocks) == 0 {
@@ -235,7 +240,7 @@ func verifyAnchoredValidatorParent(r ExperimentalAnchoredValidatorRecord, h Expe
 			return ErrExperimentalFencing
 		}
 	} else {
-		if VerifyPinnedExperimentalV3OnlyChain(h.Genesis, r.GenesisPin, h.Council, h.Validators, h.Accounts, h.Blocks, r.Parent, r.ParentRoot) != nil {
+		if _, err := verifiedExperimentalV3OnlyAccountsWithTerminalMode(h.Genesis, r.GenesisPin, h.Council, h.Validators, h.Accounts, h.Blocks, r.Parent, r.ParentRoot, pending); err != nil {
 			return ErrExperimentalFencing
 		}
 		for _, b := range h.Blocks {
@@ -252,13 +257,58 @@ func verifyAnchoredValidatorParent(r ExperimentalAnchoredValidatorRecord, h Expe
 	return ErrExperimentalFencing
 }
 
-// Provision requires a fresh operator-authorized identity, exact record
-// and verified parent. Never called by open/sign/advance. Both formats
-// must be absent; no in-place conversion of an existing journal.
+// Ordinary provisioning is restricted to the authenticated genesis.
+// A validator entering later must use fresh pending-roster admission;
+// a retained identity must advance its existing journal. A trusted operator
+// must still ensure genesis provisioning occurs only once globally.
+// Both formats must be absent; no in-place conversion or recovery reset.
 func ProvisionExperimentalAnchoredValidator(dir string, r ExperimentalAnchoredValidatorRecord, h ExperimentalValidatorHistory) error {
+	return provisionAnchoredValidator(dir, r, h, false)
+}
+
+// ProvisionExperimentalPendingAnchoredValidator is only for a fresh,
+// independently authorized next-roster identity. Never reprovision an
+// existing key, including an overlapping old/new member.
+func ProvisionExperimentalPendingAnchoredValidator(dir string, r ExperimentalAnchoredValidatorRecord, h ExperimentalValidatorHistory) error {
+	return provisionAnchoredValidator(dir, r, h, true)
+}
+
+// New-key provisioning must not reset a validator identity that ever
+// appeared in an earlier roster of this authenticated lineage. This
+// is an additional local restriction, not proof of global key custody.
+func freshActivationKey(key []byte, h ExperimentalValidatorHistory) bool {
+	if len(h.Blocks) == 0 || len(h.Blocks) >= MaxExperimentalChainBlocks ||
+		len(h.Validators) > MaxQuorumValidators {
+		return false
+	}
+	for _, member := range h.Validators {
+		if bytes.Equal(member.PublicKey, key) {
+			return false
+		}
+	}
+	for _, block := range h.Blocks[:len(h.Blocks)-1] {
+		if block.Executed.Transition == nil {
+			continue
+		}
+		roster := block.Executed.Transition.NextRoster
+		if len(roster) > MaxQuorumValidators {
+			return false
+		}
+		for _, member := range roster {
+			if bytes.Equal(member.PublicKey, key) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func provisionAnchoredValidator(dir string, r ExperimentalAnchoredValidatorRecord, h ExperimentalValidatorHistory, pending bool) error {
 	return withLocalValidatorLock(dir, func() error {
-		if r.Journal.Revision != 1 || !absentValidatorRecord(dir, anchoredValidatorState) ||
-			!absentValidatorRecord(dir, localValidatorState) || verifyAnchoredValidatorParent(r, h) != nil {
+		if r.Journal.Revision != 1 || (!pending && r.Parent.Height != 0) ||
+			!absentValidatorRecord(dir, anchoredValidatorState) ||
+			!absentValidatorRecord(dir, localValidatorState) || verifyAnchoredValidatorParent(r, h, pending) != nil ||
+			(pending && !freshActivationKey(r.Journal.ValidatorPublicKey, h)) {
 			return ErrExperimentalFencing
 		}
 		return writeAnchoredValidator(dir, r)
@@ -292,7 +342,7 @@ func OpenExperimentalAnchoredValidator(dir string, expected ExperimentalAnchored
 	return v, nil
 }
 
-func (v *ExperimentalAnchoredValidator) sign(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, phase Purpose, qc *ExperimentalPhaseCertificate) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
+func (v *ExperimentalAnchoredValidator) sign(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, phase Purpose, qc *ExperimentalPhaseCertificate, pending, handover bool) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
 	fail := func() (ExperimentalAnchoredValidatorRecord, Evidence, error) {
 		return ExperimentalAnchoredValidatorRecord{}, Evidence{}, ErrExperimentalFencing
 	}
@@ -308,7 +358,7 @@ func (v *ExperimentalAnchoredValidator) sign(ctx context.Context, key *mldsa.Pri
 			return ErrExperimentalFencing
 		}
 		a := ExperimentalLocalValidatorProposalAnchor{JournalDigest: r.Journal.Digest, GenesisPin: r.GenesisPin, Parent: r.Parent, ParentStateRoot: r.ParentRoot}
-		target, roster, err := verifyLocalValidatorProposal(r.Journal, a, h.Genesis, h.Council, h.Validators, h.Accounts, h.Blocks, c)
+		target, roster, err := verifyLocalValidatorProposalMode(r.Journal, a, h.Genesis, h.Council, h.Validators, h.Accounts, h.Blocks, c, pending, handover)
 		if err != nil {
 			return ErrExperimentalFencing
 		}
@@ -356,11 +406,33 @@ func (v *ExperimentalAnchoredValidator) sign(ctx context.Context, key *mldsa.Pri
 }
 
 func (v *ExperimentalAnchoredValidator) SignPrevote(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
-	return v.sign(ctx, key, h, c, PurposePrevote, nil)
+	return v.sign(ctx, key, h, c, PurposePrevote, nil, false, false)
 }
 
 func (v *ExperimentalAnchoredValidator) SignPrecommit(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, qc ExperimentalPhaseCertificate) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
-	return v.sign(ctx, key, h, c, PurposePrecommit, &qc)
+	return v.sign(ctx, key, h, c, PurposePrecommit, &qc, false, false)
+}
+
+// SignActivationPrevote and SignActivationPrecommit require the exact
+// persisted terminal handover parent and the authenticated NEW roster.
+// There is no implicit fallback from the ordinary verified vote API.
+func (v *ExperimentalAnchoredValidator) SignActivationPrevote(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
+	return v.sign(ctx, key, h, c, PurposePrevote, nil, true, false)
+}
+
+func (v *ExperimentalAnchoredValidator) SignActivationPrecommit(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, qc ExperimentalPhaseCertificate) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
+	return v.sign(ctx, key, h, c, PurposePrecommit, &qc, true, false)
+}
+
+// Handover votes require the old roster and a separately authenticated
+// transition approval quorum. A pending activation cannot skip its first
+// ordinary block by chaining a second transition.
+func (v *ExperimentalAnchoredValidator) SignHandoverPrevote(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
+	return v.sign(ctx, key, h, c, PurposePrevote, nil, false, true)
+}
+
+func (v *ExperimentalAnchoredValidator) SignHandoverPrecommit(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, qc ExperimentalPhaseCertificate) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
+	return v.sign(ctx, key, h, c, PurposePrecommit, &qc, false, true)
 }
 
 // Advance uses the stored parent rather than a new caller-selected
@@ -368,6 +440,17 @@ func (v *ExperimentalAnchoredValidator) SignPrecommit(ctx context.Context, key *
 // genuine QCs. New parent and reset per-height state commit together.
 // No terminal handover or live BFT unlock is implemented.
 func (v *ExperimentalAnchoredValidator) Advance(ctx context.Context, h ExperimentalValidatorHistory, tip ExperimentalCheckpoint, root [32]byte) (ExperimentalAnchoredValidatorRecord, error) {
+	return v.advance(ctx, h, tip, root, false)
+}
+
+// CompleteActivation advances only once the strict full history,
+// INCLUDING the new committee's actual first two-phase quorum, passes.
+// The pending mode applies solely to the previous parent prefix.
+func (v *ExperimentalAnchoredValidator) CompleteActivation(ctx context.Context, h ExperimentalValidatorHistory, tip ExperimentalCheckpoint, root [32]byte) (ExperimentalAnchoredValidatorRecord, error) {
+	return v.advance(ctx, h, tip, root, true)
+}
+
+func (v *ExperimentalAnchoredValidator) advance(ctx context.Context, h ExperimentalValidatorHistory, tip ExperimentalCheckpoint, root [32]byte, pending bool) (ExperimentalAnchoredValidatorRecord, error) {
 	fail := func() (ExperimentalAnchoredValidatorRecord, error) {
 		return ExperimentalAnchoredValidatorRecord{}, ErrExperimentalFencing
 	}
@@ -395,7 +478,7 @@ func (v *ExperimentalAnchoredValidator) Advance(ctx context.Context, h Experimen
 		}
 		a := ExperimentalLocalValidatorProposalAnchor{JournalDigest: j.Digest, GenesisPin: r.GenesisPin, Parent: r.Parent, ParentStateRoot: r.ParentRoot}
 		c := ExperimentalUncommittedV3Proposal{Header: last.Executed.Header, Transfers: last.Executed.Transfers, Proposal: last.Proposal}
-		target, _, err := verifyLocalValidatorProposal(j, a, h.Genesis, h.Council, h.Validators, h.Accounts, h.Blocks[:len(h.Blocks)-1], c)
+		target, _, err := verifyLocalValidatorProposalWithActivation(j, a, h.Genesis, h.Council, h.Validators, h.Accounts, h.Blocks[:len(h.Blocks)-1], c, pending)
 		if err != nil || target != tip.BlockHash || VerifyPinnedExperimentalV3OnlyChain(
 			h.Genesis, r.GenesisPin, h.Council, h.Validators, h.Accounts, h.Blocks, tip, root,
 		) != nil {

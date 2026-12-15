@@ -57,6 +57,25 @@ func verifiedExperimentalPhaseOnlyAccounts(
 	pinnedTip ExperimentalCheckpoint,
 	pinnedTipStateRoot [32]byte,
 ) ([]ExperimentalAccount, error) {
+	return verifiedExperimentalPhaseOnlyAccountsWithTerminalMode(
+		pinnedParent, pinnedParentStateRoot, initialAccounts, initialRoster,
+		blocks, pinnedTip, pinnedTipStateRoot, false,
+	)
+}
+
+// Only the separate pending-activation verifier may opt in to a terminal
+// transition. Historical/account verification always uses false. The
+// terminal mode does NOT provide proof that the next roster voted.
+func verifiedExperimentalPhaseOnlyAccountsWithTerminalMode(
+	pinnedParent ExperimentalCheckpoint,
+	pinnedParentStateRoot [32]byte,
+	initialAccounts []ExperimentalAccount,
+	initialRoster []Validator,
+	blocks []ExperimentalPhaseOnlyExecutedBlock,
+	pinnedTip ExperimentalCheckpoint,
+	pinnedTipStateRoot [32]byte,
+	allowTerminalTransition bool,
+) ([]ExperimentalAccount, error) {
 	if pinnedParent.Network == ([32]byte{}) ||
 		pinnedParent.BlockHash == ([32]byte{}) ||
 		pinnedParent.ActiveRosterRoot == ([32]byte{}) ||
@@ -137,7 +156,7 @@ func verifiedExperimentalPhaseOnlyAccounts(
 			}
 		} else {
 			tr := block.Transition
-			if i+1 == len(blocks) || h.Height == math.MaxUint64 ||
+			if (i+1 == len(blocks) && !allowTerminalTransition) || h.Height == math.MaxUint64 ||
 				tr.ActivationHeight != h.Height+1 {
 				return nil, fmt.Errorf("%w: block %d has no next-height new-committee proof", ErrExperimentalPhaseOnlyChain, i)
 			}

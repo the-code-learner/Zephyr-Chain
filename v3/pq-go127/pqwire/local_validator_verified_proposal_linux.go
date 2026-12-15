@@ -25,12 +25,13 @@ type ExperimentalLocalValidatorProposalAnchor struct {
 // ExperimentalUncommittedV3Proposal is deliberately NOT a committed
 // block. The validator verifies the proposed transfer execution and
 // proposer signature before producing its own vote, without assuming
-// a quorum already exists for the candidate. Roster handover candidates
-// are excluded from this conservative research adapter.
+// a quorum already exists for the candidate. Only explicit handover
+// vote methods admit a non-nil transition.
 type ExperimentalUncommittedV3Proposal struct {
-	Header    ExperimentalBlockHeader
-	Transfers []ExperimentalTransfer
-	Proposal  Evidence
+	Header     ExperimentalBlockHeader
+	Transfers  []ExperimentalTransfer
+	Proposal   Evidence
+	Transition *RosterTransition
 }
 
 func verifyLocalValidatorProposal(
@@ -43,6 +44,34 @@ func verifyLocalValidatorProposal(
 	history []ExperimentalV3OnlyProposedBlock,
 	candidate ExperimentalUncommittedV3Proposal,
 ) ([32]byte, []Validator, error) {
+	return verifyLocalValidatorProposalWithActivation(current, anchor, genesis, council, genesisValidators, genesisAccounts, history, candidate, false)
+}
+
+func verifyLocalValidatorProposalWithActivation(
+	current ExperimentalSigningJournalEntry,
+	anchor ExperimentalLocalValidatorProposalAnchor,
+	genesis ExperimentalGenesisCertificate,
+	council [][]byte,
+	genesisValidators []Validator,
+	genesisAccounts []ExperimentalAccount,
+	history []ExperimentalV3OnlyProposedBlock,
+	candidate ExperimentalUncommittedV3Proposal,
+	pending bool,
+) ([32]byte, []Validator, error) {
+	return verifyLocalValidatorProposalMode(current, anchor, genesis, council, genesisValidators, genesisAccounts, history, candidate, pending, false)
+}
+
+func verifyLocalValidatorProposalMode(
+	current ExperimentalSigningJournalEntry,
+	anchor ExperimentalLocalValidatorProposalAnchor,
+	genesis ExperimentalGenesisCertificate,
+	council [][]byte,
+	genesisValidators []Validator,
+	genesisAccounts []ExperimentalAccount,
+	history []ExperimentalV3OnlyProposedBlock,
+	candidate ExperimentalUncommittedV3Proposal,
+	pending, handover bool,
+) ([32]byte, []Validator, error) {
 	fail := func() ([32]byte, []Validator, error) {
 		return [32]byte{}, nil, ErrExperimentalFencing
 	}
@@ -54,7 +83,9 @@ func verifyLocalValidatorProposal(
 		parent.Height != uint64(len(history)) || len(history) >= MaxExperimentalChainBlocks ||
 		h.Network != parent.Network || h.Height != current.State.Height ||
 		h.Epoch != parent.ActiveEpoch || h.ParentHash != parent.BlockHash ||
-		h.RosterRoot != parent.ActiveRosterRoot || h.TransitionDigest != ([32]byte{}) ||
+		h.RosterRoot != parent.ActiveRosterRoot ||
+		handover != (candidate.Transition != nil) || handover != (h.TransitionDigest != ([32]byte{})) ||
+		(pending && handover) ||
 		len(candidate.Transfers) > MaxExperimentalTransfersPerBlock ||
 		candidate.Proposal.Purpose != PurposeProposal ||
 		len(candidate.Proposal.PublicKey) != PublicKeySize || len(candidate.Proposal.Signature) != SignatureSize {
@@ -69,6 +100,11 @@ func verifyLocalValidatorProposal(
 		}
 		total += len(b.Executed.Transfers)
 	}
+	if pending {
+		if _, err := VerifyPinnedExperimentalPendingRosterActivation(genesis, pin, council, genesisValidators, genesisAccounts, history, parent, anchor.ParentStateRoot); err != nil {
+			return fail()
+		}
+	}
 	roster := genesisValidators
 	accounts := genesisAccounts
 	if len(history) == 0 {
@@ -78,9 +114,9 @@ func verifyLocalValidatorProposal(
 		}
 	} else {
 		var err error
-		accounts, err = verifiedExperimentalV3OnlyAccounts(
+		accounts, err = verifiedExperimentalV3OnlyAccountsWithTerminalMode(
 			genesis, pin, council, genesisValidators, genesisAccounts,
-			history, parent, anchor.ParentStateRoot,
+			history, parent, anchor.ParentStateRoot, pending,
 		)
 		if err != nil {
 			return fail()
@@ -100,6 +136,26 @@ func verifyLocalValidatorProposal(
 	}
 	if !member {
 		return fail()
+	}
+	if handover {
+		tr := candidate.Transition
+		if h.Height == math.MaxUint64 || len(history)+2 > MaxExperimentalChainBlocks ||
+			tr.ActivationHeight != h.Height+1 || VerifyPinnedExperimentalRosterTransition(
+			h.Network, h.Epoch, h.Height, parent.ActiveRosterRoot, roster, *tr,
+		) != nil {
+			return fail()
+		}
+		digest, err := RosterTransitionDigest(h.Network, h.Epoch, tr.ToEpoch, tr.ActivationHeight, tr.FromRoot, tr.ToRoot)
+		if err != nil || digest != h.TransitionDigest {
+			return fail()
+		}
+		for _, member := range tr.NextRoster {
+			for _, authority := range council {
+				if bytes.Equal(member.PublicKey, authority) {
+					return fail()
+				}
+			}
+		}
 	}
 	target, err := h.Commitment()
 	if err != nil {

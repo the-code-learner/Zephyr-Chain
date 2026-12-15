@@ -15,16 +15,77 @@ func TestV3AnchoredValidatorAtomicParentAndJournal(t *testing.T) {
 	key := f.validatorB[0]
 	ctx := context.Background()
 	h := ExperimentalValidatorHistory{Genesis: f.genesis.cert, Council: f.genesis.council, Validators: f.rosterA, Accounts: f.accounts, Blocks: f.proposed}
-	initial, err := NewExperimentalAnchoredValidatorRecord(key.PublicKey().Bytes(), f.genesis.pin, f.tip, f.tipStateRoot)
+	late, err := NewExperimentalAnchoredValidatorRecord(key.PublicKey().Bytes(), f.genesis.pin, f.tip, f.tipStateRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if os.Chmod(dir, 0o700) != nil || ProvisionExperimentalAnchoredValidator(dir, initial, h) != nil {
-		t.Fatal("cannot provision fresh anchored journal")
+	if os.Chmod(dir, 0o700) != nil {
+		t.Fatal("directory mode")
 	}
-	if ProvisionExperimentalAnchoredValidator(dir, initial, h) == nil || ProvisionExperimentalLocalValidatorJournal(dir, initial.Journal) == nil {
+	if ProvisionExperimentalAnchoredValidator(dir, late, h) == nil {
+		t.Fatal("ordinary provisioning reset a historical identity")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, anchoredValidatorState)); !os.IsNotExist(err) {
+		t.Fatal("rejected provisioning wrote an anchored record")
+	}
+
+	// Enter at the actual pending H1 handover, vote H2, and advance
+	// the same record before exercising the H3 atomic journal race.
+	old := f.proposed[0].Executed
+	hash, err := old.Header.Commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := ExperimentalCheckpoint{
+		Network: old.Header.Network, Height: 1, BlockHash: hash,
+		ActiveEpoch: old.Transition.ToEpoch, ActiveRosterRoot: old.Transition.ToRoot,
+	}
+	prefix := h
+	prefix.Blocks = f.proposed[:1]
+	fresh, err := NewExperimentalAnchoredValidatorRecord(key.PublicKey().Bytes(), f.genesis.pin, parent, old.Header.StateRoot)
+	if err != nil || ProvisionExperimentalPendingAnchoredValidator(dir, fresh, prefix) != nil {
+		t.Fatal("pending provision", err)
+	}
+	if ProvisionExperimentalPendingAnchoredValidator(dir, fresh, prefix) == nil ||
+		ProvisionExperimentalLocalValidatorJournal(dir, fresh.Journal) == nil {
 		t.Fatal("duplicate or legacy provisioning accepted")
+	}
+	second := f.proposed[1]
+	c2 := ExperimentalUncommittedV3Proposal{
+		Header: second.Executed.Header, Transfers: second.Executed.Transfers, Proposal: second.Proposal,
+	}
+	activation, err := OpenExperimentalAnchoredValidator(dir, fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor, _, err := activation.SignActivationPrevote(ctx, key, prefix, c2)
+	if err != nil {
+		t.Fatal("H2 prevote", err)
+	}
+	activation, err = OpenExperimentalAnchoredValidator(dir, floor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor, _, err = activation.SignActivationPrecommit(ctx, key, prefix, c2, second.Executed.Phases.PrevoteQC)
+	if err != nil {
+		t.Fatal("H2 precommit", err)
+	}
+	activation, err = OpenExperimentalAnchoredValidator(dir, floor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, err := activation.CompleteActivation(ctx, h, f.tip, f.tipStateRoot)
+	if err != nil || initial.Journal.Revision != 4 {
+		t.Fatal("H2 completion", err)
+	}
+	// A second empty directory is not an excuse to reset the key.
+	reset := t.TempDir()
+	if os.Chmod(reset, 0o700) != nil || ProvisionExperimentalAnchoredValidator(reset, late, h) == nil {
+		t.Fatal("historical identity reprovisioned in a new directory")
+	}
+	if _, err := os.Lstat(filepath.Join(reset, anchoredValidatorState)); !os.IsNotExist(err) {
+		t.Fatal("rejected reset wrote an anchored record")
 	}
 	open := func(r ExperimentalAnchoredValidatorRecord) *ExperimentalAnchoredValidator {
 		t.Helper()
@@ -109,7 +170,7 @@ func TestV3AnchoredValidatorAtomicParentAndJournal(t *testing.T) {
 		}
 	}
 	if winners != 1 || voted.Parent != initial.Parent || voted.ParentRoot != initial.ParentRoot ||
-		voted.PreviousDigest != initial.Digest || voted.Journal.Revision != 2 {
+		voted.PreviousDigest != initial.Digest || voted.Journal.Revision != initial.Journal.Revision+1 {
 		t.Fatal("not exactly one atomic prevote")
 	}
 	if _, err := OpenExperimentalAnchoredValidator(dir, initial); err == nil {
@@ -138,7 +199,7 @@ func TestV3AnchoredValidatorAtomicParentAndJournal(t *testing.T) {
 	}
 	next, err := v.Advance(ctx, h, tip, root)
 	if err != nil || next.Parent != tip || next.ParentRoot != root || next.Journal.State.Height != 4 ||
-		next.Journal.Revision != 4 || next.PreviousDigest != locked.Digest || next.Journal.State.Locked ||
+		next.Journal.Revision != initial.Journal.Revision+3 || next.PreviousDigest != locked.Digest || next.Journal.State.Locked ||
 		next.Journal.PreviousDigest != locked.Journal.Digest {
 		t.Fatal("atomic H3 to H4 parent/lock advance", err)
 	}
