@@ -33,12 +33,18 @@ jobs:
         env:
           GOTOOLCHAIN: local
           ZEPHYR_COMPACT_WALLET_GO_INTEROP_FILE: ${{ runner.temp }}/compact-wallet-go-public.json
-        run: go test -race -count=1 -run '^TestV3OnlyCompactWalletStoreConcurrentCASAndRestore
- ./pqwire -timeout=3m
+        run: go test -race -count=1 -run '^TestV3OnlyCompactWalletStoreConcurrentCASAndRestore$' ./pqwire -timeout=3m
       - name: Verify genuine Go receipt and native adversarial tests
         env:
           ZEPHYR_COMPACT_WALLET_GO_INTEROP_FILE: ${{ runner.temp }}/compact-wallet-go-public.json
         run: node --test ci/cloudflare/zephyr-v3-compact-wallet-cas.test.mjs
+      - name: Upload public lab receipt for independent provider interop probe
+        uses: actions/upload-artifact@v7
+        with:
+          name: v3-compact-wallet-go-public-interop
+          path: ${{ runner.temp }}/compact-wallet-go-public.json
+          retention-days: 1
+          if-no-files-found: error
       - name: Remove disposable public fixture
         if: always()
         run: rm -f "${{ runner.temp }}/compact-wallet-go-public.json"
