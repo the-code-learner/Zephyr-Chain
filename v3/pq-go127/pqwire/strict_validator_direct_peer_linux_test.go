@@ -1,0 +1,235 @@
+//go:build linux
+
+package pqwire
+
+import (
+	"bytes"
+	"context"
+	"crypto/mldsa"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"io"
+	"net"
+	"os"
+	"testing"
+)
+
+const testStrictPeerMaxFrame = 1 << 20
+
+// Test-only adapter. Operator bootstrap installs all peer destinations,
+// transport identities and consensus identities. No public listener.
+type testStrictPeer struct {
+	ready    testStrictProcessReady
+	key      *mldsa.PrivateKey
+	listener net.Listener
+	pin      ExperimentalGenesisPin
+	peers    []testStrictProcessReady
+	journal  *ExperimentalPeerResponderMemoryJournal
+}
+
+func newTestStrictPeer(t *testing.T, voter []byte) (*testStrictPeer, error) {
+	t.Helper()
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		return nil, err
+	}
+	cert, _ := v3HybridTLSLabCert(t)
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", v3HybridTLSServerConfig(cert, tls.X25519MLKEM768))
+	if err != nil {
+		return nil, err
+	}
+	return &testStrictPeer{
+		ready: testStrictProcessReady{Key: bytes.Clone(voter), PID: os.Getpid(), Transport: key.PublicKey().Bytes(),
+			Addr: listener.Addr().String(), Cert: cert.Certificate[0]},
+		key: key, listener: listener, journal: NewExperimentalPeerResponderMemoryJournal(),
+	}, nil
+}
+
+func (p *testStrictPeer) configure(init testStrictProcessInit) error {
+	if len(init.Peers) != 4 || len(init.History.Validators) != 4 {
+		return ErrExperimentalFencing
+	}
+	keys, addresses := make(map[string]bool), make(map[string]bool)
+	for _, v := range init.History.Validators {
+		if len(v.PublicKey) != PublicKeySize || keys[string(v.PublicKey)] {
+			return ErrExperimentalFencing
+		}
+		keys[string(v.PublicKey)] = true
+	}
+	own := false
+	for _, peer := range init.Peers {
+		if !keys[string(peer.Key)] || len(peer.Transport) != PublicKeySize || keys[string(peer.Transport)] ||
+			addresses[peer.Addr] {
+			return ErrExperimentalFencing
+		}
+		host, _, err := net.SplitHostPort(peer.Addr)
+		if err != nil || host != "127.0.0.1" {
+			return ErrExperimentalFencing
+		}
+		if _, err := x509.ParseCertificate(peer.Cert); err != nil {
+			return ErrExperimentalFencing
+		}
+		delete(keys, string(peer.Key))
+		addresses[peer.Addr] = true
+		if bytes.Equal(peer.Key, p.ready.Key) {
+			own = peer.Addr == p.ready.Addr && bytes.Equal(peer.Transport, p.ready.Transport) && bytes.Equal(peer.Cert, p.ready.Cert)
+		}
+	}
+	if !own {
+		return ErrExperimentalFencing
+	}
+	// Check transport keys against EVERY voting key, and each other.
+	all := make(map[string]bool)
+	for _, peer := range init.Peers {
+		all[string(peer.Key)] = true
+	}
+	for _, peer := range init.Peers {
+		if all[string(peer.Transport)] {
+			return ErrExperimentalFencing
+		}
+		all[string(peer.Transport)] = true
+	}
+	p.pin, p.peers = init.Pin, init.Peers
+	return nil
+}
+
+// Reuse the existing mutually authenticated channel proof implementation,
+// but bind a DIFFERENT application domain and both voting identities.
+// Floor CAS admission is not valid for this channel.
+func testStrictPeerChannel(pin ExperimentalGenesisPin, from, to testStrictProcessReady) (experimentalFloorChannel, error) {
+	c, err := newExperimentalFloorChannel(pin, to.Key, from.Transport, to.Transport)
+	if err != nil || bytes.Equal(from.Key, to.Key) {
+		return experimentalFloorChannel{}, ErrExperimentalFencing
+	}
+	h := sha256.New()
+	h.Write([]byte("zephyr/v3/research/direct-validator-vote/1"))
+	h.Write(c.network[:])
+	h.Write(from.Key)
+	h.Write(to.Key)
+	copy(c.network[:], h.Sum(nil))
+	c.root, err = RosterCommitment(c.network, 0, c.roster)
+	return c, err
+}
+
+func testStrictPeerDecode(c *tls.Conn, dst any) error {
+	raw, err := io.ReadAll(io.LimitReader(c, testStrictPeerMaxFrame+1))
+	if err != nil || len(raw) > testStrictPeerMaxFrame {
+		return ErrExperimentalFencing
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(dst) != nil {
+		return ErrExperimentalFencing
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return ErrExperimentalFencing
+	}
+	return nil
+}
+
+func testStrictPeerWrite(c *tls.Conn, src any) error {
+	raw, err := json.Marshal(src)
+	if err != nil || len(raw) > testStrictPeerMaxFrame || floorTLSWrite(c, raw) != nil {
+		return ErrExperimentalFencing
+	}
+	return c.CloseWrite()
+}
+
+func (p *testStrictPeer) serve(ctx context.Context, execute func(testStrictProcessRequest) testStrictProcessResponse) {
+	// Sequential, bounded single-connection test service. No general
+	// concurrent or hostile-network resource management is asserted.
+	for {
+		raw, err := p.listener.Accept()
+		if err != nil {
+			return
+		}
+		func() {
+			c := raw.(*tls.Conn)
+			defer c.Close()
+			done, err := boundFloorTLS(ctx, c)
+			if err != nil {
+				return
+			}
+			defer done()
+			// Selector is untrusted until the complete proof succeeds.
+			// It selects only an installed identity, never an address.
+			var selector [1]byte
+			if _, err := io.ReadFull(c, selector[:]); err != nil || int(selector[0]) >= len(p.peers) {
+				return
+			}
+			from := p.peers[selector[0]]
+			ch, err := testStrictPeerChannel(p.pin, from, p.ready)
+			if err != nil || ch.admitServer(c, p.key, p.journal) != nil {
+				return
+			}
+			var req testStrictProcessRequest
+			if testStrictPeerDecode(c, &req) != nil {
+				return
+			}
+			// Only the authenticated originator of the proposal may
+			// request a phase vote. Runtime independently verifies the
+			// actual scheduled proposer, history, execution and QC.
+			if req.Propose || req.Advance || req.Collect || len(req.Relay) != 0 ||
+				(req.Phase != PurposePrevote && req.Phase != PurposePrecommit) ||
+				!bytes.Equal(from.Key, req.Proposal.Proposal.PublicKey) {
+				_ = testStrictPeerWrite(c, testStrictProcessResponse{Status: "rejected"})
+				return
+			}
+			_ = testStrictPeerWrite(c, execute(req))
+		}()
+	}
+}
+
+func (p *testStrictPeer) send(ctx context.Context, target []byte, req testStrictProcessRequest) testStrictProcessResponse {
+	fail := testStrictProcessResponse{Status: "transport-failed"}
+	var to testStrictProcessReady
+	index := -1
+	for i, peer := range p.peers {
+		if bytes.Equal(peer.Key, p.ready.Key) {
+			index = i
+		}
+		if bytes.Equal(peer.Key, target) {
+			to = peer
+		}
+	}
+	if index < 0 || to.Addr == "" || bytes.Equal(to.Key, p.ready.Key) {
+		return fail
+	}
+	ch, err := testStrictPeerChannel(p.pin, p.ready, to)
+	if err != nil {
+		return fail
+	}
+	cert, err := x509.ParseCertificate(to.Cert)
+	if err != nil {
+		return fail
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(cert)
+	cfg, err := NewExperimentalV3HybridTLSClientConfig("localhost", roots)
+	if err != nil {
+		return fail
+	}
+	d := net.Dialer{Timeout: anchoredFloorHybridTimeout}
+	raw, err := d.DialContext(ctx, "tcp", to.Addr)
+	if err != nil {
+		return fail
+	}
+	defer raw.Close()
+	c := tls.Client(raw, cfg)
+	done, err := boundFloorTLS(ctx, c)
+	if err != nil {
+		return fail
+	}
+	defer done()
+	if floorTLSWrite(c, []byte{byte(index)}) != nil || ch.admitClient(c, p.key) != nil ||
+		testStrictPeerWrite(c, req) != nil {
+		return fail
+	}
+	var reply testStrictProcessResponse
+	if testStrictPeerDecode(c, &reply) != nil || ctx.Err() != nil {
+		return fail
+	}
+	return reply
+}
