@@ -303,10 +303,16 @@ func testV3StandaloneFloorBinaries(t *testing.T, wrapper, listen string) {
 	}
 
 	if wrapper != "" {
-		// The separate CI namespace owns the floor endpoint. Its
-		// workflow tears down all processes in that namespace.
-		// This path tests actual non-loopback TLS/CAS, not a second
-		// VM or restart of the namespace wrapper.
+		// Terminate the service inside the dedicated floor namespace,
+		// not only its sudo wrapper. Join the wrapper before returning
+		// so no descendant retains the Go test runner's I/O pipes.
+		stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if output, err := exec.CommandContext(stopCtx, wrapper, "--stop").CombinedOutput(); err != nil {
+			t.Fatal("routed floor shutdown", err, string(output))
+		}
+		_ = child.Wait() // runuser may report signal termination.
+		child = nil
 		t.Log("ZFR3_TWO_NETWORK_NAMESPACES_ROUTED_CERTIFIED_PREVOTE_PASS")
 		return
 	}

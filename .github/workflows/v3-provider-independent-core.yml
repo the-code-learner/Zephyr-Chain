@@ -94,6 +94,19 @@ jobs:
           cat > "$wrapper" <<'SCRIPT'
           #!/usr/bin/env bash
           set -euo pipefail
+          if [[ "${1:-}" == "--stop" ]]; then
+            [[ $# == 1 && "$ZEPHYR_FLOOR_NS" =~ ^zephyr-floor-[0-9]+$ ]]
+            pids="$(sudo -n ip netns pids "$ZEPHYR_FLOOR_NS")"
+            if [[ -n "$pids" ]]; then
+              printf '%s\n' "$pids" | xargs -r sudo -n kill -TERM
+            fi
+            for i in $(seq 1 50); do
+              [[ -n "$(sudo -n ip netns pids "$ZEPHYR_FLOOR_NS")" ]] || exit 0
+              sleep 0.1
+            done
+            echo 'floor namespace did not shut down' >&2
+            exit 1
+          fi
           exec sudo -n ip netns exec "$ZEPHYR_FLOOR_NS" runuser -u "$ZEPHYR_TEST_USER" -- "$@"
           SCRIPT
           chmod 700 "$wrapper"
@@ -110,4 +123,5 @@ jobs:
             ZEPHYR_FLOOR_NS="$floor" ZEPHYR_TEST_USER="$user" \
             go test -mod=readonly -count=1 -timeout=3m -v -run '^TestV3StandaloneFloorRoutedNetwork$' ./pqwire | tee "$work/routed.log"
           grep -F 'ZFR3_TWO_NETWORK_NAMESPACES_ROUTED_CERTIFIED_PREVOTE_PASS' "$work/routed.log"
+          [[ -z "$(sudo ip netns pids "$floor")" ]]
           python3 ../../ci/v3-provider-independent-deps.py --cache "$work/modules"
