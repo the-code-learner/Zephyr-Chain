@@ -6,6 +6,8 @@ on:
       - 'ci/cloudflare/zephyr-v3-fly-d1.sql'
       - 'ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql'
       - 'ci/cloudflare/zephyr-v3-fly-wg-lease-adapter*'
+      - 'ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs'
+      - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
       - '.github/workflows/v3-fly-wg-peer-lease-source.yml'
       - 'docs/v3-gh-fly-6pn-peer-lease.md'
@@ -14,6 +16,8 @@ on:
     paths:
       - 'ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql'
       - 'ci/cloudflare/zephyr-v3-fly-wg-lease-adapter*'
+      - 'ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs'
+      - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
       - '.github/workflows/v3-fly-wg-peer-lease-source.yml'
   workflow_dispatch:
@@ -59,3 +63,6 @@ jobs:
 
       - name: Exercise actual lease adapter against real SQLite across fresh connections
         run: node --test ci/cloudflare/zephyr-v3-fly-wg-lease-adapter.test.mjs
+
+      - name: Parse private named Worker RPC entrypoint (no deployment)
+        run: node --check ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs

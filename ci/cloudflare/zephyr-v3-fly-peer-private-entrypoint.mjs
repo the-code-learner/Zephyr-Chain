@@ -1,0 +1,29 @@
+// SOURCE ONLY: export this named entrypoint additively from the existing
+// private Postmaster Worker after a separate review. Never replace its
+// default fetch handler or dispatch this RPC method from an HTTP route.
+// Cloudflare's service-binding capability is the origin boundary, not
+// a URL, spoofable header, or caller-provided identity string.
+import {WorkerEntrypoint} from 'cloudflare:workers';
+import {createResearchOnlyPrivateFloorPeerOrchestration} from './zephyr-v3-shared-fly-broker.mjs';
+
+const disabled=()=>({state:'PEER_RPC_DISABLED',actualTunnelVerified:false,
+  executedBFTFinalityVerified:false,mainnetAuthorized:false});
+export class ZephyrV3FloorPeerEntrypoint extends WorkerEntrypoint {
+  async fetch(){
+    return new Response(null,{status:404});
+  }
+  async managePeer(authorization,body){
+    // No implicit enabling through the existing Fly token. Both an
+    // explicit operator switch and independently reviewed SHA required.
+    if(this.env.ZEPHYR_V3_FLOOR_PEER_RPC_ENABLED!=='reviewed-source-only-v1')return disabled();
+    try{
+      const manage=createResearchOnlyPrivateFloorPeerOrchestration({
+        // Same dedicated administrative database, NOT a CORTEX binding.
+        db:this.env.FLY_V3_DB,
+        token:this.env.FLY_READONLY_TOKEN,
+        independentlyReviewedSource:this.env.ZEPHYR_V3_FLOOR_PEER_REVIEWED_SOURCE
+      });
+      return await manage(authorization,body);
+    }catch{return disabled();}
+  }
+}
