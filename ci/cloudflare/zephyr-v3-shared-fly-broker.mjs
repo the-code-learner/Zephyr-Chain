@@ -1056,6 +1056,10 @@ export function createResearchOnlyPrivateWanFloorCleanup({
       const identity=[id,c.sha,c.run,c.attempt,body.nonce,scope.app];
       const where=" WHERE id=? AND source_sha=? AND run_id=? AND attempt=? AND nonce=? AND app_name=? AND lab_role='wan-floor' AND create_app_http=201 AND create_machine_http IN (200,201)";
       const noPeer=" AND NOT EXISTS (SELECT 1 FROM zephyr_v3_fly_wg_peer_leases l WHERE l.app_job_id=zephyr_v3_fly_jobs.id AND l.state!='REVOKED')";
+      // Pin the nullable original client identity too. A lease could
+      // have been reserved AND revoked after our initial read; its new
+      // client key was not part of the complete absence observation.
+      const samePeer=" AND (SELECT client_pubkey FROM zephyr_v3_fly_wg_peer_leases l WHERE l.app_job_id=zephyr_v3_fly_jobs.id) IS ?";
       const job=await db.prepare("SELECT lab_role,state,machine_id,(SELECT client_pubkey FROM zephyr_v3_fly_wg_peer_leases l WHERE l.app_job_id=zephyr_v3_fly_jobs.id) AS client_pubkey FROM zephyr_v3_fly_jobs"+where+noPeer)
         .bind(...identity).first();
       if(job?.lab_role!=='wan-floor'||!MID.test(job.machine_id||'')||
@@ -1088,7 +1092,7 @@ export function createResearchOnlyPrivateWanFloorCleanup({
         // non-revoked lease blocks cleanup; a committed cleanup fence
         // blocks a new lease from being reserved. No retry on lost ack.
         if(!await change("UPDATE zephyr_v3_fly_jobs SET state='CLEANUP_PENDING',checked_ms=?"+where+
-          " AND state='RUNNING' AND machine_id=?"+noPeer,[clock(),...identity,job.machine_id])||!live())return pending();
+          " AND state='RUNNING' AND machine_id=?"+noPeer+samePeer,[clock(),...identity,job.machine_id,job.client_pubkey])||!live())return pending();
         const del=await fetcher(API+base+'?force=true',{method:'DELETE',redirect:'manual',
           signal:AbortSignal.timeout(18000),headers:{Authorization:token,Accept:'application/json'}});
         if(del.redirected)return pending();
@@ -1099,7 +1103,7 @@ export function createResearchOnlyPrivateWanFloorCleanup({
       const check=await wanRest(token,fetcher,'GET',base,null);
       if(check.status!==404||!await inventory('before-create')||!live())return pending();
       if(job.state!=='CLEANED'&&!await change("UPDATE zephyr_v3_fly_jobs SET state='CLEANED',cleanup_http=404,checked_ms=?"+where+
-        " AND state='CLEANUP_PENDING' AND machine_id=?"+noPeer,[clock(),...identity,job.machine_id]))return pending();
+        " AND state='CLEANUP_PENDING' AND machine_id=?"+noPeer+samePeer,[clock(),...identity,job.machine_id,job.client_pubkey]))return pending();
       return peerResult('WAN_CLEANED_CONFIRMED',{appDeletedVerified:true,exactPeerAbsent:true,reconciledReadOnly:reconcile});
     }catch{return claimed?pending():refused();}
   };

@@ -379,7 +379,7 @@ test('WAN cleanup is one-shot, exact original app only; uncertain deletion recon
  const pair=generateKeyPairSync('rsa',{modulusLength:2048});
  const jwk={...pair.publicKey.export({format:'jwk'}),kid:'wan-cleanup',use:'sig',alg:'RS256'};
  const repo='the-code-learner/Zephyr-Chain',org='Organization_PrivateFixture';
- for(const fault of ['none','lost-delete','lost-claim','foreign-machine','active-peer','uncertain-launch','reserve-race']){
+ for(const fault of ['none','lost-delete','lost-claim','foreign-machine','active-peer','uncertain-launch','reserve-race','completed-lease-race']){
   const f=fixture(t);
   const claims={iss:'https://token.actions.githubusercontent.com',aud:'zephyr-v3-fly-floor-peer-v1',
    repository:repo,repository_id:'1014484821',repository_owner_id:'142033899',repository_visibility:'public',
@@ -416,7 +416,16 @@ test('WAN cleanup is one-shot, exact original app only; uncertain deletion recon
    }
    if(url===base+'/machines'){
     assert.equal(opt.method,'GET');
-    if(fault==='reserve-race')assert.equal(await f.reserve(),true);
+    if(fault==='reserve-race'||fault==='completed-lease-race'){
+      assert.equal(await f.reserve(),true);
+      if(fault==='completed-lease-race'){
+        const a=f.authority();
+        assert.equal(await a.claimAdd(f.i),true);
+        assert.equal(await a.confirmActive(f.i,f.gateway),true);
+        assert.equal(await a.claimActiveRevoke(f.i),true);
+        assert.equal(await a.confirmRevoked(f.i),true);
+      }
+    }
     return reply(fault==='foreign-machine'?[{id:mid},{id:'abcdef1234567890'}]:[{id:mid}]);
    }
    if(url===base+'?force=true'){
@@ -449,7 +458,7 @@ test('WAN cleanup is one-shot, exact original app only; uncertain deletion recon
       assert.deepEqual(parent(),[['CLEANED','wan-floor']]);assert.equal(deletes,1);
     }
   }else{
-    assert.equal(result.state,fault==='reserve-race'?'WAN_CLEANUP_PENDING':'WAN_CLEANUP_REFUSED');
+    assert.equal(result.state,['reserve-race','completed-lease-race'].includes(fault)?'WAN_CLEANUP_PENDING':'WAN_CLEANUP_REFUSED');
     assert.equal(deletes,0);
     assert.deepEqual(parent(),[[fault==='uncertain-launch'?'APP_CREATED':'RUNNING','wan-floor']]);
   }
