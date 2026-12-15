@@ -69,13 +69,13 @@ function fakeD1({unknown=false,throwError=false}={}){
         return {async run(){
           calls.push(row);
           if(throwError)throw Error('D1 connection not acknowledged');
-          if(unknown)return {meta:{changes:null}};
+          if(unknown)return {success:true,meta:{changes:null}};
           const permit=row[0],bKey=row[5]+':'+row[6]+':'+row[7];
           if(stored.has(permit)||[...stored.values()].some(x=>
             x[5]+':'+x[6]+':'+x[7]===bKey))
-            return {meta:{changes:0}};
+            return {success:true,meta:{changes:0}};
           stored.set(permit,row);
-          return {meta:{changes:1}};
+          return {success:true,meta:{changes:1}};
         }};
       }};
     }
@@ -242,7 +242,7 @@ test('D1 unknown, returned 0 and exception fail closed without retry or Fly laun
     assert.equal(db.stored.size,0);
   }
   const empty=fakeD1();
-  empty.prepare=()=>({bind:()=>({run:async()=>({meta:{changes:2}})})});
+  empty.prepare=()=>({bind:()=>({run:async()=>({success:true,meta:{changes:2}})})});
   await noGo(gate({db:empty}),request(),'ZEPHYR_V3_H2_NO_GO_D1_UNCERTAIN');
 });
 
@@ -364,4 +364,17 @@ test('public controller has no H2 claim route even with genuine authorization',a
     }),{}, {fetcher,now:now*1000});
   assert.equal(response.status,404);
   assert.equal((await response.json()).state,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');
+});
+
+
+test('D1 failure with misleading changes=1 and late success acknowledgement are NO-GO',async()=>{
+ for(const shift of [null,-1,91,31]){
+  let t=now;
+  const db={prepare:()=>({bind:()=>({run:async()=>{
+    if(shift===null)return {success:false,meta:{changes:1}};
+    t+=shift;return {success:true,meta:{changes:1}};
+  }})})};
+  const g=gate({db,trustedClockUnix:()=>t,verified:()=>genuineReceipt({validUntilUnix:now+30})});
+  await noGo(g,request(),shift===null?'ZEPHYR_V3_H2_NO_GO_D1_UNCERTAIN':'ZEPHYR_V3_H2_NO_GO_D1_LATE_ACK');
+ }
 });
