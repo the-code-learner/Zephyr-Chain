@@ -135,13 +135,17 @@ func absentValidatorRecord(dir, name string) bool {
 }
 
 func readAnchoredValidator(dir string) (ExperimentalAnchoredValidatorRecord, error) {
+	if !absentValidatorRecord(dir, localValidatorState) || !absentValidatorRecord(dir, anchoredFloorState) {
+		return ExperimentalAnchoredValidatorRecord{}, ErrExperimentalFencing
+	}
+	return readAnchoredRecordFile(dir, anchoredValidatorState)
+}
+
+func readAnchoredRecordFile(dir, name string) (ExperimentalAnchoredValidatorRecord, error) {
 	fail := func() (ExperimentalAnchoredValidatorRecord, error) {
 		return ExperimentalAnchoredValidatorRecord{}, ErrExperimentalFencing
 	}
-	if !absentValidatorRecord(dir, localValidatorState) {
-		return fail()
-	}
-	f, err := os.OpenFile(filepath.Join(dir, anchoredValidatorState), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return fail()
 	}
@@ -161,9 +165,14 @@ func readAnchoredValidator(dir string) (ExperimentalAnchoredValidatorRecord, err
 // either format when the other file exists. Acknowledgement failure
 // after rename may already have consumed the revision.
 func writeAnchoredValidator(dir string, r ExperimentalAnchoredValidatorRecord) error {
-	if !absentValidatorRecord(dir, localValidatorState) {
+	if !absentValidatorRecord(dir, localValidatorState) || !absentValidatorRecord(dir, anchoredFloorState) {
 		return ErrExperimentalFencing
 	}
+	return writeAnchoredRecordFile(dir, anchoredValidatorState, r)
+}
+
+// Caller holds the stable lock and enforces the file's exclusive role.
+func writeAnchoredRecordFile(dir, name string, r ExperimentalAnchoredValidatorRecord) error {
 	raw, err := r.MarshalBinary()
 	if err != nil {
 		return ErrExperimentalFencing
@@ -177,7 +186,7 @@ func writeAnchoredValidator(dir string, r ExperimentalAnchoredValidatorRecord) e
 	if n, err := f.Write(raw); err != nil || n != len(raw) || f.Sync() != nil || f.Close() != nil {
 		return ErrExperimentalFencing
 	}
-	if os.Rename(f.Name(), filepath.Join(dir, anchoredValidatorState)) != nil {
+	if os.Rename(f.Name(), filepath.Join(dir, name)) != nil {
 		return ErrExperimentalFencing
 	}
 	parent, err := os.Open(dir)
@@ -188,7 +197,7 @@ func writeAnchoredValidator(dir string, r ExperimentalAnchoredValidatorRecord) e
 	if parent.Sync() != nil {
 		return ErrExperimentalFencing
 	}
-	got, err := readAnchoredValidator(dir)
+	got, err := readAnchoredRecordFile(dir, name)
 	if err != nil || !equalAnchoredValidator(got, r) {
 		return ErrExperimentalFencing
 	}

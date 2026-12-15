@@ -1,0 +1,5 @@
+# Research: local durable ZSA3 floor backend
+
+P0 #290/#327. Implements the floor interface using a dedicated single-host Linux directory, canonical ZSA3 record, stable interprocess flock, fsync/atomic rename/directory fsync/exact readback. Explicit authenticated genesis or fresh pending enrollment, no CAS initialization, exact genesis/key namespace and both digest chains, no signer/floor file coexistence. Tests actual verified ML-DSA vote with the disk backend then two OS processes competing for the same next revision (public storage inputs only); only one CAS succeeds and a newly opened backend returns the winning record. The losing stale CAS and foreign namespace are rejected.
+
+This is a portable local research adapter, not an independently operated or nonrollbackable production service. Same-host local filesystem, trusted directories and authorized caller required; whole-host rollback, privileged tampering, network authentication, HSM, independent remote custody and global uniqueness remain out of scope. The CAS backend validates record lineage, not consensus transitions: callers must be trusted and use verified signer paths. No D1/Fly dependency.
