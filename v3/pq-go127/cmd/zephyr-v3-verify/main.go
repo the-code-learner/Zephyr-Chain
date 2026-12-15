@@ -96,13 +96,20 @@ func run(args []string, out, stderr io.Writer) int {
 	accountKeyArg := flags.String("account-key-b64", "", "optional exact canonical ML-DSA-65 public account key; requires executed chain and independent tip")
 	purposeArg := flags.String("equivocation-purpose", "", "expected exact proposal, prevote or precommit role")
 	roundArg := flags.String("equivocation-round", "", "expected canonical decimal signing round, required with ZEV3")
-	if flags.Parse(args) != nil || flags.NArg() != 0 ||
+	parseErr := flags.Parse(args)
+	accountKeySpecified := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "account-key-b64" {
+			accountKeySpecified = true
+		}
+	})
+	if parseErr != nil || flags.NArg() != 0 ||
 		*pinPath == "" || *inventoryPath == "" || *proofPath == "" ||
 		(*equivocationPath == "" && (*purposeArg != "" || *roundArg != "")) ||
 		(*equivocationPath != "" && (*purposeArg == "" || *roundArg == "")) ||
 		(*trustedTipPath == "") != (*executedProofPath == "") ||
 		(*executedProofPath != "" && *equivocationPath != "") ||
-		(*accountKeyArg != "" && *executedProofPath == "") {
+		(accountKeySpecified && (*accountKeyArg == "" || *executedProofPath == "")) {
 		fmt.Fprintln(stderr, "refused: trusted genesis files and complete optional ZEV3 pin arguments required")
 		return 2
 	}

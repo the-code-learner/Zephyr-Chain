@@ -460,6 +460,7 @@ func TestV3ReadOnlyCLIWalletRejectsPartialProofAndClassicalKey(t *testing.T) {
 		proof []byte
 	}{
 		{key, forged},
+		{"", f.proof},
 		{base64.StdEncoding.EncodeToString(make([]byte, 65)), f.proof},
 		{key + "\n", f.proof},
 		{key, []byte(`{"blocks":[]}`)},

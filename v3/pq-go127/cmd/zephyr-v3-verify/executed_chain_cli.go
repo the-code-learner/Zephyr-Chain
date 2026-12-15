@@ -32,9 +32,6 @@ type executedBlocksDocument struct {
 	Blocks []pqwire.ExperimentalV3OnlyProposedBlock `json:"blocks"`
 }
 
-// These flags certify only read-only verification against operator-supplied
-// trust pins. A PRECOMMIT QC without a live, safely locked BFT runtime is
-// NOT real network finality, and neither pin file authenticates itself.
 // Decimal strings preserve all uint64 values in browser/JS wallet clients.
 // A missing account has no balance or nonce fields, not an implied zero.
 type verifiedAccountDocument struct {
@@ -44,6 +41,9 @@ type verifiedAccountDocument struct {
 	Nonce           string `json:"nonce,omitempty"`
 }
 
+// These flags certify only read-only verification against operator-supplied
+// trust pins. A PRECOMMIT QC without a live, safely locked BFT runtime is
+// NOT real network finality, and neither pin file authenticates itself.
 type executedChainSuccessDocument struct {
 	successDocument
 	VerifiedTipHeight                  uint64 `json:"verified_tip_height"`
@@ -59,6 +59,7 @@ type executedChainSuccessDocument struct {
 	ExecutedBFTFinalityVerified        bool   `json:"executed_bft_finality_verified"`
 	IndependentOperatorCustodyVerified bool   `json:"independent_operator_custody_verified"`
 	ProductionPostQuantumHTTPSVerified bool   `json:"production_post_quantum_https_verified"`
+
 	VerifiedAccount *verifiedAccountDocument `json:"verified_account,omitempty"`
 }
 
