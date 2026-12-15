@@ -323,6 +323,19 @@ test('real crypto and SQL: candidate + independently reviewed B challenge/key + 
  assert.equal((await realClaim({...realRequest,authorization:(await permitRequest(n+1,issued.challenge,evidence)).authorization})).state,badProof);
  const wrongPermit=await attested(n,{permitSHA256:'7'.repeat(64)});
  assert.equal((await realClaim({...realRequest,publicEvidence:wrongPermit})).state,badProof);
+ // A previously minted permit JWT cannot claim a later consumption.
+ assert.equal((await realClaim(await permitRequest(n-60,issued.challenge,evidence))).state,denied);
+ // Clock must remain monotonic across the possession -> attestor boundary.
+ let tick=0;
+ const rollback=()=>[n,n+1,n+2,n+3,n+1][Math.min(tick++,4)];
+ assert.equal((await enrolledGate(db,issued.challenge,rollback)(realRequest)).state,'ZEPHYR_V3_H2_NO_GO_TRUSTED_CLOCK_UNCERTAIN');
+ // Even a genuinely signed substitute attestation appearing while
+ // asynchronous possession verification runs must match the signed digest.
+ const mutable={...evidence};
+ const swapGate=enrolledGate(db,issued.challenge,liveClock,{oidcFetcher:async (...args)=>{
+  Object.assign(mutable,wrongPermit);return fetcher(...args);
+ }});
+ assert.equal((await swapGate({...realRequest,publicEvidence:mutable})).state,'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
  const forged={...evidence,receipt:{...evidence.receipt,sourceEnrollmentSHA256:'8'.repeat(64)}};
  assert.equal((await realClaim({...realRequest,publicEvidence:forged})).state,'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
  assert.equal((await enrolledGate(db,challenge)(request)).state,denied);

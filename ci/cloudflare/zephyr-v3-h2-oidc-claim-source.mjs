@@ -159,19 +159,18 @@ export function createResearchOnlyH2ClaimGate({
     const receivedUnix=readTrustedUnix(trustedClockUnix);
     if(receivedUnix===null)
       return refuse('ZEPHYR_V3_H2_NO_GO_TRUSTED_CLOCK_UNCERTAIN');
-    let identity;
+    let identity,lastIdentityUnix=receivedUnix;
     if(scope){
       // The exact permit hash is signed by B and independently verified
       // against the Go attestation below. A legacy Fly bearer or prior
       // enrollment proof is not an admission credential.
       const permit=publicEvidence?.receipt?.permitSHA256;
       if(!validHash(permit))return refuse('ZEPHYR_V3_H2_NO_GO_B_PERMIT_POSSESSION');
-      let last=receivedUnix;
       const clock=()=>{
         const n=readTrustedUnix(trustedClockUnix);
-        if(n===null||n<last||n-receivedUnix>MAX_ADMISSION_SECONDS)
+        if(n===null||n<lastIdentityUnix||n-receivedUnix>MAX_ADMISSION_SECONDS)
           throw Error('uncertain provider clock');
-        last=n;return n;
+        lastIdentityUnix=n;return n;
       };
       const proved=await verifyBRequesterPermitPossession({authorization,proof:input.proof},{
         ...scope,challenge,requesterSHA256:deploymentRequesterPin,permitSHA256:permit
@@ -188,7 +187,7 @@ export function createResearchOnlyH2ClaimGate({
       (scope&&(identity.sha!==scope.sha||identity.run!==scope.run||identity.attempt!==scope.attempt)))
       return refuse('ZEPHYR_V3_H2_NO_GO_GITHUB_B_OIDC');
     const beforeGoUnix=readTrustedUnix(trustedClockUnix);
-    if(beforeGoUnix===null||beforeGoUnix<receivedUnix)
+    if(beforeGoUnix===null||beforeGoUnix<lastIdentityUnix)
       return refuse('ZEPHYR_V3_H2_NO_GO_TRUSTED_CLOCK_UNCERTAIN');
     if(beforeGoUnix-receivedUnix>MAX_ADMISSION_SECONDS||
       identity.expiresAtUnix<=beforeGoUnix)
