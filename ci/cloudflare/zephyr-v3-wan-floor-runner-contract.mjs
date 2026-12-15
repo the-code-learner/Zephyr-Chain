@@ -20,6 +20,15 @@ function ip6(s){
   if(full.length!==8)fail();
   return full.map(x=>parseInt(x,16));
 }
+// A candidate receipt can be reviewed off-path. It never sets an
+// approval field, changes a Worker binding or submits a launch request.
+export async function proposeOriginalWANMaterial(context,material){
+  const plan=exactPrivate6PNPlan(context);
+  if(plan.sourceSHA==='0'.repeat(40))fail();
+  const materialDigest=await wanFloorMaterialDigest(context,material);
+  return Object.freeze({sourceSHA:plan.sourceSHA,runID:plan.runID,runAttempt:plan.runAttempt,nonce:plan.nonce,
+    materialDigest,independentReviewRequired:true,actualTunnelVerified:false,executedBFTFinalityVerified:false,mainnetAuthorized:false});
+}
 export async function prepareOriginalWANLaunch(context,material,independentReview){
   const plan=exactPrivate6PNPlan(context);
   if(plan.sourceSHA==='0'.repeat(40)||!keys(independentReview,'materialDigest,sourceSHA')||
