@@ -78,7 +78,7 @@ function claimsAllowed(c,now){
     now-c.iat>=-30&&now-c.iat<=300&&c.nbf<=now+30&&c.exp>now&&
     c.exp<=now+900&&c.exp>c.iat;
 }
-async function authenticate(header,fetcher,now){
+async function authenticate(header,fetcher,now,policy=claimsAllowed){
   try{
     if(!/^Bearer [A-Za-z0-9._-]{300,14000}$/.test(header||''))return null;
     const token=header.slice(7),parts=token.split('.');
@@ -86,7 +86,7 @@ async function authenticate(header,fetcher,now){
     const head=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(b64(parts[0])));
     const claims=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(b64(parts[1])));
     if(head.alg!=='RS256'||typeof head.kid!=='string'||head.kid.length>120||
-      !/^[A-Za-z0-9._-]+$/.test(head.kid)||!claimsAllowed(claims,now))return null;
+      !/^[A-Za-z0-9._-]+$/.test(head.kid)||!policy(claims,now))return null;
     const r=await fetcher(JWKS,{method:'GET',redirect:'manual',
       signal:AbortSignal.timeout(6000),headers:{Accept:'application/json'}});
     if(r.status!==200||r.redirected)return null;
@@ -485,6 +485,94 @@ async function checkNetworkReadOnlyCapability(env,authorization,c,o){
     fly_resources_created:false
   });
 }
+// Dedicated WAN audience and workflow; never widen the legacy route policy.
+const WAN_AUD='zephyr-v3-fly-floor-peer-v1';
+const WAN_WORKFLOW=REPO+'/.github/workflows/v3-fly-floor-wan.yml@refs/heads/main';
+function wanClaimsAllowed(c,now){
+  return c?.aud===WAN_AUD&&c.workflow_ref===WAN_WORKFLOW&&
+    claimsAllowed({...c,aud:AUD,workflow_ref:WORKFLOW},now);
+}
+const WAN_STATES=Object.freeze({
+  'wan-launch':['WAN_MACHINE_CONFIG_CONFIRMED','WAN_MACHINE_CONFIRMED_RESPONSE_EXPIRED','WAN_LAUNCH_UNCERTAIN','WAN_LAUNCH_REFUSED','PEER_RPC_DISABLED'],
+  'wan-peer':['PEER_ACTIVE_CONFIRMED','PEER_ACTIVE_RESPONSE_EXPIRED','PEER_REVOKED_CONFIRMED','PEER_RPC_REFUSED','PEER_RPC_DISABLED','PEER_LEASE_REQUIRED','PEER_LEASE_REFUSED','PEER_PREFLIGHT_REFUSED','PEER_ADD_UNCERTAIN','PEER_REVOKE_PENDING','PEER_RECONCILIATION_REFUSED'],
+  'wan-cleanup':['WAN_CLEANED_CONFIRMED','WAN_CLEANUP_PENDING','WAN_CLEANUP_REFUSED','PEER_RPC_DISABLED']
+});
+async function handleWAN(request,env,suffix,fetcher,now){
+  const deny=(status,state)=>reply(status,state);
+  // No public capability discovery or access to the operator recovery RPC.
+  if(request.method!=='POST'||env?.ZEPHYR_V3_WAN_HTTP_ENABLED!=='reviewed-wan-http-v1'||
+     !SHA.test(env?.ZEPHYR_V3_WAN_HTTP_REVIEWED_SOURCE||'')||
+     env.ZEPHYR_V3_WAN_HTTP_REVIEWED_SOURCE==='0'.repeat(40))
+    return deny(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');
+  if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')
+    return deny(415,'ZEPHYR_V3_FLY_JSON_ONLY');
+  const authorization=request.headers.get('authorization');
+  const c=await authenticate(authorization,fetcher,Math.floor(now/1000),wanClaimsAllowed);
+  if(!c||c.sha!==env.ZEPHYR_V3_WAN_HTTP_REVIEWED_SOURCE)
+    return deny(401,'ZEPHYR_V3_FLY_GITHUB_OIDC_REQUIRED');
+  const max=suffix==='wan-launch'?150000:1024;
+  const len=request.headers.get('content-length');
+  if(len!==null&&(!/^[0-9]+$/.test(len)||Number(len)>max))
+    return deny(413,'ZEPHYR_V3_FLY_BODY_TOO_LARGE');
+  let o;
+  try{o=JSON.parse(await limitedBodyText(request.body,max));}
+  catch(e){return deny(e?.message==='BODY_LIMIT_EXCEEDED'?413:400,'ZEPHYR_V3_WAN_INPUT_REFUSED');}
+  if(!o||typeof o!=='object'||Array.isArray(o)||o.sourceSHA!==c.sha||
+     o.runID!==c.run||o.runAttempt!==c.attempt||!NONCE.test(o.nonce||''))
+    return deny(400,'ZEPHYR_V3_WAN_INPUT_REFUSED');
+  const keys=Object.keys(o).sort().join(',');
+  if(suffix==='wan-launch'){
+    if(keys!=='material,nonce,runAttempt,runID,sourceSHA'||!o.material||
+       typeof o.material!=='object'||Array.isArray(o.material)||
+       Object.keys(o.material).sort().join(',')!=='clientPublicB64,historyB64,initialB64'||
+       !['clientPublicB64','historyB64','initialB64'].every(k=>typeof o.material[k]==='string'))
+      return deny(400,'ZEPHYR_V3_WAN_INPUT_REFUSED');
+  }else if(suffix==='wan-peer'){
+    if(keys!=='client_pubkey,nonce,operation,runAttempt,runID,sourceSHA'||
+       !['add','remove','reconcile-remove'].includes(o.operation)||!validOriginalGHWireGuardPublicKey(o.client_pubkey))
+      return deny(400,'ZEPHYR_V3_WAN_INPUT_REFUSED');
+  }else if(keys!=='nonce,operation,runAttempt,runID,sourceSHA'||
+      !['cleanup','reconcile-cleanup'].includes(o.operation))
+    return deny(400,'ZEPHYR_V3_WAN_INPUT_REFUSED');
+  const rpc=env.FLY_PEER_INTERNAL;
+  // Only the named service binding, never the existing default shared
+  // fetch, D1 mutation, provider token, public endpoint or operator entrypoint.
+  const method=suffix==='wan-launch'?'launchFloor':suffix==='wan-peer'?'managePeer':'cleanupFloor';
+  if(typeof rpc?.[method]!=='function'||Date.now()>=c.expiresAtUnix*1000)
+    return deny(503,'ZEPHYR_V3_WAN_PRIVATE_RPC_UNAVAILABLE');
+  let result;
+  try{result=await rpc[method](authorization,o);}
+  catch{return deny(503,'ZEPHYR_V3_WAN_RPC_OUTCOME_UNCERTAIN');}
+  if(!result||!WAN_STATES[suffix].includes(result.state)||result.actualTunnelVerified!==false||
+     result.executedBFTFinalityVerified!==false||result.mainnetAuthorized!==false)
+    return deny(503,'ZEPHYR_V3_WAN_RPC_OUTCOME_UNCERTAIN');
+  if(Date.now()>=c.expiresAtUnix*1000)
+    return deny(503,'ZEPHYR_V3_WAN_RPC_RESPONSE_EXPIRED');
+  if(result.state==='WAN_MACHINE_CONFIG_CONFIRMED'&&result.machineCreatedVerified===true&&result.guestReadyVerified===false)
+    return reply(200,result.state,{machine_created_verified:true,guest_ready_verified:false});
+  if(result.state==='WAN_CLEANED_CONFIRMED'&&result.appDeletedVerified===true&&result.exactPeerAbsent===true)
+    return reply(200,result.state,{app_deleted_verified:true,exact_peer_absent:true});
+  if(result.state==='PEER_REVOKED_CONFIRMED'&&result.exactPeerAbsent===true&&o.operation!=='add')
+    return reply(200,result.state,{exact_peer_absent:true});
+  if(result.state==='PEER_ACTIVE_CONFIRMED'&&o.operation==='add'){
+    const p=result.parameters;
+    if(!p||p.independentPeerReadbackVerified!==true||p.sourceOnly!==true||p.mainnetAuthorized!==false||
+       !validOriginalGHWireGuardPublicKey(p.gatewayWireGuardPublicKey)||p.gatewayWireGuardPublicKey===o.client_pubkey||
+       !/^fdaa(?::[a-f0-9]{1,4}){7}\/120$/.test(p.clientAssignedIPv6||'')||
+       p.allowedIPs!==p.clientAssignedIPv6.split(':').slice(0,3).join(':')+'::/48'||
+       !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.gateway\.6pn\.dev:51820$/.test(p.gatewayEndpoint||'')||
+       p.gatewayEndpoint.length>259)
+      return deny(503,'ZEPHYR_V3_WAN_RPC_OUTCOME_UNCERTAIN');
+    return reply(200,result.state,{parameters:{
+      clientAssignedIPv6:p.clientAssignedIPv6,gatewayWireGuardPublicKey:p.gatewayWireGuardPublicKey,
+      gatewayEndpoint:p.gatewayEndpoint,allowedIPs:p.allowedIPs,independentPeerReadbackVerified:true
+    }});
+  }
+  // No raw provider/RPC response, retry, or inferred successful operation.
+  if(['WAN_MACHINE_CONFIG_CONFIRMED','WAN_CLEANED_CONFIRMED','PEER_REVOKED_CONFIRMED','PEER_ACTIVE_CONFIRMED'].includes(result.state))
+    return deny(503,'ZEPHYR_V3_WAN_RPC_OUTCOME_UNCERTAIN');
+  return deny(503,result.state);
+}
 async function handle(request,env,{fetcher=fetch,now=Date.now(),
   pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
   let suffix;
@@ -493,6 +581,7 @@ async function handle(request,env,{fetcher=fetch,now=Date.now(),
     if(url.search||url.hash||!url.pathname.startsWith(PREFIX))return reply(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');
     suffix=url.pathname.slice(PREFIX.length);
   }catch{return reply(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');}
+  if(Object.hasOwn(WAN_STATES,suffix))return handleWAN(request,env,suffix,fetcher,now);
   if(suffix==='health'&&request.method==='GET'){
     return reply(200,'ZEPHYR_V3_FLY_SOURCE_CONTROLLER_PREPRODUCTION',
       {fly_machine_launched:false,app_credentials_exposed:false,
