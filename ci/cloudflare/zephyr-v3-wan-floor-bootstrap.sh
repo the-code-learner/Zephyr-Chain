@@ -41,6 +41,11 @@ set -- -floor-dir "$state/floor" -expected "$state/initial.zar3" -client-public 
   -responder-seed "$state/identity/responder.seed" -replay-dir "$state/replay" \
   -tls-cert "$state/tls.pem" -tls-key "$state/identity/tls.key"
 "$bin/zephyr-v3-floor-research" "$@" -provision-replay
+# Fixed public-only snapshot for an independently scoped provider exec.
+# Atomic publication; no private key, history, environment or seed in the file.
+printf '{"address":"%s","responderPublicB64":"%s","certificatePEMB64":"%s"}\n' \
+  "$listen" "$(base64 -w0 "$state/responder.pub")" "$(base64 -w0 "$state/tls.pem")" > "$state/public-enrollment.tmp"
+mv "$state/public-enrollment.tmp" "$state/public-enrollment.json"
 # These public observations are NOT authenticated operator pins.
 # Never adopt them from arbitrary provider logs or a network peer.
 printf 'ZEPHYR_WAN_FLOOR_PUBLIC_UNVERIFIED %s %s\n' \
