@@ -1,0 +1,43 @@
+name: V3 compact account proof research benchmark (NO protocol activation)
+
+on:
+  pull_request:
+    paths:
+      - 'v3/pq-go127/pqwire/compact_account_research*.go'
+      - '.github/workflows/v3-compact-account-research.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'v3/pq-go127/pqwire/compact_account_research*.go'
+      - '.github/workflows/v3-compact-account-research.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-compact-account-research-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compact-account-research:
+    name: Verify compact account inclusion and measure local proof verification only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: v3/pq-go127
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Compact inclusion adversarial tests
+        run: go test -race -count=2 ./pqwire -run '^TestV3OnlyCompactAccountProof' -timeout=3m
+      - name: Measure 256-account proof verification, not network throughput
+        run: go test ./pqwire -run '^$' -bench '^BenchmarkV3CompactAccountProofVerify256$' -benchmem -benchtime=1s -count=3 -timeout=2m
+      - run: echo 'RESEARCH ONLY; no authenticated state-root migration, WAN finality, TPS or mainnet authorization.'

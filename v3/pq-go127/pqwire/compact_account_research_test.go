@@ -67,7 +67,7 @@ func TestV3OnlyCompactAccountProofCanonicalSizes(t *testing.T) {
 
 func TestV3OnlyCompactAccountProofRejectsTamperAndInvalidSnapshots(t *testing.T) {
 	network, accounts := compactAccountFixture(t, 5)
-	key := accounts[0].PublicKey
+	key := append([]byte(nil), accounts[0].PublicKey...)
 	root, err := ExperimentalCompactAccountsRoot(network, accounts)
 	if err != nil {
 		t.Fatal(err)
@@ -153,11 +153,11 @@ func BenchmarkV3CompactAccountProofVerify256(b *testing.B) {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
-	b.ReportMetric(float64(20+32*len(proof.Siblings)), "path-B")
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if _, err := VerifyPinnedExperimentalCompactAccountProof(network, root, key, proof); err != nil {
 			b.Fatal(err)
 		}
 	}
+	b.ReportMetric(float64(20+32*len(proof.Siblings)), "path-B")
 }
