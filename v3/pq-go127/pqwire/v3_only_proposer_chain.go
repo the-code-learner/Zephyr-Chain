@@ -121,6 +121,25 @@ func verifiedExperimentalV3OnlyAccounts(
 	expectedTip ExperimentalCheckpoint,
 	expectedTipStateRoot [32]byte,
 ) ([]ExperimentalAccount, error) {
+	return verifiedExperimentalV3OnlyAccountsWithTerminalMode(
+		genesis, pin, council, genesisValidators, genesisAccounts,
+		blocks, expectedTip, expectedTipStateRoot, false,
+	)
+}
+
+// Historical verification and all wallet readbacks must retain the
+// strict default. Only pending roster activation may opt in.
+func verifiedExperimentalV3OnlyAccountsWithTerminalMode(
+	genesis ExperimentalGenesisCertificate,
+	pin ExperimentalGenesisPin,
+	council [][]byte,
+	genesisValidators []Validator,
+	genesisAccounts []ExperimentalAccount,
+	blocks []ExperimentalV3OnlyProposedBlock,
+	expectedTip ExperimentalCheckpoint,
+	expectedTipStateRoot [32]byte,
+	allowTerminalTransition bool,
+) ([]ExperimentalAccount, error) {
 	if len(blocks) == 0 || len(blocks) > MaxExperimentalChainBlocks ||
 		expectedTipStateRoot == ([32]byte{}) ||
 		expectedTip.Network != pin.Network ||
@@ -148,9 +167,9 @@ func verifiedExperimentalV3OnlyAccounts(
 		}
 		phaseBlocks[i] = b.Executed
 	}
-	accounts, err := verifiedExperimentalPhaseOnlyAccounts(
+	accounts, err := verifiedExperimentalPhaseOnlyAccountsWithTerminalMode(
 		start, startState, genesisAccounts, genesisValidators,
-		phaseBlocks, expectedTip, expectedTipStateRoot,
+		phaseBlocks, expectedTip, expectedTipStateRoot, allowTerminalTransition,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("%w: executed BFT-phase ancestry: %v", ErrExperimentalV3Only, err)
