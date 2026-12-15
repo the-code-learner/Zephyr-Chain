@@ -25,6 +25,23 @@ import (
 // independently trusted fixture reader pins public observations; real
 // Fly logs alone are NOT an independent trust channel.
 func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
+	testV3WANFloorBootstrapIdentity(t, "", "127.0.0.1:0")
+}
+
+func TestV3WANFloorBootstrapRoutedIPv6(t *testing.T) {
+	wrapper := os.Getenv("ZEPHYR_RESEARCH_FLOOR_WRAPPER")
+	listen := os.Getenv("ZEPHYR_WAN_FLOOR_LISTEN")
+	if wrapper == "" && listen == "" {
+		t.Skip("explicit isolated IPv6 routed network fixture required")
+	}
+	if wrapper == "" || listen != "[fdaa:7e70:3::2]:19473" {
+		t.Fatal("incomplete WAN IPv6 routed fixture")
+	}
+	testV3WANFloorBootstrapIdentity(t, wrapper, listen)
+}
+
+func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	f := testV3OnlyChain(t)
@@ -65,11 +82,22 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 	}
 	state := filepath.Join(dir, "state")
 	script := "../../../ci/cloudflare/zephyr-v3-wan-floor-bootstrap.sh"
-	env := append(os.Environ(), "ZEPHYR_WAN_INITIAL_B64="+base64.StdEncoding.EncodeToString(wire),
-		"ZEPHYR_WAN_HISTORY_B64="+base64.StdEncoding.EncodeToString(hw),
-		"ZEPHYR_WAN_CLIENT_PUBLIC_B64="+base64.StdEncoding.EncodeToString(client.PublicKey().Bytes()))
-	cmd := exec.CommandContext(ctx, "/bin/sh", script, bin, state, "127.0.0.1:0")
-	cmd.Env = env
+	publicEnv := []string{"ZEPHYR_WAN_INITIAL_B64=" + base64.StdEncoding.EncodeToString(wire),
+		"ZEPHYR_WAN_HISTORY_B64=" + base64.StdEncoding.EncodeToString(hw),
+		"ZEPHYR_WAN_CLIENT_PUBLIC_B64=" + base64.StdEncoding.EncodeToString(client.PublicKey().Bytes())}
+	bootstrap := func() *exec.Cmd {
+		if wrapper != "" {
+			// sudo/runuser may scrub inherited environment. Pass only the
+			// three explicit PUBLIC enrollment inputs across the wrapper.
+			args := append([]string{"/usr/bin/env"}, publicEnv...)
+			args = append(args, "/bin/sh", script, bin, state, listen)
+			return exec.CommandContext(ctx, wrapper, args...)
+		}
+		cmd := exec.CommandContext(ctx, "/bin/sh", script, bin, state, listen)
+		cmd.Env = append(os.Environ(), publicEnv...)
+		return cmd
+	}
+	cmd := bootstrap()
 	cmd.Stderr = os.Stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -107,6 +135,9 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 		t.Fatal("listener", err)
 	}
 	addr := strings.TrimSpace(strings.TrimPrefix(ready, "ZEPHYR_RESEARCH_FLOOR_READY "))
+	if wrapper != "" && addr != listen {
+		t.Fatal("unexpected routed IPv6 endpoint")
+	}
 	// The fixture is a trusted local process pipe, NOT authenticated Fly
 	// provenance. A distinct fixture operator signs the observed public keys.
 	cert, rest := pem.Decode(certPEM)
@@ -320,14 +351,23 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 		precommit.VerifyCryptographic(g.network, 0, PurposePrecommit) != nil || verifyAnchoredFloor(ctx, local, final) != nil {
 		t.Fatal("WAN CLI original identity PRECOMMIT")
 	}
-	replay := exec.CommandContext(ctx, "/bin/sh", script, bin, state, "127.0.0.1:0")
-	replay.Env = env
+	replay := bootstrap()
 	if err := replay.Run(); err == nil {
 		t.Fatal("existing state rebootstrap accepted")
 	}
-	if err := cmd.Process.Kill(); err != nil {
-		t.Fatal(err)
+	if wrapper != "" {
+		stopCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+		defer stop()
+		if output, err := exec.CommandContext(stopCtx, wrapper, "--stop").CombinedOutput(); err != nil {
+			t.Fatal("routed WAN floor shutdown", err, string(output))
+		}
+		_ = cmd.Wait()
+		t.Log("ZAR3_WAN_TWO_NETWORK_NAMESPACES_IPV6_ISSUER_PREVOTE_PRECOMMIT_PASS")
+	} else {
+		if err := cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		_ = cmd.Wait()
 	}
-	_ = cmd.Wait()
 	t.Log("ZAR3_WAN_GUEST_BOOTSTRAP_LOCAL_IDENTITY_AUTHENTICATED_PREVOTE_PASS\nZAR3_WAN_PINNED_VALIDATOR_CLI_PREVOTE_PRECOMMIT_PASS\nZAR3_WAN_OFFLINE_ISSUER_TO_VALIDATOR_EXECUTABLE_PASS")
 }

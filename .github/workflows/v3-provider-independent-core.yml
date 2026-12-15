@@ -59,7 +59,7 @@ jobs:
               echo V3_PROVIDER_INDEPENDENT_OFFLINE_LAB_PASS
             '
 
-      - name: Exercise standalone validator and floor across isolated routed IPv4 namespaces
+      - name: Exercise standalone validator and pinned WAN guest across isolated IPv4 and IPv6 namespaces
         shell: bash
         run: |
           set -euo pipefail
@@ -81,6 +81,8 @@ jobs:
           sudo ip link set "zf$$" netns "$floor"
           sudo ip -n "$signer" addr add 192.0.2.1/30 dev "zs$$"
           sudo ip -n "$floor" addr add 192.0.2.2/30 dev "zf$$"
+          sudo ip -n "$signer" -6 addr add fdaa:7e70:3::1/64 dev "zs$$" nodad
+          sudo ip -n "$floor" -6 addr add fdaa:7e70:3::2/64 dev "zf$$" nodad
           sudo ip -n "$signer" link set lo up
           sudo ip -n "$floor" link set lo up
           sudo ip -n "$signer" link set "zs$$" up
@@ -120,8 +122,10 @@ jobs:
             GOENV=off GOTELEMETRY=off CGO_ENABLED=0 \
             ZEPHYR_RESEARCH_FLOOR_WRAPPER="$wrapper" \
             ZEPHYR_RESEARCH_FLOOR_LISTEN=192.0.2.2:19473 \
+            ZEPHYR_WAN_FLOOR_LISTEN='[fdaa:7e70:3::2]:19473' \
             ZEPHYR_FLOOR_NS="$floor" ZEPHYR_TEST_USER="$user" \
-            go test -mod=readonly -count=1 -timeout=3m -v -run '^TestV3StandaloneFloorRoutedNetwork$' ./pqwire | tee "$work/routed.log"
+            go test -mod=readonly -count=1 -timeout=3m -v -run '^TestV3(StandaloneFloorRoutedNetwork|WANFloorBootstrapRoutedIPv6)$' ./pqwire | tee "$work/routed.log"
           grep -F 'ZFR3_TWO_NETWORK_NAMESPACES_ROUTED_CERTIFIED_PREVOTE_PASS' "$work/routed.log"
+          grep -F 'ZAR3_WAN_TWO_NETWORK_NAMESPACES_IPV6_ISSUER_PREVOTE_PRECOMMIT_PASS' "$work/routed.log"
           [[ -z "$(sudo ip netns pids "$floor")" ]]
           python3 ../../ci/v3-provider-independent-deps.py --cache "$work/modules"
