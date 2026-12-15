@@ -32,9 +32,16 @@ func TestV3AnchoredRetainedValidatorEpochContinuity(t *testing.T) {
 	var dirs [n]string
 	var floors [n]ExperimentalAnchoredValidatorRecord
 	var votes []Evidence
+	var retainedFloor *testAnchoredFloorStore
 	open := func(i int) *ExperimentalAnchoredValidator {
 		t.Helper()
-		v, err := OpenExperimentalAnchoredValidator(dirs[i], floors[i])
+		var v *ExperimentalAnchoredValidator
+		var err error
+		if i == 0 {
+			v, err = OpenExperimentalAnchoredValidatorWithFloor(ctx, dirs[i], floors[i], retainedFloor)
+		} else {
+			v, err = OpenExperimentalAnchoredValidator(dirs[i], floors[i])
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,6 +55,9 @@ func TestV3AnchoredRetainedValidatorEpochContinuity(t *testing.T) {
 		floors[i], err = NewExperimentalAnchoredValidatorRecord(f.validatorA[i].PublicKey().Bytes(), g.pin, start, startRoot)
 		if err != nil || ProvisionExperimentalAnchoredValidator(dirs[i], floors[i], h) != nil {
 			t.Fatal("old provisioning", err)
+		}
+		if i == 0 {
+			retainedFloor = newTestAnchoredFloorStore(t, dirs[i], floors[i])
 		}
 		v := open(i)
 		if r, e, err := v.SignPrevote(ctx, f.validatorA[i], h, c); err == nil || r.Journal.Revision != 0 || len(e.Signature) != 0 {
@@ -141,7 +151,12 @@ func TestV3AnchoredRetainedValidatorEpochContinuity(t *testing.T) {
 				t.Fatal("new identity provision", err)
 			}
 		}
-		v, err := OpenExperimentalAnchoredValidator(nextDirs[i], nextFloors[i])
+		var v *ExperimentalAnchoredValidator
+		if i == 2 {
+			v, err = OpenExperimentalAnchoredValidatorWithFloor(ctx, nextDirs[i], nextFloors[i], retainedFloor)
+		} else {
+			v, err = OpenExperimentalAnchoredValidator(nextDirs[i], nextFloors[i])
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +170,12 @@ func TestV3AnchoredRetainedValidatorEpochContinuity(t *testing.T) {
 	pv2 := build(PurposePrevote, c2.Header, roster, votes)
 	votes = nil
 	for i := 0; i < n; i++ {
-		v, err := OpenExperimentalAnchoredValidator(nextDirs[i], nextFloors[i])
+		var v *ExperimentalAnchoredValidator
+		if i == 2 {
+			v, err = OpenExperimentalAnchoredValidatorWithFloor(ctx, nextDirs[i], nextFloors[i], retainedFloor)
+		} else {
+			v, err = OpenExperimentalAnchoredValidator(nextDirs[i], nextFloors[i])
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,13 +198,16 @@ func TestV3AnchoredRetainedValidatorEpochContinuity(t *testing.T) {
 	if err := VerifyPinnedExperimentalV3OnlyChain(g.cert, g.pin, g.council, f.rosterA, f.accounts, h.Blocks, tip2, root2); err != nil {
 		t.Fatal("strict handover verification", err)
 	}
-	v, err = OpenExperimentalAnchoredValidator(nextDirs[2], nextFloors[2])
+	v, err = OpenExperimentalAnchoredValidatorWithFloor(ctx, nextDirs[2], nextFloors[2], retainedFloor)
 	if err != nil {
 		t.Fatal(err)
 	}
 	final, err := v.CompleteActivation(ctx, h, tip2, root2)
 	if err != nil || final.Journal.Revision != 7 || final.Journal.State.Height != 3 || final.Journal.State.Epoch != 1 {
 		t.Fatal("retained identity did not complete H2", err)
+	}
+	if retainedFloor.writes != 6 || verifyAnchoredFloor(ctx, retainedFloor, final) != nil {
+		t.Fatal("external floor did not follow all six retained-key transitions")
 	}
 	t.Log("ZSA3_RETAINED_VALIDATOR_EPOCH_CONTINUITY_PASS")
 }
