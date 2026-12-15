@@ -2,7 +2,8 @@
 // No provider route. Public artifact files are explicitly allowlisted.
 import {randomBytes} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {readFileSync,writeFileSync,lstatSync,readdirSync} from 'node:fs';
+import {openSync,fstatSync,readSync,closeSync,constants,writeFileSync,lstatSync,readdirSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
 import {join} from 'node:path';
 import {createOriginalWANReviewTransport} from '../ci/cloudflare/zephyr-v3-wan-floor-review-https.mjs';
 import {awaitOriginalWANReview} from '../ci/cloudflare/zephyr-v3-wan-floor-review-poll.mjs';
@@ -10,13 +11,31 @@ import {proposeOriginalWANMaterial} from '../ci/cloudflare/zephyr-v3-wan-floor-r
 
 const refuse=()=>{throw Error('LAB_REVIEW_REFUSED');};
 const names=['candidate.json','context.json','genesis.json','material.json','voter.pub'];
-function read(dir,name,max){
-  const p=join(dir,name),s=lstatSync(p);
-  if(!s.isFile()||s.size<1||s.size>max||s.nlink!==1)refuse();
-  const raw=readFileSync(p);
-  if(raw.length!==s.size)refuse();
-  return raw;
+// Inspect and read the SAME descriptor, never re-open a checked path.
+export function readPublicLabFile(dir,name,max){
+  if(!['candidate.json','context.json','genesis.json','material.json','voter.pub','client.pub','initial.zar3','history.json'].includes(name)||
+     !Number.isSafeInteger(max)||max<1||max>150000)refuse();
+  const fd=openSync(join(dir,name),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try{
+    const before=fstatSync(fd);
+    if(!before.isFile()||before.size<1||before.size>max||before.nlink!==1||
+       (before.mode&0o777)!==0o600||before.uid!==process.getuid())refuse();
+    const raw=Buffer.alloc(before.size);
+    let offset=0;
+    while(offset<raw.length){
+      const n=readSync(fd,raw,offset,raw.length-offset,null);
+      if(n===0)refuse();
+      offset+=n;
+    }
+    const extra=Buffer.alloc(1);
+    if(readSync(fd,extra,0,1,null)!==0)refuse();
+    const after=fstatSync(fd);
+    if(after.size!==before.size||after.nlink!==1||after.mode!==before.mode||after.uid!==before.uid||
+       after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs)refuse();
+    return raw;
+  }finally{closeSync(fd);}
 }
+const read=readPublicLabFile;
 function json(raw){
   const v=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
   if(raw.toString()!==JSON.stringify(v)&&raw.toString()!==JSON.stringify(v)+'\n')refuse();
@@ -26,7 +45,7 @@ function original(context){
   const checkoutSHA=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
   return createOriginalWANReviewTransport({context,checkoutSHA});
 }
-try{
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
   const [mode,pub,fixture,local]=process.argv.slice(2);
   if(!pub||!lstatSync(pub).isDirectory()||lstatSync(pub).mode%512!==448)refuse();
   if(mode==='publish'&&process.argv.length===6){
