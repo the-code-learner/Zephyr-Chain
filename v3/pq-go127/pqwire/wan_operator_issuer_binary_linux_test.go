@@ -135,5 +135,45 @@ func TestV3WANOfflineOperatorIssuerExecutable(t *testing.T) {
 	if out, err := invoke(a); err == nil || len(out) != 0 {
 		t.Fatal("consensus key used as operator")
 	}
+	// The separate runner verification uses only public files, not even
+	// the client seed. Remove the issuer seed before invoking it.
+	if err := os.Remove(seedPath); err != nil {
+		t.Fatal(err)
+	}
+	verifyArgs := []string{"-operation", "verify-wan-floor", "-expected", args[5],
+		"-wan-scope", args[7], "-wan-operator-pin", args[9], "-wan-client-public", args[11],
+		"-wan-responder-public", args[13], "-wan-certificate", args[15], "-wan-proof", write("proof.json", out)}
+	verified, err := invoke(verifyArgs)
+	if err != nil || !bytes.Equal(verified, append(bytes.Clone(scopeJSON), '\n')) {
+		t.Fatal("public verifier did not emit exact independent scope", err)
+	}
+	tampered := proof
+	tampered.SignedWitness = bytes.Clone(proof.SignedWitness)
+	tampered.SignedWitness[len(tampered.SignedWitness)-1] ^= 1
+	raw, err := json.Marshal(tampered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []struct {
+		index int
+		value string
+	}{
+		{5, filepath.Join(dir, "duplicate.json")},
+		{7, filepath.Join(dir, "wrong.pin")},
+		{9, filepath.Join(dir, "voter.pub")},
+		{11, filepath.Join(dir, "same-client.pub")},
+		{13, filepath.Join(dir, "multiple.pem")},
+		{15, write("tampered-proof.json", raw)},
+	} {
+		a := append([]string(nil), verifyArgs...)
+		a[bad.index] = bad.value
+		if output, err := invoke(a); err == nil || len(output) != 0 {
+			t.Fatal("invalid public verification emitted scope", bad.index)
+		}
+	}
+	if output, err := invoke(append(append([]string(nil), verifyArgs...), "-seed", voterSeedPath)); err == nil || len(output) != 0 {
+		t.Fatal("public verifier accepted secret input")
+	}
+	t.Log("ZAR3_WAN_OFFLINE_PUBLIC_VERIFIER_EXECUTABLE_PASS")
 	t.Log("ZAR3_WAN_OFFLINE_OPERATOR_ISSUER_EXECUTABLE_PASS")
 }
