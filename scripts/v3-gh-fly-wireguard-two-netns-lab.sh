@@ -108,12 +108,28 @@ sudo -n ip netns exec "$nsA" wg set wg0 private-key "$keyA" listen-port 51451 \
 sudo -n ip netns exec "$nsB" wg set wg0 private-key "$keyB" listen-port 51452 \
   peer "$(cat "$tmp/a.pub")" endpoint 192.0.2.1:51451 \
   allowed-ips fdaa:4321:0:1::1/128 persistent-keepalive 1
-sudo -n ip -n "$nsA" address add fdaa:4321:0:1::1/128 dev wg0
-sudo -n ip -n "$nsB" address add fdaa:4321:0:1::2/128 dev wg0
 sudo -n ip -n "$nsA" link set wg0 up
 sudo -n ip -n "$nsB" link set wg0 up
-sudo -n ip -n "$nsA" route add fdaa:4321:0:1::2/128 dev wg0
-sudo -n ip -n "$nsB" route add fdaa:4321:0:1::1/128 dev wg0
+route_helper="$(pwd)/scripts/v3-wan-wireguard-single-floor-route.py"
+# Same kernel configuration as the future original runner: provider-like
+# /120 address with noprefixroute, one pinned peer /128. Reject overbroad
+# routes and mismatched allowed-ips before touching the interface.
+for target in 'fdaa:4321:0:1::/120' '::/0' 'fdaa:4321:0:1::3/128'; do
+  if sudo -n ip netns exec "$nsA" python3 "$route_helper" wg0 fdaa:4321:0:1::1/120 "$target"; then
+    echo 'NO-GO: invalid route configuration accepted' >&2; exit 1
+  fi
+done
+sudo -n ip netns exec "$nsA" python3 "$route_helper" wg0 fdaa:4321:0:1::1/120 fdaa:4321:0:1::2/128
+sudo -n ip netns exec "$nsB" python3 "$route_helper" wg0 fdaa:4321:0:1::2/120 fdaa:4321:0:1::1/128
+if sudo -n ip netns exec "$nsA" python3 "$route_helper" wg0 fdaa:4321:0:1::1/120 fdaa:4321:0:1::2/128; then
+  echo 'NO-GO: existing interface route was re-adopted' >&2; exit 1
+fi
+for ns in "$nsA" "$nsB"; do
+  if sudo -n ip -n "$ns" -6 route get fdaa:4321:0:1::3 >/dev/null 2>&1; then
+    echo 'NO-GO: adjacent address routable through broad prefix' >&2; exit 1
+  fi
+done
+echo 'ZEPHYR_V3_WG_PROVIDER_PREFIX_SINGLE_FLOOR_KERNEL_ROUTE_PASS'
 [[ -z "$(sudo -n ip -n "$nsA" route show default)" &&
    -z "$(sudo -n ip -n "$nsB" route show default)" ]] || {
   echo 'NO-GO: lab namespace must not have a default host/internet route' >&2
