@@ -81,7 +81,7 @@ func (s *ExperimentalLocalAnchoredFloorStore) CompareAndSwap(ctx context.Context
 		return ErrExperimentalFencing
 	}
 	successor, err := ParseExperimentalAnchoredValidatorRecord(next)
-	if err != nil || successor.GenesisPin != pin || !bytes.Equal(successor.Journal.ValidatorPublicKey, key) ||
+	if err != nil || !validAnchoredRoundFloorSuccessor(prior, successor) || successor.GenesisPin != pin || !bytes.Equal(successor.Journal.ValidatorPublicKey, key) ||
 		successor.Journal.Revision != prior.Journal.Revision+1 ||
 		successor.PreviousDigest != prior.Digest || successor.Journal.PreviousDigest != prior.Journal.Digest {
 		return ErrExperimentalFencing

@@ -64,7 +64,7 @@ func (v *ExperimentalAnchoredValidator) retainSuccessor(ctx context.Context, pri
 	if v.floor == nil {
 		return nil
 	}
-	if prior.GenesisPin != next.GenesisPin ||
+	if !validAnchoredRoundFloorSuccessor(prior, next) || prior.GenesisPin != next.GenesisPin ||
 		!bytes.Equal(prior.Journal.ValidatorPublicKey, next.Journal.ValidatorPublicKey) ||
 		next.Journal.Revision != prior.Journal.Revision+1 ||
 		next.Journal.PreviousDigest != prior.Journal.Digest || next.PreviousDigest != prior.Digest {

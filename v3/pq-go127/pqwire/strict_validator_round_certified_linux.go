@@ -30,7 +30,7 @@ func OpenExperimentalRoundCertifiedValidatorRuntime(ctx context.Context, dir str
 // existing signing operation. The proof cannot clear a lock or advance
 // height. Old non-certified sessions cannot silently consume a proof.
 func (v *ExperimentalStrictValidatorRuntime) admitsRound(ctx context.Context, h ExperimentalValidatorHistory, round uint64, mode ExperimentalAnchoredMode, proof []ExperimentalRoundTimeoutCertificate) bool {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || round < v.current.RoundFloor {
 		return false
 	}
 	if !v.roundProof {
