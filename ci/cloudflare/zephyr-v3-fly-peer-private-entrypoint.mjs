@@ -4,7 +4,7 @@
 // Cloudflare's service-binding capability is the origin boundary, not
 // a URL, spoofable header, or caller-provided identity string.
 import {WorkerEntrypoint} from 'cloudflare:workers';
-import {createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher} from './zephyr-v3-shared-fly-broker.mjs';
+import {createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup} from './zephyr-v3-shared-fly-broker.mjs';
 
 const disabled=()=>({state:'PEER_RPC_DISABLED',actualTunnelVerified:false,
   executedBFTFinalityVerified:false,mainnetAuthorized:false});
@@ -22,6 +22,18 @@ export class ZephyrV3FloorPeerEntrypoint extends WorkerEntrypoint {
         independentlyReviewedMaterialDigest:this.env.ZEPHYR_V3_WAN_MATERIAL_DIGEST
       });
       return await launch(authorization,body);
+    }catch{return disabled();}
+  }
+  async cleanupFloor(authorization,body){
+    // Cleanup remains independently enabled even if new launches stop.
+    if(this.env.ZEPHYR_V3_FLOOR_PEER_RPC_ENABLED!=='reviewed-source-only-v1'||
+       this.env.ZEPHYR_V3_WAN_CLEANUP_ENABLED!=='reviewed-cleanup-v1')return disabled();
+    try{
+      const cleanup=createResearchOnlyPrivateWanFloorCleanup({
+        db:this.env.FLY_V3_DB,token:this.env.FLY_READONLY_TOKEN,
+        independentlyReviewedSource:this.env.ZEPHYR_V3_FLOOR_PEER_REVIEWED_SOURCE
+      });
+      return await cleanup(authorization,body);
     }catch{return disabled();}
   }
   async managePeer(authorization,body){

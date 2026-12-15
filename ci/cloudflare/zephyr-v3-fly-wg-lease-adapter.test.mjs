@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {exactPrivate6PNPlan,FIXED_6PN_PEER_MUTATION,FIXED_6PN_PEER_REMOVE_MUTATION} from './zephyr-v3-fly-6pn-private-contract.mjs';
-import {executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove,createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
+import {executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove,createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
 import {reserveOriginalRunPeerLease,createOriginalRunPeerLeaseAuthority} from './zephyr-v3-fly-wg-lease-adapter.mjs';
 import {wanFloorMaterialDigest,exactWanFloorMachinePayload} from './zephyr-v3-wan-floor-machine-contract.mjs';
 const here=fileURLToPath(new URL('.',import.meta.url));
@@ -38,7 +38,7 @@ function fixture(t,role='wan-floor'){
  let clock=1000100,lost=false;
  const db={prepare(sql){return {bind(...args){return {async first(){
   const rows=call({sql,args,read:true});
-  return rows.length?{lab_role:rows[0][0],state:rows[0][1]}:null;
+  return rows.length?{lab_role:rows[0][0],state:rows[0][1],machine_id:rows[0][2],client_pubkey:rows[0][3]}:null;
  },async run(){
   const result=call({sql,args});
   if(lost){lost=false;throw Error('lost acknowledgement');}
@@ -371,5 +371,87 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
   const counts=[appPosts,machinePosts];
   assert.notEqual((await launch(auth(),body)).state,'WAN_MACHINE_CONFIG_CONFIRMED');
   assert.deepEqual([appPosts,machinePosts],counts);
+ }
+});
+
+test('WAN cleanup is one-shot, exact original app only; uncertain deletion reconciles read-only',async t=>{
+ if(!globalThis.crypto)globalThis.crypto=webcrypto;
+ const pair=generateKeyPairSync('rsa',{modulusLength:2048});
+ const jwk={...pair.publicKey.export({format:'jwk'}),kid:'wan-cleanup',use:'sig',alg:'RS256'};
+ const repo='the-code-learner/Zephyr-Chain',org='Organization_PrivateFixture';
+ for(const fault of ['none','lost-delete','lost-claim','foreign-machine','active-peer','uncertain-launch','reserve-race']){
+  const f=fixture(t);
+  const claims={iss:'https://token.actions.githubusercontent.com',aud:'zephyr-v3-fly-floor-peer-v1',
+   repository:repo,repository_id:'1014484821',repository_owner_id:'142033899',repository_visibility:'public',
+   runner_environment:'github-hosted',workflow_ref:repo+'/.github/workflows/v3-fly-floor-wan.yml@refs/heads/main',
+   ref:'refs/heads/main',event_name:'workflow_dispatch',sub:'repo:'+repo+':ref:refs/heads/main',
+   sha:f.i.sourceSHA,run_id:f.i.runID,run_attempt:f.i.runAttempt,iat:1000,nbf:999,exp:1400};
+  const b64=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
+  function auth(overrides={}){
+   const p=b64({alg:'RS256',kid:jwk.kid})+'.'+b64({...claims,...overrides});
+   return 'Bearer '+p+'.'+sign('RSA-SHA256',Buffer.from(p),pair.privateKey).toString('base64url');
+  }
+  const body={sourceSHA:f.i.sourceSHA,runID:f.i.runID,runAttempt:f.i.runAttempt,nonce:f.i.nonce,operation:'cleanup'};
+  const token='FlyV1 fm2_'+'a'.repeat(60),mid='1234567890abcdef';
+  const base='https://api.machines.dev/v1/apps/'+f.i.appName;
+  let present=true,deletes=0,reads=0;
+  const parent=()=>f.call({sql:'SELECT state,lab_role FROM zephyr_v3_fly_jobs',args:[],read:true});
+  if(fault==='active-peer'||fault==='none'||fault==='lost-delete'){
+   await f.reserve();const a=f.authority();await a.claimAdd(f.i);await a.confirmActive(f.i,f.gateway);
+   if(fault!=='active-peer'){await a.claimActiveRevoke(f.i);await a.confirmRevoked(f.i);}
+  }
+  if(fault==='uncertain-launch')f.call({sql:"UPDATE zephyr_v3_fly_jobs SET state='APP_CREATED' WHERE id=?",args:[f.id]});
+  const reply=(x,status=200)=>new Response(JSON.stringify(x),{status});
+  const fetcher=async(url,opt)=>{
+   if(url==='https://token.actions.githubusercontent.com/.well-known/jwks')return reply({keys:[jwk]});
+   reads++;assert.equal(opt.headers.Authorization,token);assert.equal(opt.redirect,'manual');
+   if(url==='https://api.machines.dev/v1/apps?org_slug=personal')
+    return reply({total_apps:present?1:0,apps:present?[{name:f.i.appName,network:f.i.network}]:[]});
+   if(url==='https://api.fly.io/graphql'){
+    const q=JSON.parse(opt.body).query;
+    if(q==='query { organization(slug: "personal") { id slug paidPlan } }')
+     return reply({data:{organization:{id:org,slug:'personal',paidPlan:false}}});
+    assert.equal(q,'query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }');
+    return reply({data:{organization:{id:org,slug:'personal',wireGuardPeers:{totalCount:0,nodes:[]}}}});
+   }
+   if(url===base+'/machines'){
+    assert.equal(opt.method,'GET');
+    if(fault==='reserve-race')assert.equal(await f.reserve(),true);
+    return reply(fault==='foreign-machine'?[{id:mid},{id:'abcdef1234567890'}]:[{id:mid}]);
+   }
+   if(url===base+'?force=true'){
+    assert.equal(opt.method,'DELETE');assert.deepEqual(parent(),[['CLEANUP_PENDING','wan-floor']]);
+    assert.equal(await f.reserve(),false);deletes++;
+    if(fault==='lost-delete')throw Error('uncertain deletion');
+    present=false;return new Response(null,{status:204});
+   }
+   assert.equal(url,base);assert.equal(opt.method,'GET');
+   return reply(present?{name:f.i.appName}:{},present?200:404);
+  };
+  const clean=createResearchOnlyPrivateWanFloorCleanup({db:f.db,token,independentlyReviewedSource:f.i.sourceSHA,fetcher,...f.opts});
+  assert.equal((await clean(auth({aud:'zephyr-v3-fly-source-smoke-v1'}),body)).state,'WAN_CLEANUP_REFUSED');
+  assert.equal(reads,0);
+  assert.equal((await clean(auth(),{...body,operation:'reconcile-cleanup'})).state,'WAN_CLEANUP_REFUSED');
+  if(fault==='lost-claim')f.lose();
+  const result=await clean(auth(),body);
+  if(fault==='none'){
+    assert.equal(result.state,'WAN_CLEANED_CONFIRMED');assert.equal(deletes,1);
+    assert.deepEqual(parent(),[['CLEANED','wan-floor']]);
+  }else if(['lost-delete','lost-claim'].includes(fault)){
+    assert.equal(result.state,'WAN_CLEANUP_PENDING');
+    assert.equal(deletes,fault==='lost-delete'?1:0);
+    assert.deepEqual(parent(),[['CLEANUP_PENDING','wan-floor']]);
+    assert.equal((await clean(auth(),body)).state,'WAN_CLEANUP_REFUSED');
+    assert.equal((await clean(auth(),{...body,operation:'reconcile-cleanup'})).state,'WAN_CLEANUP_PENDING');
+    if(fault==='lost-delete'){
+      present=false;
+      assert.equal((await clean(auth(),{...body,operation:'reconcile-cleanup'})).state,'WAN_CLEANED_CONFIRMED');
+      assert.deepEqual(parent(),[['CLEANED','wan-floor']]);assert.equal(deletes,1);
+    }
+  }else{
+    assert.equal(result.state,fault==='reserve-race'?'WAN_CLEANUP_PENDING':'WAN_CLEANUP_REFUSED');
+    assert.equal(deletes,0);
+    assert.deepEqual(parent(),[[fault==='uncertain-launch'?'APP_CREATED':'RUNNING','wan-floor']]);
+  }
  }
 });
