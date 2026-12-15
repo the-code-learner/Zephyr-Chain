@@ -1,0 +1,155 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {exactPrivate6PNPlan,FIXED_6PN_PEER_MUTATION,FIXED_6PN_PEER_REMOVE_MUTATION} from './zephyr-v3-fly-6pn-private-contract.mjs';
+import {executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove} from './zephyr-v3-shared-fly-broker.mjs';
+import {reserveOriginalRunPeerLease,createOriginalRunPeerLeaseAuthority} from './zephyr-v3-fly-wg-lease-adapter.mjs';
+const here=fileURLToPath(new URL('.',import.meta.url));
+const bridge=`
+import sys,json,sqlite3,pathlib
+p=json.load(sys.stdin)
+with sqlite3.connect(p['file'],timeout=5) as db:
+ db.execute('PRAGMA foreign_keys=ON')
+ if p.get('init'):
+  for f in ['zephyr-v3-fly-d1.sql','zephyr-v3-fly-wg-peer-lease-d1.sql']:
+   db.executescript((pathlib.Path(p['here'])/f).read_text())
+  result=None
+ else:
+  c=db.execute(p['sql'],p['args'])
+  result=c.fetchall() if p.get('read') else {'success':True,'meta':{'changes':c.rowcount}}
+print(json.dumps(result))
+`;
+function fixture(t){
+ const dir=mkdtempSync(join(tmpdir(),'zephyr-lease-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'leases.sqlite');
+ function call(p){
+  const result=spawnSync('python3',['-c',bridge],{input:JSON.stringify({file,here,...p}),encoding:'utf8'});
+  if(result.status!==0)throw Error('sqlite refused');
+  return JSON.parse(result.stdout);
+ }
+ call({init:true});
+ let clock=1000100,lost=false;
+ const db={prepare(sql){return {bind(...args){return {async run(){
+  const result=call({sql,args});
+  if(lost){lost=false;throw Error('lost acknowledgement');}
+  return result;
+ }}}}}};
+ const context={sourceSHA:'a'.repeat(40),runID:'701',runAttempt:'1',nonce:'b'.repeat(32)};
+ const plan=exactPrivate6PNPlan(context);
+ const i={...context,appName:plan.appName,network:plan.network,peerName:plan.peerName,clientPublicKey:Buffer.alloc(32,7).toString('base64')};
+ const id='701-1-'+context.nonce.slice(0,16);
+ const gateway=Buffer.alloc(32,9).toString('base64');
+ call({sql:"INSERT INTO zephyr_v3_fly_jobs (id,source_sha,run_id,attempt,nonce,app_name,state,created_ms,deadline_ms) VALUES (?,?,?,?,?,?,'RUNNING',?,?)",
+ args:[id,i.sourceSHA,i.runID,i.runAttempt,i.nonce,i.appName,1000000,1500000]});
+ const opts={clock:()=>clock};
+ return {i,id,gateway,db,opts,call,advance(n){clock=n;},lose(){lost=true;},
+  reserve:()=>reserveOriginalRunPeerLease(db,i,opts),authority:()=>createOriginalRunPeerLeaseAuthority(db,i,opts),
+  state:()=>call({sql:'SELECT state,revision FROM zephyr_v3_fly_wg_peer_leases',args:[],read:true}),
+  cleanup:()=>call({sql:"UPDATE zephyr_v3_fly_jobs SET state='CLEANED' WHERE id=?",args:[id]})};
+}
+test('real SQLite one-shot claims, exact scope and expired active revocation',async t=>{
+ const f=fixture(t);
+ assert.equal(await f.reserve(),true);
+ const a=f.authority(),b=f.authority();
+ assert.equal(await a.confirmActive(f.i,f.gateway),false);
+ assert.equal(await a.claimAdd({...f.i,clientPublicKey:Buffer.alloc(32,8).toString('base64')}),false);
+ const results=await Promise.all([a.claimAdd(f.i),b.claimAdd(f.i)]);
+ assert.deepEqual(results,[true,false]);
+ assert.deepEqual(f.state(),[['ADD_UNCERTAIN',2]]);
+ assert.equal(await b.confirmActive(f.i,f.gateway),false);
+ assert.equal(await a.confirmActive(f.i,f.gateway),true);
+ assert.throws(f.cleanup);
+ f.advance(1900000);
+ const c=f.authority();
+ assert.equal(await c.claimActiveRevoke(f.i),true);
+ assert.throws(f.cleanup);
+ assert.equal(await b.confirmRevoked(f.i),false);
+ assert.equal(await c.confirmRevoked(f.i),true);
+ assert.deepEqual(f.state(),[['REVOKED',5]]);
+ f.cleanup();
+ assert.equal(await f.reserve(),false);
+});
+test('lost committed add claim is not resumable, and blocks cleanup',async t=>{
+ const f=fixture(t);await f.reserve();
+ const a=f.authority();f.lose();
+ await assert.rejects(()=>a.claimAdd(f.i));
+ assert.equal(await a.claimAdd(f.i),false);
+ assert.equal(await f.authority().claimAdd(f.i),false);
+ assert.equal(await a.confirmActive(f.i,f.gateway),false);
+ assert.equal(await f.authority().claimActiveRevoke(f.i),false);
+ assert.deepEqual(f.state(),[['ADD_UNCERTAIN',2]]);
+ assert.throws(f.cleanup);
+});
+test('lost activation or remove acknowledgement cannot authorize replay',async t=>{
+ const f=fixture(t);await f.reserve();
+ const a=f.authority();await a.claimAdd(f.i);f.lose();
+ await assert.rejects(()=>a.confirmActive(f.i,f.gateway));
+ assert.deepEqual(f.state(),[['ACTIVE',3]]);
+ assert.equal(await a.confirmActive(f.i,f.gateway),false);
+ const b=f.authority();assert.equal(await b.claimActiveRevoke(f.i),true);f.lose();
+ await assert.rejects(()=>b.confirmRevoked(f.i));
+ assert.deepEqual(f.state(),[['REVOKED',5]]);
+ assert.equal(await b.confirmRevoked(f.i),false);
+});
+test('expired reservation cannot claim add; no parent mismatch or implicit reservation',async t=>{
+ const f=fixture(t);
+ assert.equal(await f.authority().claimAdd(f.i),false);
+ await f.reserve();f.advance(1500001);
+ assert.equal(await f.authority().claimAdd(f.i),false);
+ assert.deepEqual(f.state(),[['RESERVED',1]]);
+ assert.throws(f.cleanup);
+});
+
+test('provider adapter with real SQL lease: exact one-shot add and remove; lost claim issues no mutation',async t=>{
+ for(const lostClaim of [false,true]){
+  const f=fixture(t);
+  await f.reserve();
+  let present=false,adds=0,removes=0;
+  const org='Organization_PrivateFixture';
+  const reply=(x)=>new Response(JSON.stringify(x),{status:200});
+  const fetcher=async(url,opt)=>{
+   if(url==='https://api.machines.dev/v1/apps?org_slug=personal')
+    return reply({total_apps:1,apps:[{name:f.i.appName,network:f.i.network}]});
+   assert.equal(url,'https://api.fly.io/graphql');
+   const b=JSON.parse(opt.body);
+   if(b.query==='query { organization(slug: "personal") { id slug paidPlan } }')
+    return reply({data:{organization:{id:org,slug:'personal',paidPlan:false}}});
+   if(b.query==='query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }'){
+    const nodes=present?[{name:f.i.peerName,network:f.i.network,pubkey:f.i.clientPublicKey}]:[];
+    return reply({data:{organization:{id:org,slug:'personal',wireGuardPeers:{totalCount:nodes.length,nodes}}}});
+   }
+   if(b.query===FIXED_6PN_PEER_MUTATION){
+    assert.deepEqual(f.state(),[['ADD_UNCERTAIN',2]]);
+    adds++;present=true;
+    return reply({data:{addWireGuardPeer:{network:f.i.network,peerip:'fdaa:0:28a6:a7b:ce2:0:a:402',endpointip:'iad1.gateway.6pn.dev',pubkey:f.gateway}}});
+   }
+   if(b.query===FIXED_6PN_PEER_REMOVE_MUTATION){
+    assert.deepEqual(f.state(),[['REVOKE_PENDING',4]]);
+    removes++;present=false;
+    return reply({data:{removeWireGuardPeer:{organization:{id:org,slug:'personal'}}}});
+   }
+   throw Error('unexpected request');
+  };
+  const ctx={sha:f.i.sourceSHA,run:f.i.runID,attempt:f.i.runAttempt,direct:false,networkReadOnly:false};
+  const token='fixture-only';
+  if(lostClaim)f.lose();
+  const add=await executeExactOriginalRunPeerAdd(token,fetcher,ctx,f.i.nonce,f.i.clientPublicKey,f.authority());
+  if(lostClaim){
+   assert.equal(add.state,'PEER_ADD_UNCERTAIN');assert.equal(adds,0);
+   assert.equal(add.parameters,undefined);assert.throws(f.cleanup);
+   assert.notEqual((await executeExactOriginalRunPeerAdd(token,fetcher,ctx,f.i.nonce,f.i.clientPublicKey,f.authority())).state,'PEER_ACTIVE_CONFIRMED');
+   assert.equal(adds,0);
+   continue;
+  }
+  assert.equal(add.state,'PEER_ACTIVE_CONFIRMED');assert.equal(adds,1);
+  assert.deepEqual(f.state(),[['ACTIVE',3]]);assert.throws(f.cleanup);
+  const remove=await executeExactOriginalRunPeerRemove(token,fetcher,ctx,f.i.nonce,f.i.clientPublicKey,f.authority());
+  assert.equal(remove.state,'PEER_REVOKED_CONFIRMED');assert.equal(removes,1);
+  assert.deepEqual(f.state(),[['REVOKED',5]]);f.cleanup();
+ }
+});
