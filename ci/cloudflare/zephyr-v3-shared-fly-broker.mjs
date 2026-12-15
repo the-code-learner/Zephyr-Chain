@@ -871,10 +871,10 @@ export function createResearchOnlyPrivateFloorPeerOrchestration({
       const fenced=Object.freeze({
         async claimAdd(i){
           if(!live()||!await reserveOriginalRunPeerLease(db,i,{clock})||!live())return false;
-          return authority.claimAdd(i);
+          return await authority.claimAdd(i)&&live();
         },
         async confirmActive(i,gateway){return authority.confirmActive(i,gateway);},
-        async claimActiveRevoke(i){return live()&&await authority.claimActiveRevoke(i);},
+        async claimActiveRevoke(i){return live()&&await authority.claimActiveRevoke(i)&&live();},
         async confirmRevoked(i){return authority.confirmRevoked(i);}
       });
       const result=body.operation==='add'?
