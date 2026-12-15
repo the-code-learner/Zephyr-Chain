@@ -75,9 +75,9 @@ func verifyAndAttestResponderBoundH2(
 	}
 	r := h2ResponderClaimReceipt{
 		h2ProviderD1ClaimReceipt: base,
-		ResponderSHA256:         hex.EncodeToString(trust.ResponderSHA256[:]),
-		ResponderGrantSHA256:    hex.EncodeToString(g.ResponderGrantHash[:]),
-		GrantFromUnix:           g.ValidFromUnix, GrantUntilUnix: g.ValidUntilUnix,
+		ResponderSHA256:          hex.EncodeToString(trust.ResponderSHA256[:]),
+		ResponderGrantSHA256:     hex.EncodeToString(g.ResponderGrantHash[:]),
+		GrantFromUnix:            g.ValidFromUnix, GrantUntilUnix: g.ValidUntilUnix,
 	}
 	key, err := loadKey()
 	if err != nil || key == nil {
