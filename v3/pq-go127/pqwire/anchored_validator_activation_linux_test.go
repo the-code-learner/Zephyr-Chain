@@ -147,3 +147,47 @@ func TestV3AnchoredNewRosterFirstVotesCompleteHandover(t *testing.T) {
 	}
 	t.Log("NEW_ROSTER_ZSA3_THREE_JOURNAL_HANDOVER_PASS")
 }
+
+
+func TestV3AnchoredActivationRejectsReprovisioningRetainedValidator(t *testing.T) {
+	f := testV3OnlyChain(t)
+	g := f.genesis
+	roster := append([]Validator(nil), f.rosterB...)
+	// The transition is genuine and authorized; membership overlaps.
+	// Only the new-key provisioning API must refuse this existing key.
+	roster[3].PublicKey = f.validatorA[0].PublicKey().Bytes()
+	start, _, err := VerifyPinnedExperimentalGenesis(g.cert, g.pin, g.council, f.rosterA, f.accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, _, _ := testSignedTransition(t, g.network, 0, 2, f.rosterA, f.validatorA, roster, []int{0, 1, 2})
+	signed, tip, _, root := testMakeExecutedBlock(t, start, f.rosterA, f.validatorA, f.accounts, f.proposed[0].Executed.Transfers, &tr)
+	header := signed.Signed.Header
+	h := ExperimentalValidatorHistory{
+		Genesis: g.cert, Council: g.council, Validators: f.rosterA, Accounts: f.accounts,
+		Blocks: []ExperimentalV3OnlyProposedBlock{{
+			Executed: ExperimentalPhaseOnlyExecutedBlock{
+				Header: header, Transfers: signed.Transfers, Transition: &tr,
+				Phases: testTwoPhaseProof(t, header, f.rosterA, f.validatorA, 2),
+			},
+			Proposal: testSignScheduledV3Proposal(t, header, f.rosterA, f.validatorA, 2),
+		}},
+	}
+	if _, err := VerifyPinnedExperimentalPendingRosterActivation(g.cert, g.pin, g.council, f.rosterA, f.accounts, h.Blocks, tip, root); err != nil {
+		t.Fatal("genuine overlapping roster authorization must be valid", err)
+	}
+	record, err := NewExperimentalAnchoredValidatorRecord(roster[3].PublicKey, g.pin, tip, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if os.Chmod(dir, 0o700) != nil {
+		t.Fatal("directory mode")
+	}
+	if ProvisionExperimentalPendingAnchoredValidator(dir, record, h) == nil {
+		t.Fatal("existing validator identity was reprovisioned")
+	}
+	if !absentValidatorRecord(dir, anchoredValidatorState) {
+		t.Fatal("rejected provisioning wrote a record")
+	}
+}

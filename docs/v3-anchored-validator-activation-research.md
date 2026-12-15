@@ -16,7 +16,7 @@ both H2 certificates exclusively from new ZSA3 durable votes. Refuses
 old key, duplicate provisioning, wrong parent, forged or insufficient
 QC and implicit fallback. All three journals advance H2 to H3 only
 after strict verification. Same host, disposable keys; not three physical
-validators or a live BFT network. Overlapping existing validator keys
+validators or a live BFT network. Pending provisioning rejects any key appearing in the authenticated genesis or any prior active roster, even when genuine old-quorum authorization retains it in the new roster. A dedicated real overlapping-roster test checks refusal without a state write. This restriction does not prove a key was never used outside that history. Overlapping existing validator keys
 MUST NOT be reprovisioned; old-roster transition candidate voting and
 same-key epoch transition remain unresolved. No protection from whole
 host/key rollback, no mandatory D1 or remote service.

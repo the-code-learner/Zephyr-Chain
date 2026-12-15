@@ -271,10 +271,41 @@ func ProvisionExperimentalPendingAnchoredValidator(dir string, r ExperimentalAnc
 	return provisionAnchoredValidator(dir, r, h, true)
 }
 
+// New-key provisioning must not reset a validator identity that ever
+// appeared in an earlier roster of this authenticated lineage. This
+// is an additional local restriction, not proof of global key custody.
+func freshActivationKey(key []byte, h ExperimentalValidatorHistory) bool {
+	if len(h.Blocks) == 0 || len(h.Blocks) >= MaxExperimentalChainBlocks ||
+		len(h.Validators) > MaxQuorumValidators {
+		return false
+	}
+	for _, member := range h.Validators {
+		if bytes.Equal(member.PublicKey, key) {
+			return false
+		}
+	}
+	for _, block := range h.Blocks[:len(h.Blocks)-1] {
+		if block.Executed.Transition == nil {
+			continue
+		}
+		roster := block.Executed.Transition.NextRoster
+		if len(roster) > MaxQuorumValidators {
+			return false
+		}
+		for _, member := range roster {
+			if bytes.Equal(member.PublicKey, key) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func provisionAnchoredValidator(dir string, r ExperimentalAnchoredValidatorRecord, h ExperimentalValidatorHistory, pending bool) error {
 	return withLocalValidatorLock(dir, func() error {
 		if r.Journal.Revision != 1 || !absentValidatorRecord(dir, anchoredValidatorState) ||
-			!absentValidatorRecord(dir, localValidatorState) || verifyAnchoredValidatorParent(r, h, pending) != nil {
+			!absentValidatorRecord(dir, localValidatorState) || verifyAnchoredValidatorParent(r, h, pending) != nil ||
+			(pending && !freshActivationKey(r.Journal.ValidatorPublicKey, h)) {
 			return ErrExperimentalFencing
 		}
 		return writeAnchoredValidator(dir, r)
