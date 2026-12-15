@@ -72,6 +72,23 @@ func verifyLocalValidatorProposalMode(
 	candidate ExperimentalUncommittedV3Proposal,
 	pending, handover bool,
 ) ([32]byte, []Validator, error) {
+	return verifyLocalValidatorProposalEvidence(current, anchor, genesis, council, genesisValidators, genesisAccounts, history, candidate, pending, handover, false)
+}
+
+// The unsigned branch is internal to the reserved proposer path. It
+// accepts only the current validator as proposer and no signature bytes.
+// All public proof and vote verification continues to require signatures.
+func verifyLocalValidatorProposalEvidence(
+	current ExperimentalSigningJournalEntry,
+	anchor ExperimentalLocalValidatorProposalAnchor,
+	genesis ExperimentalGenesisCertificate,
+	council [][]byte,
+	genesisValidators []Validator,
+	genesisAccounts []ExperimentalAccount,
+	history []ExperimentalV3OnlyProposedBlock,
+	candidate ExperimentalUncommittedV3Proposal,
+	pending, handover, unsigned bool,
+) ([32]byte, []Validator, error) {
 	fail := func() ([32]byte, []Validator, error) {
 		return [32]byte{}, nil, ErrExperimentalFencing
 	}
@@ -88,7 +105,9 @@ func verifyLocalValidatorProposalMode(
 		(pending && handover) ||
 		len(candidate.Transfers) > MaxExperimentalTransfersPerBlock ||
 		candidate.Proposal.Purpose != PurposeProposal ||
-		len(candidate.Proposal.PublicKey) != PublicKeySize || len(candidate.Proposal.Signature) != SignatureSize {
+		len(candidate.Proposal.PublicKey) != PublicKeySize ||
+		(!unsigned && len(candidate.Proposal.Signature) != SignatureSize) ||
+		(unsigned && (len(candidate.Proposal.Signature) != 0 || !bytes.Equal(candidate.Proposal.PublicKey, current.ValidatorPublicKey))) {
 		return fail()
 	}
 	// Bound combined transfer work as well as the candidate's individual
@@ -166,7 +185,7 @@ func verifyLocalValidatorProposalMode(
 	if err != nil || !bytes.Equal(proposer, proposal.PublicKey) ||
 		proposal.Network != h.Network || proposal.Epoch != h.Epoch ||
 		proposal.Height != h.Height || proposal.Target != target ||
-		proposal.VerifyCryptographic(h.Network, h.Epoch, PurposeProposal) != nil {
+		(!unsigned && proposal.VerifyCryptographic(h.Network, h.Epoch, PurposeProposal) != nil) {
 		return fail()
 	}
 	body, err := ExperimentalTransfersRoot(h.Network, h.Epoch, h.Height, candidate.Transfers)
