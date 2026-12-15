@@ -5,6 +5,8 @@ Source/test gate only, not a proof of runtime behavior or absence of all
 provider-specific strings. The isolated Linux execution gate is separate.
 """
 import json
+import pathlib
+import re
 import sys
 
 MODULE = "github.com/zephyr-chain/zephyr-chain/v3/pq-go127"
@@ -70,10 +72,30 @@ def selftest():
         raise AssertionError("missing target accepted")
 
 
+def check_cache(root):
+    root = pathlib.Path(root)
+    prefix = "cache/download/github.com/zephyr-chain/zephyr-chain/v3/pq-go127/@v"
+    allowed_dirs = {str(p) for p in pathlib.PurePosixPath(prefix).parents}
+    allowed_dirs.add(prefix)
+    for path in root.rglob("*"):
+        rel = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            raise ValueError("unexpected module cache symlink: " + rel)
+        if path.is_dir() and rel in allowed_dirs:
+            continue
+        if path.is_file() and re.fullmatch(re.escape(prefix) + r"/v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{14}-[a-f0-9]{12}\.info", rel):
+            print("Local self-module VCS metadata:", rel)
+            continue
+        raise ValueError("unexpected module cache entry: " + rel)
+    print("V3 no downloaded module source or metadata PASS")
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
         print("V3 portable dependency guard negative fixtures PASS")
+    elif len(sys.argv) == 3 and sys.argv[1] == "--cache":
+        check_cache(sys.argv[2])
     elif not sys.argv[1:]:
         count = check(sys.stdin.read())
         print(f"V3 portable dependency closure PASS: {count} packages")
