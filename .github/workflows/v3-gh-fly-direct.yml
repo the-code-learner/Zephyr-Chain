@@ -14,6 +14,8 @@ on:
       - 'ci/cloudflare/zephyr-v3-h2-deployment-permit-claims.sql'
       - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*.mjs'
+      - 'ci/cloudflare/zephyr-v3-b-main-probe-dispatch-once*.mjs'
+      - '.github/workflows/v3-b-main-probe-dispatch-once-20261215.yml'
       - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*-challenges.sql'
       - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.test.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-go-receipt-interop.test.mjs'
@@ -35,6 +37,8 @@ on:
       - 'ci/cloudflare/zephyr-v3-fly-controller.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*.mjs'
+      - 'ci/cloudflare/zephyr-v3-b-main-probe-dispatch-once*.mjs'
+      - '.github/workflows/v3-b-main-probe-dispatch-once-20261215.yml'
       - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*-challenges.sql'
       - 'ci/cloudflare/zephyr-v3-h2-deployment-permit-claims.sql'
       - 'ci/cloudflare/test_zephyr_v3_h2_permit_claims.py'
@@ -148,8 +152,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24.22.2'
-      - name: Disposable protected-main requester probe route tests (NO provider write)
-        run: node --test ci/cloudflare/zephyr-v3-h2-requester-enrollment-main-probe.test.mjs
+      - name: Disposable protected-main requester probe route and temporary dispatch guard tests (NO provider write)
+        run: node --test ci/cloudflare/zephyr-v3-h2-requester-enrollment-main-probe.test.mjs ci/cloudflare/zephyr-v3-b-main-probe-dispatch-once.test.mjs
       - name: Genuine Go FIPS204 H1-H2 signed attestation verified by native ML-DSA-65 Web Crypto, B OIDC and atomic D1 mock (NO Fly)
         env:
           ZEPHYR_V3_H2_GO_D1_RECEIPT_OUTPUT: ${{ runner.temp }}/zephyr-v3-h2-go-verified-public-receipt.json
