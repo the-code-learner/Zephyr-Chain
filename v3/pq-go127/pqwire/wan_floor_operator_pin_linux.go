@@ -19,7 +19,7 @@ import (
 // readiness output. It names one original run and one exact network endpoint.
 type ExperimentalWANFloorScope struct {
 	SourceSHA, RunID, RunAttempt, Nonce string
-	Address                            string
+	Address                             string
 }
 
 var wanFloorSHA = regexp.MustCompile("^[a-f0-9]{40}$")
@@ -38,9 +38,9 @@ func (s ExperimentalWANFloorScope) valid() bool {
 // ExperimentalWANFloorPin binds the exact initial record and distinct
 // transport keys, one exact TLS certificate and short admission window.
 type ExperimentalWANFloorPin struct {
-	Scope                                      ExperimentalWANFloorScope
+	Scope                                       ExperimentalWANFloorScope
 	RecordSHA256, ClientSHA256, ResponderSHA256 [32]byte
-	CertificateSHA256                          [32]byte
+	CertificateSHA256                           [32]byte
 	NotBeforeUnix, NotAfterUnix                 int64
 }
 
@@ -79,7 +79,9 @@ func SignExperimentalWANFloorPin(key *mldsa.PrivateKey, v ExperimentalWANFloorPi
 	if hash == v.ClientSHA256 || hash == v.ResponderSHA256 {
 		return ExperimentalSignedWANFloorPin{}, ErrExperimentalFencing
 	}
-	w, err := SignExperimental(key, PurposeWitness, wanFloorPinNetwork(v.Scope), 0, 0, 0, wanFloorPinTarget(v))
+	// ZPQ3 requires nonzero height; 1 is an enrollment-domain constant,
+	// not an assertion that any consensus block has finalized.
+	w, err := SignExperimental(key, PurposeWitness, wanFloorPinNetwork(v.Scope), 0, 1, 0, wanFloorPinTarget(v))
 	if err != nil {
 		return ExperimentalSignedWANFloorPin{}, err
 	}
@@ -119,7 +121,7 @@ func NewExperimentalOperatorPinnedWANFloorStore(expectedScope ExperimentalWANFlo
 	network := wanFloorPinNetwork(expectedScope)
 	w, err := ParseBinary(signed.SignedWitness)
 	if err != nil || w.Purpose != PurposeWitness || w.Network != network || w.Epoch != 0 ||
-		w.Height != 0 || w.Round != 0 || w.Target != wanFloorPinTarget(v) ||
+		w.Height != 1 || w.Round != 0 || w.Target != wanFloorPinTarget(v) ||
 		!bytes.Equal(w.PublicKey, signed.OperatorKey) || w.VerifyCryptographic(network, 0, PurposeWitness) != nil {
 		return refuse()
 	}

@@ -125,7 +125,7 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 		Scope: scope, RecordSHA256: sha256.Sum256(wire),
 		ClientSHA256: sha256.Sum256(client.PublicKey().Bytes()), ResponderSHA256: sha256.Sum256(pub),
 		CertificateSHA256: sha256.Sum256(cert.Bytes),
-		NotBeforeUnix: now.Unix() - 1, NotAfterUnix: now.Unix() + 120,
+		NotBeforeUnix:     now.Unix() - 1, NotAfterUnix: now.Unix() + 120,
 	}
 	signed, err := SignExperimentalWANFloorPin(operator, values)
 	if err != nil {
