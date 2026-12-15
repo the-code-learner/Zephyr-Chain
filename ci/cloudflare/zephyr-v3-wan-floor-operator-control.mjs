@@ -1,0 +1,61 @@
+// No HTTP authority, caller target, signing key, provider token or database.
+// Invoked only by the separately deployed operator Workflow entrypoint.
+import {exactPrivate6PNPlan} from './zephyr-v3-fly-6pn-private-contract.mjs';
+
+const result=(state,extra={})=>({state,...extra,actualTunnelVerified:false,
+  executedBFTFinalityVerified:false,mainnetAuthorized:false});
+const keys=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===k;
+function b64(value,max,exact){
+  if(typeof value!=='string'||value.length>max||! /^[A-Za-z0-9+/]+={0,2}$/.test(value))return false;
+  try{const raw=atob(value);return btoa(raw)===value&&(exact===undefined||raw.length===exact);}catch{return false;}
+}
+export async function executeOperatorControl(env,event){
+  const refused=()=>result('WAN_CONTROL_REFUSED');
+  const uncertain=()=>result('WAN_CONTROL_UNVERIFIED');
+  try{
+    // An authenticated account API may instantiate the Workflow, but its
+    // input must not select an operation, target, key or provider command.
+    const mode=env?.ZEPHYR_OPERATOR_MODE;
+    if(!['binding-probe-v1','observe-public-v1'].includes(mode)||
+       !/^[a-zA-Z0-9_-]{1,80}$/.test(env?.ZEPHYR_OPERATOR_INSTANCE||'')||
+       event?.instanceId!==env.ZEPHYR_OPERATOR_INSTANCE||
+       event?.workflowName!=='zephyr-v3-wan-operator-control'||
+       event.schedule!==undefined||
+       !(event.payload===undefined||event.payload===null||keys(event.payload,'')))return refused();
+    const rpc=env.FLOOR_OPERATOR_INTERNAL;
+    if(mode==='binding-probe-v1'){
+      // The named operator fetch is unconditionally 404, even with live
+      // operator switches. This probe cannot invoke any privileged method.
+      if(typeof rpc?.fetch!=='function')return refused();
+      const r=await rpc.fetch(new Request('https://operator-rpc.invalid/',{method:'GET',redirect:'manual'}));
+      if(r?.status!==404)return uncertain();
+      if(r.body!==null){await r.body.cancel();return uncertain();}
+      return result('WAN_OPERATOR_BINDING_DENIAL_VERIFIED',{operatorFetchDenied:true});
+    }
+    const raw=env.ZEPHYR_OPERATOR_EXPECTED_CONTEXT;
+    if(typeof raw!=='string'||raw.length>512||typeof rpc?.observePublicIdentity!=='function')return refused();
+    const p=exactPrivate6PNPlan(JSON.parse(raw));
+    if(p.sourceSHA==='0'.repeat(40))return refused();
+    // Exactly one explicit call; never invoke recovery or auto-sign.
+    const r=await rpc.observePublicIdentity();
+    if(r?.actualTunnelVerified!==false||r?.executedBFTFinalityVerified!==false||r?.mainnetAuthorized!==false)return uncertain();
+    if(r.state==='PEER_RPC_DISABLED')return result('WAN_OPERATOR_IDENTITY_DISABLED');
+    if(r.state!=='WAN_OPERATOR_PUBLIC_IDENTITY_OBSERVED'||r.providerScopedPublicObservation!==true||r.guestReadyVerified!==false)return uncertain();
+    const s=r.scope;
+    if(!keys(s,'Address,Nonce,RunAttempt,RunID,SourceSHA')||s.SourceSHA!==p.sourceSHA||s.RunID!==p.runID||
+       s.RunAttempt!==p.runAttempt||s.Nonce!==p.nonce||typeof s.Address!=='string'||
+       !/^\[fdaa:[a-f0-9:]+\]:19473$/.test(s.Address)||s.Address.length>53||
+       !b64(r.responderPublicB64,2604,1952)||!b64(r.certificatePEMB64,10000))return uncertain();
+    new URL('http://'+s.Address+'/');
+    // Keep only public enrollment observations. Do not copy raw RPC
+    // fields, provider metadata, credentials or proof assertions.
+    return result('WAN_OPERATOR_PUBLIC_IDENTITY_OBSERVED',{
+      providerScopedPublicObservation:true,guestReadyVerified:false,
+      scope:{SourceSHA:s.SourceSHA,RunID:s.RunID,RunAttempt:s.RunAttempt,Nonce:s.Nonce,Address:s.Address},
+      responderPublicB64:r.responderPublicB64,certificatePEMB64:r.certificatePEMB64});
+  }catch{return uncertain();}
+}
+export async function runOperatorWorkflow(env,event,step){
+  return step.do('exact operator observation',{retries:{limit:0,delay:'1 second'},timeout:'3 minutes'},
+    ()=>executeOperatorControl(env,event));
+}
