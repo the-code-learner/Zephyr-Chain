@@ -74,9 +74,6 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 	if out.Encode(node.pid) != nil {
 		t.Fatal("floor readiness")
 	}
-	// Test-only, volatile proposal reservation. This is intentionally
-	// NOT a production proposal journal or a crash-safe proposer API.
-	proposed := make(map[[2]uint64]bool)
 	for {
 		var req testStrictProcessRequest
 		if err := in.Decode(&req); err == io.EOF {
@@ -84,48 +81,16 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 		} else if err != nil {
 			t.Fatal(err)
 		}
-		if req.Propose {
-			resp := testStrictProcessResponse{Status: "rejected"}
-			current, stopped := node.runtime.Snapshot()
-			c := req.Proposal
-			slot := [2]uint64{c.Header.Height, req.Round}
-			if !stopped && !req.Advance && req.QC == nil && !proposed[slot] &&
-				c.Transition == nil && verifyAnchoredFloor(ctx, node.store, current) == nil &&
-				verifyAnchoredFloor(ctx, node.disk, current) == nil {
-				pk, err := ExperimentalScheduledProposer(c.Header.Network, c.Header.Epoch, c.Header.Height,
-					req.Round, current.Parent.ActiveRosterRoot, init.History.Validators)
-				target, hashErr := c.Header.Commitment()
-				if err == nil && hashErr == nil && bytes.Equal(pk, key.PublicKey().Bytes()) {
-					// Sign internally to use the existing complete verifier.
-					// No proof is released until execution and ancestry pass.
-					c.Proposal, err = SignExperimental(key, PurposeProposal, c.Header.Network,
-						c.Header.Epoch, c.Header.Height, req.Round, target)
-					anchor := ExperimentalLocalValidatorProposalAnchor{JournalDigest: current.Journal.Digest,
-						GenesisPin: current.GenesisPin, Parent: current.Parent, ParentStateRoot: current.ParentRoot}
-					h := req.History
-					if err == nil {
-						_, _, err = verifyLocalValidatorProposal(current.Journal, anchor, h.Genesis, h.Council,
-							h.Validators, h.Accounts, h.Blocks, c)
-					}
-					if err == nil {
-						resp.Vote, err = c.Proposal.MarshalBinary()
-						if err != nil {
-							t.Fatal(err)
-						}
-						proposed[slot] = true
-						resp.Status = "proposal"
-					}
-				}
-			}
-			if out.Encode(resp) != nil {
-				t.Fatal("proposal response")
-			}
-			continue
-		}
 		var rec ExperimentalAnchoredValidatorRecord
 		var vote Evidence
 		var err error
-		if req.Advance {
+		if req.Propose {
+			if req.Advance || req.QC != nil || req.Phase != 0 {
+				err = ErrExperimentalVoteAdmission
+			} else {
+				rec, vote, err = node.runtime.ProposeAdmitted(ctx, req.History, req.Proposal, req.Round, ExperimentalAnchoredOrdinary)
+			}
+		} else if req.Advance {
 			rec, err = node.runtime.Advance(ctx, req.History, req.Tip, req.Root, ExperimentalAnchoredOrdinary)
 		} else {
 			rec, vote, err = node.runtime.VoteAdmitted(ctx, req.History, req.Proposal, req.Phase, req.QC, ExperimentalAnchoredOrdinary)
@@ -135,6 +100,9 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 		case ErrExperimentalVoteAdmission:
 			resp.Status = "rejected"
 		case nil:
+			if req.Propose {
+				resp.Status = "proposal"
+			}
 			if verifyAnchoredFloor(ctx, node.store, rec) != nil || verifyAnchoredFloor(ctx, node.disk, rec) != nil {
 				t.Fatal("missing durable exact readback")
 			}
@@ -268,7 +236,7 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		t.Helper()
 		resp := exchange(i, req, status)
 		n := nodes[i]
-		if status != "ok" {
+		if status != "ok" && status != "proposal" {
 			if len(resp.Record) != 0 || len(resp.Vote) != 0 {
 				t.Fatal("refusal returned evidence")
 			}
@@ -287,6 +255,7 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		return resp
 	}
 	accounts := f.accounts
+	var proposalCount [4]uint64
 	for height := uint64(1); height <= 2; height++ {
 		tx, err := SignExperimentalTransfer(f.walletKeys[0], g.network, 0, height, height, 1, f.walletKeys[1].PublicKey().Bytes())
 		if err != nil {
@@ -334,9 +303,12 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		broken := req
 		broken.Proposal.Header.StateRoot[0] ^= 1
 		refuse(leader, broken)
-		resp := exchange(leader, req, "proposal")
+		resp := call(leader, req, "proposal")
+		proposalCount[leader]++
 		proof, err := ParseBinary(resp.Vote)
-		if err != nil || len(resp.Record) != 0 || proof.Round != round || proof.Height != height ||
+		if err != nil || !floors[leader].Journal.State.HasPrevote ||
+			floors[leader].Journal.State.LastPrevoteTarget != target || floors[leader].Journal.State.LastPrevoteRound != round ||
+			proof.Round != round || proof.Height != height ||
 			!bytes.Equal(proof.PublicKey, pk) || proof.Target != target ||
 			proof.VerifyCryptographic(g.network, 0, PurposeProposal) != nil {
 			t.Fatal("invalid process-owned scheduled proposal", err)
@@ -385,7 +357,7 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		}
 		for i := range nodes {
 			resp := call(i, testStrictProcessRequest{History: h, Advance: true, Tip: parent, Root: nextRoot}, "ok")
-			if len(resp.Vote) != 0 || floors[i].Journal.Revision != 1+3*height || floors[i].Journal.State.Height != height+1 {
+			if len(resp.Vote) != 0 || floors[i].Journal.Revision != 1+3*height+proposalCount[i] || floors[i].Journal.State.Height != height+1 {
 				t.Fatal("advance did not preserve journal lineage")
 			}
 		}
@@ -402,5 +374,5 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 			t.Fatal("validator process cleanup", err)
 		}
 	}
-	t.Log("ZSA3_ALL_PROCESS_OWNED_FOUR_VOTERS_EIGHT_CHILD_PIDS_H1_H2_PASS")
+	t.Log("ZSA3_ALL_PROCESS_OWNED_DURABLE_PROPOSER_H1_H2_PASS")
 }
