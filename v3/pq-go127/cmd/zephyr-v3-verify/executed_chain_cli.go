@@ -60,7 +60,8 @@ type executedChainSuccessDocument struct {
 	IndependentOperatorCustodyVerified bool   `json:"independent_operator_custody_verified"`
 	ProductionPostQuantumHTTPSVerified bool   `json:"production_post_quantum_https_verified"`
 
-	VerifiedAccount *verifiedAccountDocument `json:"verified_account,omitempty"`
+	VerifiedAccount  *verifiedAccountDocument  `json:"verified_account,omitempty"`
+	VerifiedTransfer *verifiedTransferDocument `json:"verified_transfer,omitempty"`
 }
 
 // This command cannot create transactions, keys, validators, ledger state,
@@ -76,7 +77,7 @@ func runExecutedChain(
 	genesisRoster []pqwire.Validator,
 	genesisAccounts []pqwire.ExperimentalAccount,
 	genesisReport successDocument,
-	accountKeyB64 string,
+	accountKeyB64, transferHex string,
 ) int {
 	refuse := func(reason string) int {
 		fmt.Fprintln(stderr, "refused: "+reason)
@@ -127,7 +128,21 @@ func runExecutedChain(
 		ActiveEpoch: tip.ActiveEpoch, ActiveRosterRoot: rosterRoot,
 	}
 	var account *verifiedAccountDocument
-	if accountKeyB64 != "" {
+	var transfer *verifiedTransferDocument
+	if transferHex != "" {
+		commitment, err := parseHexDigest(transferHex)
+		if err != nil || commitment == ([32]byte{}) {
+			return refuse("invalid independent transfer message commitment")
+		}
+		verified, err := pqwire.VerifyPinnedExperimentalV3OnlyTransfer(
+			genesisCert, genesisPin, council, genesisRoster, genesisAccounts,
+			proof.Blocks, expectedTip, stateRoot, commitment,
+		)
+		if err != nil {
+			return refuse("complete independently pinned transfer history mismatch")
+		}
+		transfer = verifiedTransferReport(verified)
+	} else if accountKeyB64 != "" {
 		key, err := decodePublicKey(accountKeyB64)
 		if err != nil || base64.StdEncoding.EncodeToString(key) != accountKeyB64 {
 			return refuse("noncanonical ML-DSA-65 account key")
@@ -170,6 +185,7 @@ func runExecutedChain(
 		ProductionPostQuantumHTTPSVerified: false,
 	}
 	report.VerifiedAccount = account
+	report.VerifiedTransfer = transfer
 	report.Protocol = "zephyr/v3/ML-DSA-65/experimental/verify-executed-chain-only"
 	report.MainnetAuthorized = false
 	encoder := json.NewEncoder(out)

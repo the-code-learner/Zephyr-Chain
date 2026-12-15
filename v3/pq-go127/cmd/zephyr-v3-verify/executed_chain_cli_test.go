@@ -471,3 +471,66 @@ func TestV3ReadOnlyCLIWalletRejectsPartialProofAndClassicalKey(t *testing.T) {
 		}
 	}
 }
+
+func TestV3ReadOnlyCLIWalletTransferReceipt(t *testing.T) {
+	f := testBuildExecutedCLIProof(t)
+	var p executedBlocksDocument
+	if err := json.Unmarshal(f.proof, &p); err != nil {
+		t.Fatal(err)
+	}
+	tx := p.Blocks[0].Executed.Transfers[0]
+	digest, err := tx.Commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := hex.EncodeToString(digest[:])
+	code, stdout, stderr := testRunExecutedCLI(t, f.genesis, f.tip, f.proof, "-transfer-commitment-hex", query)
+	if code != 0 {
+		t.Fatalf("verified transfer refused: %s", stderr)
+	}
+	var report executedChainSuccessDocument
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatal(err)
+	}
+	r := report.VerifiedTransfer
+	sig := sha256.Sum256(tx.Signature)
+	block := p.Blocks[0].Proposal.Target
+	if r == nil || !r.Found || r.Commitment != query || r.SignatureSHA256 != hex.EncodeToString(sig[:]) ||
+		r.BlockHash != hex.EncodeToString(block[:]) || r.Height != "1" || r.Epoch != "0" ||
+		r.Index != "0" || r.Amount != "9" || r.Nonce != "1" ||
+		r.SenderAtTip == nil || r.SenderAtTip.Balance != "91" || r.SenderAtTip.Nonce != "1" ||
+		r.RecipientAtTip == nil || r.RecipientAtTip.Balance != "115" || r.RecipientAtTip.Nonce != "1" ||
+		report.VerifiedAccount != nil || !report.ExternalTipPinMatched || report.MainnetAuthorized || report.ExecutedBFTFinalityVerified {
+		t.Fatal("incorrect historical receipt or trust flags")
+	}
+	missing := sha256.Sum256([]byte("unknown transfer"))
+	code, stdout, stderr = testRunExecutedCLI(t, f.genesis, f.tip, f.proof, "-transfer-commitment-hex", hex.EncodeToString(missing[:]))
+	if code != 0 {
+		t.Fatalf("valid bounded absence refused: %s", stderr)
+	}
+	if strings.Contains(stdout, "signature_sha256") || strings.Contains(stdout, "sender_at_verified_tip") ||
+		!strings.Contains(stdout, `"found_in_verified_history": false`) {
+		t.Fatal("absence contained inclusion-only fields")
+	}
+	p.Blocks[1].Proposal.Signature[0] ^= 1
+	forged, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		proof []byte
+		args  []string
+	}{
+		{forged, []string{"-transfer-commitment-hex", query}},
+		{forged, []string{"-transfer-commitment-hex", hex.EncodeToString(missing[:])}},
+		{f.proof, []string{"-transfer-commitment-hex", ""}},
+		{f.proof, []string{"-transfer-commitment-hex", strings.Repeat("0", 64)}},
+		{f.proof, []string{"-transfer-commitment-hex", strings.Repeat("A", 64)}},
+		{f.proof, []string{"-transfer-commitment-hex", query, "-account-key-b64", base64.StdEncoding.EncodeToString(tx.From)}},
+	} {
+		code, stdout, _ := testRunExecutedCLI(t, f.genesis, f.tip, tc.proof, tc.args...)
+		if code == 0 || stdout != "" {
+			t.Fatal("invalid receipt request or history emitted output")
+		}
+	}
+}
