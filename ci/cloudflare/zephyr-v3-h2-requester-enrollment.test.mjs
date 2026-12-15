@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createResearchOnlyBChallengeLedger,createResearchOnlyLabBChallengeLedger,ISSUE_SQL,CONSUME_SQL}
   from './zephyr-v3-h2-requester-enrollment-challenge.mjs';
 import assert from 'node:assert/strict';
-import {createResearchOnlyH2EnrolledAttestedClaimGate} from './zephyr-v3-h2-attested-claim-source.mjs';
+import {createResearchOnlyH2EnrolledAttestedClaimGate,createResearchOnlyH2ResponderBoundClaimGate} from './zephyr-v3-h2-attested-claim-source.mjs';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {bEnrollmentAudience,labBEnrollmentAudience,bRequesterProofMessage,bPermitAudience,bRequesterPermitProofMessage,
   verifyBRequesterPermitPossession,
@@ -368,4 +368,47 @@ test('permit proof is a distinct stateless cryptographic purpose and is never en
  assert.equal(verified?.fly_launch_authorized,false);
  assert.equal(await verifyBRequesterEnrollment({authorization:r.authorization,proof:r.proof},expected,opts),null);
  assert.equal(await verifyBRequesterPermitPossession({authorization:r.authorization,proof:r.proof},{...e,permitSHA256:'9'.repeat(64)},opts),null);
+});
+
+test('native responder-bound claim shares original one-shot fence, exact grant and DB expiry',async t=>{
+ const {db,sql}=actualSQLite(t),n=liveClock();
+ sql.exec(readFileSync(new URL('./zephyr-v3-h2-responder-claims.sql',import.meta.url),'utf8'));
+ const prod=createResearchOnlyBChallengeLedger({db,expectedScope:scopeOf(),fetcher,clock:liveClock});
+ const issued=await prod.issue();
+ assert.equal((await prod.consume(await enrolledInput(issued))).state,'CANDIDATE_RECORDED_NO_TRUST_APPROVAL');
+ const responder={responderSHA256:'a'.repeat(64),responderGrantSHA256:'b'.repeat(64)};
+ const legacy=await attested(n);
+ const protocol='zephyr/v3/gh-fly/go-verified-responder-d1-attestation/1';
+ async function make(changes={}){
+  const receipt={...legacy.receipt,...responder,grantFromUnix:n-2,grantUntilUnix:n+120,...changes};
+  const message=new TextEncoder().encode(JSON.stringify([protocol,n,attestorPin,...attestationFields.map(k=>receipt[k]),
+    receipt.responderSHA256,receipt.responderGrantSHA256,receipt.grantFromUnix,receipt.grantUntilUnix]));
+  const sig=await crypto.subtle.sign({name:'ML-DSA-65'},attestor.privateKey,message);
+  return {...legacy,protocol,receipt,signatureB64:Buffer.from(sig).toString('base64')};
+ }
+ const options={db,independentlyPinnedSource:sourcePin,independentlyPinnedDeploymentRequesterSHA256:pin,
+  independentlyPinnedVerifierSHA256:attestorPin,independentlyEnrolledDeploymentScope:scopeOf(),
+  independentlyEnrolledChallenge:issued.challenge,independentlyPinnedResponder:responder,oidcFetcher:fetcher,trustedClockUnix:liveClock};
+ const claim=createResearchOnlyH2ResponderBoundClaimGate(options);
+ const accepted='ZEPHYR_V3_H2_RESPONDER_CLAIM_RECORDED_NO_FLY_LAUNCH';
+ const evidence=await make(),request=await permitRequest(n,issued.challenge,evidence);
+ for(const bad of [legacy,await make({responderGrantSHA256:'c'.repeat(64)}),
+  await make({responderSHA256:'d'.repeat(64)}),await make({grantUntilUnix:n-1}),
+  await make({grantUntilUnix:n+241}),{...evidence,receipt:{...evidence.receipt,grantUntilUnix:n+121}}]){
+  assert.notEqual((await claim(await permitRequest(n,issued.challenge,bad))).state,accepted);
+ }
+ assert.equal(claimCount(sql),0);
+ const results=await Promise.all(Array.from({length:8},()=>claim(request)));
+ assert.equal(results.filter(x=>x.state===accepted).length,1);
+ assert.ok(results.every(x=>!x.fly_launch_authorized&&!x.mainnet_authorized));
+ assert.equal(claimCount(sql),1);
+ const row=sql.prepare('SELECT * FROM zephyr_v3_h2_responder_bound_claims').get();
+ assert.equal(row.responder_grant_sha256,responder.responderGrantSHA256);
+ assert.equal(row.responder_sha256,responder.responderSHA256);
+ assert.equal(row.grant_until_unix,n+120);
+ assert.notEqual((await claim(request)).state,accepted);
+ assert.notEqual((await enrolledGate(db,issued.challenge)(await permitRequest(n,issued.challenge,legacy))).state,
+  'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
+ assert.throws(()=>sql.exec('DELETE FROM zephyr_v3_h2_responder_bound_claims'),/IMMUTABLE/);
+ assert.throws(()=>sql.exec('UPDATE zephyr_v3_h2_responder_bound_claims SET grant_until_unix=grant_until_unix'),/IMMUTABLE/);
 });
