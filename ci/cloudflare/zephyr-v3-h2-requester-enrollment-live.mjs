@@ -94,6 +94,7 @@ async function main(){
         body:JSON.stringify(p)});
       const result=await response.json();
       console.log('REMOTE_B_LAB_HTTP_STATUS '+response.status+' '+(typeof result.state==='string'&&/^[A-Z_]{1,80}$/.test(result.state)?result.state:'UNKNOWN'));
+      console.log('REMOTE_B_LAB_STAGE '+(typeof result.diagnostic==='string'&&/^[A-Z_]{1,32}$/.test(result.diagnostic)?result.diagnostic:'UNKNOWN'));
       if(result.probe!=='ZEPHYR_V3_B_LAB_ONLY'||result.trust_pin_approved!==false||
         result.fly_launch_authorized!==false||result.mainnet_authorized!==false)throw Error('unsafe lab response');
       return {status:response.status,...result};

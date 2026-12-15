@@ -26,7 +26,6 @@ async function readBody(request){
 export function createTemporaryBEnrollmentLab({db,scope,expiresAtUnix}){
  if(!Number.isSafeInteger(expiresAtUnix)||expiresAtUnix<=0)throw Error('missing deadline');
  const fixed=Object.freeze({...scope});
- const ledger=createResearchOnlyLabBChallengeLedger({db,expectedScope:fixed});
  return async request=>{
   if(Math.floor(Date.now()/1000)>=expiresAtUnix)return reply(410,{state:'EXPIRED'});
   try{
@@ -43,8 +42,10 @@ export function createTemporaryBEnrollmentLab({db,scope,expiresAtUnix}){
     if(!authorization||authorization.length>14032)return reply(400,{state:'NO_GO'});
     const proof=await readBody(request);
     if(!proof)return reply(400,{state:'NO_GO'});
+    let stage='LEDGER';
+    const ledger=createResearchOnlyLabBChallengeLedger({db,expectedScope:fixed,diagnostic:s=>{stage=s;}});
     const result=await ledger.consume({authorization,proof});
-    return reply(result.state==='LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL'?200:409,result);
+    return reply(result.state==='LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL'?200:409,{...result,diagnostic:stage});
    }
    return reply(404,{state:'NO_GO'});
   }catch{return reply(400,{state:'NO_GO'});}
