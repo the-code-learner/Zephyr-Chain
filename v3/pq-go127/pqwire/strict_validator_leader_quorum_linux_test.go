@@ -18,7 +18,7 @@ func (p *testStrictPeer) collectTwoPhases(ctx context.Context, roster []Validato
 	h := c.Header
 	proposal := c.Proposal
 	target, err := h.Commitment()
-	if err != nil || ctx.Err() != nil || !req.Collect || req.Advance || req.Propose || req.Timeout || req.ReadTimeout || req.ReadReady || req.CollectTimeout || req.Progress || req.Phase != 0 ||
+	if err != nil || ctx.Err() != nil || !req.Collect || req.Advance || req.Deliver || req.Propose || req.Timeout || req.ReadTimeout || req.ReadReady || req.ReadAdvance || req.CollectTimeout || req.Progress || req.Certify || req.Phase != 0 ||
 		req.QC != nil || len(req.Relay) != 0 || len(roster) != 4 || len(p.peers) != 4 ||
 		h.Epoch != 0 || c.Transition != nil || h.Network != p.pin.Network ||
 		proposal.Height != h.Height || proposal.Target != target ||

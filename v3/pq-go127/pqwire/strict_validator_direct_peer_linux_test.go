@@ -168,10 +168,16 @@ func (p *testStrictPeer) serve(ctx context.Context, execute func(testStrictProce
 			if testStrictPeerDecode(c, &req) != nil {
 				return
 			}
+			// Read-only exact advancement observation is authenticated,
+			// and cannot trigger the signing or delivery operation.
+			if req.ReadAdvance {
+				_ = testStrictPeerWrite(c, execute(req))
+				return
+			}
 			// Authenticated peers may fetch already emitted timeout
 			// evidence by target, never arm a timer or request signing.
 			if req.ReadTimeout || req.ReadReady {
-				if (req.ReadTimeout && req.ReadReady) || req.Timeout || req.CollectTimeout || req.Progress || req.Propose || req.Advance || req.Collect ||
+				if (req.ReadTimeout && req.ReadReady) || req.Timeout || req.CollectTimeout || req.Progress || req.Propose || req.Advance || req.Deliver || req.Collect || req.Certify ||
 					req.Phase != 0 || req.QC != nil || len(req.Relay) != 0 || len(req.Timeouts) != 0 {
 					_ = testStrictPeerWrite(c, testStrictProcessResponse{Status: "rejected"})
 				} else if req.ReadReady {
@@ -181,10 +187,28 @@ func (p *testStrictPeer) serve(ctx context.Context, execute func(testStrictProce
 				}
 				return
 			}
+			// A delivery must come from the authenticated originator of
+			// the certified proposal. The receiver validates the full
+			// proof and exact local lock before any durable mutation.
+			if req.Deliver {
+				if !validTestStrictDeliveryShape(req) ||
+					!bytes.Equal(from.Key, req.History.Blocks[len(req.History.Blocks)-1].Proposal.PublicKey) {
+					_ = testStrictPeerWrite(c, testStrictProcessResponse{Status: "rejected"})
+				} else {
+					reply := execute(req)
+					// Lab fault only: drop H1 network delivery ACK
+					// after exact local and external durable readback.
+					if reply.Status == "advanced" && req.Tip.Height == 1 {
+						return
+					}
+					_ = testStrictPeerWrite(c, reply)
+				}
+				return
+			}
 			// Only the authenticated originator of the proposal may
 			// request a phase vote. Runtime independently verifies the
 			// actual scheduled proposer, history, execution and QC.
-			if req.Propose || req.Advance || req.Collect || req.Timeout || req.CollectTimeout || req.Progress || len(req.Relay) != 0 ||
+			if req.Propose || req.Advance || req.Collect || req.Timeout || req.CollectTimeout || req.Progress || req.Certify || len(req.Relay) != 0 ||
 				(req.Phase != PurposePrevote && req.Phase != PurposePrecommit) ||
 				!bytes.Equal(from.Key, req.Proposal.Proposal.PublicKey) {
 				_ = testStrictPeerWrite(c, testStrictProcessResponse{Status: "rejected"})
