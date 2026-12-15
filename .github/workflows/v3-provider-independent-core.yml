@@ -4,6 +4,10 @@ on:
     paths:
       - 'v3/pq-go127/**'
       - 'ci/v3-provider-independent-deps.py'
+      - 'scripts/v3-wan-prepare-local-enrollment.sh'
+      - 'scripts/v3-wan-review-public-material.mjs'
+      - 'ci/cloudflare/zephyr-v3-wan-floor-runner-contract.mjs'
+      - 'ci/cloudflare/zephyr-v3-wan-floor-machine-contract.mjs'
       - '.github/workflows/v3-provider-independent-core.yml'
       - 'docs/v3-provider-independence.md'
   push:
@@ -11,6 +15,10 @@ on:
     paths:
       - 'v3/pq-go127/**'
       - 'ci/v3-provider-independent-deps.py'
+      - 'scripts/v3-wan-prepare-local-enrollment.sh'
+      - 'scripts/v3-wan-review-public-material.mjs'
+      - 'ci/cloudflare/zephyr-v3-wan-floor-runner-contract.mjs'
+      - 'ci/cloudflare/zephyr-v3-wan-floor-machine-contract.mjs'
       - '.github/workflows/v3-provider-independent-core.yml'
       - 'docs/v3-provider-independence.md'
 permissions:
@@ -114,6 +122,8 @@ jobs:
           chmod 700 "$wrapper"
           go_bin="$(dirname "$(command -v go)")"
           user="$(id -un)"
+          node_bin="$(command -v node)"
+          test -x "$node_bin"
           cd "$GITHUB_WORKSPACE/v3/pq-go127"
           sudo ip netns exec "$signer" runuser -u "$user" -- env -i \
             HOME="$work/home" PATH="$go_bin:/usr/bin:/bin" \
@@ -124,8 +134,10 @@ jobs:
             ZEPHYR_RESEARCH_FLOOR_LISTEN=192.0.2.2:19473 \
             ZEPHYR_WAN_FLOOR_LISTEN='[fdaa:7e70:3::2]:19473' \
             ZEPHYR_FLOOR_NS="$floor" ZEPHYR_TEST_USER="$user" \
+            ZEPHYR_WAN_REVIEW_NODE="$node_bin" \
             go test -mod=readonly -count=1 -timeout=3m -v -run '^TestV3(StandaloneFloorRoutedNetwork|WANFloorBootstrapRoutedIPv6)$' ./pqwire | tee "$work/routed.log"
           grep -F 'ZFR3_TWO_NETWORK_NAMESPACES_ROUTED_CERTIFIED_PREVOTE_PASS' "$work/routed.log"
           grep -F 'ZAR3_WAN_TWO_NETWORK_NAMESPACES_IPV6_ISSUER_PREVOTE_PRECOMMIT_PASS' "$work/routed.log"
+          grep -F 'ZAR3_WAN_OFFLINE_OPERATOR_REAL_EXECUTABLE_RECONSTRUCTION_PASS' "$work/routed.log"
           [[ -z "$(sudo ip netns pids "$floor")" ]]
           python3 ../../ci/v3-provider-independent-deps.py --cache "$work/modules"

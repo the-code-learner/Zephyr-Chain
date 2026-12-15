@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -194,6 +195,81 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 	retained, err := os.ReadFile(filepath.Join(localDir, "material.json"))
 	if err != nil || !bytes.Equal(retained, materialWire) {
 		t.Fatal("local enrollment changed after refusal")
+	}
+	// Optional explicit tooling integration: keep Node outside the portable
+	// Go core dependency set. The routed offline gate requires this marker.
+	if node := os.Getenv("ZEPHYR_WAN_REVIEW_NODE"); node != "" {
+		reviewDir := filepath.Join(dir, "operator-public")
+		if os.Mkdir(reviewDir, 0o700) != nil {
+			t.Fatal("operator public directory")
+		}
+		publicFile := func(name string, raw []byte) string {
+			t.Helper()
+			p := filepath.Join(reviewDir, name)
+			if err := os.WriteFile(p, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+		source, nonce := strings.Repeat("a", 40), strings.Repeat("b", 32)
+		contextWire := []byte(fmt.Sprintf(`{"sourceSHA":"%s","runID":"701","runAttempt":"1","nonce":"%s"}`, source, nonce))
+		contextFile := publicFile("context.json", contextWire)
+		// Independently compute the exact domain-separated digest in Go,
+		// not by calling the Node implementation under test.
+		digest := func(raw []byte) string {
+			t.Helper()
+			prefix := fmt.Sprintf(`{"domain":"zephyr/v3/research/wan-floor-material/1","sourceSHA":"%s","runID":"701","runAttempt":"1","nonce":"%s",`, source, nonce)
+			return fmt.Sprintf("%x", sha256.Sum256(append([]byte(prefix), bytes.TrimSpace(raw)[1:]...)))
+		}
+		candidate := publicFile("material.json", materialWire)
+		operatorPin := publicFile("genesis.json", pinJSON)
+		operatorVoter := publicFile("authorized-voter.pub", voter.PublicKey().Bytes())
+		review := func(contextPath, candidatePath, pinPath, voterPath, expected string) *exec.Cmd {
+			return exec.CommandContext(ctx, node, "../../../scripts/v3-wan-review-public-material.mjs",
+				enroll, contextPath, candidatePath, pinPath, voterPath, expected)
+		}
+		expected := digest(materialWire)
+		receiptWire, err := review(contextFile, candidate, operatorPin, operatorVoter, expected).Output()
+		var receipt struct {
+			SourceSHA                 string `json:"sourceSHA"`
+			RunID                     string `json:"runID"`
+			RunAttempt                string `json:"runAttempt"`
+			Nonce                     string `json:"nonce"`
+			MaterialDigest            string `json:"materialDigest"`
+			IndependentReviewRequired bool   `json:"independentReviewRequired"`
+			ActualTunnelVerified      bool   `json:"actualTunnelVerified"`
+			ExecutedBFTFinality       bool   `json:"executedBFTFinalityVerified"`
+			MainnetAuthorized         bool   `json:"mainnetAuthorized"`
+			PublicReconstructed       bool   `json:"publicMaterialReconstructed"`
+			ApprovalInstalled         bool   `json:"operatorApprovalInstalled"`
+			LaunchAuthorized          bool   `json:"launchAuthorized"`
+		}
+		if err != nil || json.Unmarshal(receiptWire, &receipt) != nil ||
+			receipt.SourceSHA != source || receipt.RunID != "701" || receipt.RunAttempt != "1" ||
+			receipt.Nonce != nonce || receipt.MaterialDigest != expected ||
+			!receipt.IndependentReviewRequired || !receipt.PublicReconstructed || receipt.ApprovalInstalled ||
+			receipt.LaunchAuthorized || receipt.ActualTunnelVerified || receipt.ExecutedBFTFinality || receipt.MainnetAuthorized {
+			t.Fatal("offline public reconstruction receipt refused", err)
+		}
+		badInitial := material
+		badInitial.InitialB64 = base64.StdEncoding.EncodeToString(append([]byte{wire[0] ^ 1}, wire[1:]...))
+		badMaterialWire, err := json.Marshal(badInitial)
+		if err != nil {
+			t.Fatal(err)
+		}
+		badCandidate := publicFile("altered-material.json", badMaterialWire)
+		for _, invalid := range []*exec.Cmd{
+			review(contextFile, candidate, operatorPin, operatorVoter, strings.Repeat("f", 64)),
+			review(contextFile, candidate, publicFile("wrong-genesis.json", badPinJSON), operatorVoter, expected),
+			review(contextFile, candidate, operatorPin, publicFile("wrong-voter.pub", f.validatorA[1].PublicKey().Bytes()), expected),
+			review(contextFile, badCandidate, operatorPin, operatorVoter, digest(badMaterialWire)),
+			review(publicFile("wrong-context.json", bytes.Replace(contextWire, []byte("701"), []byte("702"), 1)), candidate, operatorPin, operatorVoter, expected),
+		} {
+			if out, err := invalid.Output(); err == nil || len(out) != 0 {
+				t.Fatal("invalid public operator reconstruction emitted receipt")
+			}
+		}
+		t.Log("ZAR3_WAN_OFFLINE_OPERATOR_REAL_EXECUTABLE_RECONSTRUCTION_PASS")
 	}
 	t.Log("ZAR3_WAN_ORIGINAL_LOCAL_ENROLLMENT_EXECUTABLE_PASS")
 	t.Log("ZAR3_WAN_PUBLIC_MATERIAL_PREPARATION_EXECUTABLE_PASS")
