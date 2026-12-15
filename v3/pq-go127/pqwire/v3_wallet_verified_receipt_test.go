@@ -43,7 +43,9 @@ func TestV3OnlyWalletReceiptAcrossRosterHandover(t *testing.T) {
 		for _, edit := range []func([]ExperimentalV3OnlyProposedBlock){
 			func(b []ExperimentalV3OnlyProposedBlock) { b[1].Proposal.Signature[0] ^= 1 },
 			func(b []ExperimentalV3OnlyProposedBlock) { b[1].Executed.Transfers[0].Signature[0] ^= 1 },
-			func(b []ExperimentalV3OnlyProposedBlock) { b[0].Executed.Phases.PrecommitQC.Signers[0].Signature[0] ^= 1 },
+			func(b []ExperimentalV3OnlyProposedBlock) {
+				b[0].Executed.Phases.PrecommitQC.Signers[0].Signature[0] ^= 1
+			},
 		} {
 			b := cloneV3OnlyProposed(f.proposed)
 			edit(b)
