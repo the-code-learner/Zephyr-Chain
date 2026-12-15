@@ -30,12 +30,15 @@ async function main(){
       }catch{}
       await new Promise(resolve=>setTimeout(resolve,3000));
     }
+    console.log('REMOTE_B_LAB_CHALLENGE_HTTP '+(issued?'RECEIVED':'MISSING'));
+    if(issued)console.log('REMOTE_B_LAB_SCOPE_MATCH '+['sha','run','attempt','ref','workflowSHA'].map(k=>k+':'+(issued.scope?.[k]===e[k])).join(' '));
     if(!issued||issued.state!=='LAB_CHALLENGE'||issued.probe!=='ZEPHYR_V3_B_LAB_ONLY'||
       issued.trust_pin_approved!==false||issued.fly_launch_authorized!==false||
       !/^[a-f0-9]{64}$/.test(issued.challenge)||
       ['sha','run','attempt','ref','workflowSHA'].some(k=>issued.scope?.[k]!==e[k]))
       throw Error('provider scope/challenge missing');
     e.challenge=issued.challenge;
+    console.log('REMOTE_B_LAB_CHALLENGE_MATCHED');
   }
   const bin=join(process.env.RUNNER_TEMP,'zephyr-v3-h2-requester-lab');
   const seedPath=join(process.env.RUNNER_TEMP,'zephyr-v3-gh-fly-direct-mldsa.key');
@@ -49,6 +52,7 @@ async function main(){
     env,encoding:'utf8',timeout:10000,maxBuffer:16384,stdio:['ignore','pipe','pipe']
   });
   const pin=go(['-mode=issue-b-requester-lab-key','-out='+seedPath]).trim();
+  console.log('REMOTE_B_LAB_GO_KEY_ISSUED');
   if(!/^[a-f0-9]{64}$/.test(pin))throw Error('invalid Go fingerprint');
   try{
   const url=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
@@ -62,12 +66,14 @@ async function main(){
   if(!response.ok)throw Error('GitHub OIDC request failed');
   const token=(await response.json()).value;
   if(typeof token!=='string'||token.length>14000)throw Error('invalid GitHub response');
+  console.log('REMOTE_B_LAB_OIDC_ISSUED');
   const digest=await requesterSHA256(new TextEncoder().encode(token));
   const proof=JSON.parse(go(['-mode=prove-b-requester-lab',
     '-b-challenge='+e.challenge,'-b-requester-sha256='+pin,
     '-b-oidc-sha256='+digest]));
   if(await requesterSHA256(Buffer.from(proof.publicKeyB64,'base64'))!==pin)
     throw Error('Go proof substituted requester');
+  console.log('REMOTE_B_LAB_GO_PROOF');
   const sig=Buffer.from(proof.signatureB64,'base64');
   const authorization='Bearer '+token;
   const ok=await verifyLabBRequesterEnrollment({authorization,proof},e);
@@ -81,11 +87,13 @@ async function main(){
   if(await verifyBRequesterEnrollment({authorization,proof},productionScope)!==null)
     throw Error('lab credential accepted as deployment B');
   if(endpoint){
+    console.log('REMOTE_B_LAB_LOCAL_VERIFIED');
     const send=async p=>{
       const response=await fetch(endpoint+'/consume',{method:'POST',redirect:'error',
         signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json',Authorization:authorization},
         body:JSON.stringify(p)});
       const result=await response.json();
+      console.log('REMOTE_B_LAB_HTTP_STATUS '+response.status+' '+(typeof result.state==='string'&&/^[A-Z_]{1,80}$/.test(result.state)?result.state:'UNKNOWN'));
       if(result.probe!=='ZEPHYR_V3_B_LAB_ONLY'||result.trust_pin_approved!==false||
         result.fly_launch_authorized!==false||result.mainnet_authorized!==false)throw Error('unsafe lab response');
       return {status:response.status,...result};
