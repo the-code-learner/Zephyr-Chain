@@ -1026,3 +1026,85 @@ export function createResearchOnlyPrivateWanFloorLauncher({
     }catch{return claimed?uncertain():refused();}
   };
 }
+
+// Cleanup deliberately admits only a positively confirmed RUNNING parent
+// or a pre-existing CLEANUP_PENDING fence. APP_CREATED can still have an
+// in-flight Machine create; CREATING_APP can have a delayed app create.
+// Neither can be safely adopted or cleaned by this operation.
+export function createResearchOnlyPrivateWanFloorCleanup({
+  db,token,independentlyReviewedSource,fetcher=fetch,clock=Date.now
+}={}){
+  if(typeof db?.prepare!=='function'||typeof token!=='string'||
+     !token.startsWith('FlyV1 fm2_')||token.length<30||token.length>2048||
+     !SHA.test(independentlyReviewedSource||'')||independentlyReviewedSource==='0'.repeat(40)||
+     typeof fetcher!=='function'||typeof clock!=='function')
+    throw Error('WAN_CLEANUP_CONFIGURATION_REQUIRED');
+  return async function cleanup(authorization,body){
+    const refused=()=>peerResult('WAN_CLEANUP_REFUSED');
+    const pending=()=>peerResult('WAN_CLEANUP_PENDING');
+    let claimed=false;
+    try{
+      if(!body||typeof body!=='object'||Array.isArray(body)||
+         Object.keys(body).sort().join(',')!=='nonce,operation,runAttempt,runID,sourceSHA'||
+         !['cleanup','reconcile-cleanup'].includes(body.operation)||
+         body.sourceSHA!==independentlyReviewedSource)return refused();
+      const c=await verify(authorization,fetcher,clock(),floorPeerClaimsAllowed);
+      if(!c||!contextBody(body,c)||c.sha!==independentlyReviewedSource)return refused();
+      const live=()=>Number.isSafeInteger(c.expiresAtUnix)&&clock()<c.expiresAtUnix*1000;
+      if(!live())return refused();
+      const scope=exact6PNScope(c,body.nonce),id=c.run+'-'+c.attempt+'-'+body.nonce.slice(0,16);
+      const identity=[id,c.sha,c.run,c.attempt,body.nonce,scope.app];
+      const where=" WHERE id=? AND source_sha=? AND run_id=? AND attempt=? AND nonce=? AND app_name=? AND lab_role='wan-floor' AND create_app_http=201 AND create_machine_http IN (200,201)";
+      const noPeer=" AND NOT EXISTS (SELECT 1 FROM zephyr_v3_fly_wg_peer_leases l WHERE l.app_job_id=zephyr_v3_fly_jobs.id AND l.state!='REVOKED')";
+      // Pin the nullable original client identity too. A lease could
+      // have been reserved AND revoked after our initial read; its new
+      // client key was not part of the complete absence observation.
+      const samePeer=" AND (SELECT client_pubkey FROM zephyr_v3_fly_wg_peer_leases l WHERE l.app_job_id=zephyr_v3_fly_jobs.id) IS ?";
+      const job=await db.prepare("SELECT lab_role,state,machine_id,(SELECT client_pubkey FROM zephyr_v3_fly_wg_peer_leases l WHERE l.app_job_id=zephyr_v3_fly_jobs.id) AS client_pubkey FROM zephyr_v3_fly_jobs"+where+noPeer)
+        .bind(...identity).first();
+      if(job?.lab_role!=='wan-floor'||!MID.test(job.machine_id||'')||
+         !(job.client_pubkey===null||canonicalOriginalGHWireGuardPublicKey(job.client_pubkey)))return refused();
+      const reconcile=body.operation==='reconcile-cleanup';
+      if(reconcile?!['CLEANUP_PENDING','CLEANED'].includes(job.state):job.state!=='RUNNING')return refused();
+      async function change(sql,args){
+        const result=await db.prepare(sql).bind(...args).run();
+        return result?.success===true&&result?.meta?.changes===1;
+      }
+      const org=await queryFly6PNOrgReadOnly(token,fetcher);
+      if(org.status!==200)return refused();
+      const target=job.client_pubkey===null?null:{phase:'after-remove',clientKey:job.client_pubkey};
+      async function inventory(phase){
+        const app=await queryFly6PNAppInventoryReadOnly(token,fetcher,scope,phase);
+        if(app.status!==200)return false;
+        const peers=await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope,org.private_fly_graphql_org_id,target);
+        return peers.status===200;
+      }
+      const base='/'+scope.app;
+      if(!reconcile){
+        if(!await inventory('after-create'))return refused();
+        // Refuse to force-delete an app containing any other Machine,
+        // even on the correct network. Trust assumes a sole app writer.
+        const listed=await wanRest(token,fetcher,'GET',base+'/machines',null);
+        if(listed.status!==200||!Array.isArray(listed.packet)||listed.packet.length!==1||
+           listed.packet[0]?.id!==job.machine_id||!live())return refused();
+        claimed=true;
+        // Atomic state transition competes with lease reservation. A
+        // non-revoked lease blocks cleanup; a committed cleanup fence
+        // blocks a new lease from being reserved. No retry on lost ack.
+        if(!await change("UPDATE zephyr_v3_fly_jobs SET state='CLEANUP_PENDING',checked_ms=?"+where+
+          " AND state='RUNNING' AND machine_id=?"+noPeer+samePeer,[clock(),...identity,job.machine_id,job.client_pubkey])||!live())return pending();
+        const del=await fetcher(API+base+'?force=true',{method:'DELETE',redirect:'manual',
+          signal:AbortSignal.timeout(18000),headers:{Authorization:token,Accept:'application/json'}});
+        if(del.redirected)return pending();
+        // The DELETE response, including success, never proves absence.
+        // Consume no provider body and never retry a DELETE.
+        try{await del.body?.cancel();}catch{}
+      }else claimed=true;
+      const check=await wanRest(token,fetcher,'GET',base,null);
+      if(check.status!==404||!await inventory('before-create')||!live())return pending();
+      if(job.state!=='CLEANED'&&!await change("UPDATE zephyr_v3_fly_jobs SET state='CLEANED',cleanup_http=404,checked_ms=?"+where+
+        " AND state='CLEANUP_PENDING' AND machine_id=?"+noPeer+samePeer,[clock(),...identity,job.machine_id,job.client_pubkey]))return pending();
+      return peerResult('WAN_CLEANED_CONFIRMED',{appDeletedVerified:true,exactPeerAbsent:true,reconciledReadOnly:reconcile});
+    }catch{return claimed?pending():refused();}
+  };
+}
