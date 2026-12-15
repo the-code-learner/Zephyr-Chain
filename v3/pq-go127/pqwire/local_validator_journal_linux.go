@@ -75,6 +75,9 @@ func withLocalValidatorLock(dir string, run func() error) error {
 }
 
 func readLocalValidatorJournal(dir string) (ExperimentalSigningJournalEntry, error) {
+	if !absentValidatorRecord(dir, anchoredValidatorState) {
+		return ExperimentalSigningJournalEntry{}, ErrExperimentalFencing
+	}
 	f, err := os.OpenFile(filepath.Join(dir, localValidatorState), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return ExperimentalSigningJournalEntry{}, ErrExperimentalFencing
@@ -101,6 +104,9 @@ func equalLocalValidatorJournal(a, b ExperimentalSigningJournalEntry) bool {
 // Must hold the stable lock. Rename may have succeeded even if a later
 // fsync or readback fails. Never retry by restoring the old record.
 func writeLocalValidatorJournal(dir string, entry ExperimentalSigningJournalEntry) error {
+	if !absentValidatorRecord(dir, anchoredValidatorState) {
+		return ErrExperimentalFencing
+	}
 	raw, err := entry.MarshalBinary()
 	if err != nil {
 		return ErrExperimentalFencing
