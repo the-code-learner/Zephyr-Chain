@@ -642,3 +642,35 @@ test('WAN named RPC HTTP boundary: distinct signed original-run identity, exact 
   result={...result,mainnetAuthorized:true};
   assert.equal((await run('wan-cleanup',input({operation:'cleanup'}))).status,503);
 });
+
+test('WAN original runner OIDC preflight has no provider, private RPC or DB capability',async()=>{
+  const wan=()=>({...context(),aud:'zephyr-v3-fly-floor-peer-v1',
+    workflow_ref:'the-code-learner/Zephyr-Chain/.github/workflows/v3-fly-floor-wan.yml@refs/heads/main'});
+  let jwks=0;
+  const fetcher=async url=>{
+    assert.equal(url,'https://token.actions.githubusercontent.com/.well-known/jwks');
+    jwks++;
+    return json({keys:[jwtKey]});
+  };
+  const env=new Proxy({}, {get(){throw Error('preflight must not access any environment binding');}});
+  const run=async(body=input(),claims=wan())=>handle(post('wan-preflight',body,jwt(claims)),env,{fetcher});
+  const ok=await run();
+  assert.equal(ok.status,200);
+  const packet=await ok.json();
+  assert.equal(packet.state,'ZEPHYR_V3_WAN_ORIGINAL_RUN_OIDC_VERIFIED');
+  assert.equal(packet.original_run_oidc_verified,true);
+  assert.equal(packet.source_sha,sha);
+  assert.equal(packet.nonce,input().nonce);
+  assert.equal(packet.run_id,input().runID);
+  assert.equal(packet.run_attempt,input().runAttempt);
+  for(const k of ['fly_resources_created','provider_access_attempted','private_rpc_invoked','mainnet_authorized','executed_bft_finality_verified'])
+    assert.equal(packet[k],false);
+  for(const claims of [context(),{...wan(),ref:'refs/heads/feature'},{...wan(),event_name:'push'},
+    {...wan(),workflow_ref:'the-code-learner/Zephyr-Chain/.github/workflows/other.yml@refs/heads/main'}])
+    assert.equal((await run(input(),claims)).status,401);
+  for(const body of [{...input(),runID:'777'},{...input(),material:{}},{...input(),nonce:'bad'},
+    {...input(),operation:'launch'}, {...input(),sourceSHA:'b'.repeat(40)}])
+    assert.equal((await run(body)).status,400);
+  assert.ok(jwks>=1);
+  assert.equal((await handle(new Request('https://unit.invalid/_zephyr/v3/fly/v1/wan-preflight'),env,{fetcher})).status,404);
+});
