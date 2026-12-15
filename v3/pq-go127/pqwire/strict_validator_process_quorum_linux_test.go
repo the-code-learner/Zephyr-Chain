@@ -22,6 +22,7 @@ type testStrictProcessInit struct {
 	History ExperimentalValidatorHistory
 	Parent  ExperimentalCheckpoint
 	Root    [32]byte
+	Peers   []testStrictProcessReady
 }
 
 type testStrictProcessRequest struct {
@@ -34,6 +35,7 @@ type testStrictProcessRequest struct {
 	Round    uint64
 	Tip      ExperimentalCheckpoint
 	Root     [32]byte
+	Relay    []byte
 }
 
 type testStrictProcessResponse struct {
@@ -43,8 +45,11 @@ type testStrictProcessResponse struct {
 }
 
 type testStrictProcessReady struct {
-	Key []byte
-	PID int
+	Key       []byte
+	PID       int
+	Transport []byte
+	Addr      string
+	Cert      []byte
 }
 
 func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
@@ -59,7 +64,12 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 	}
 	out := json.NewEncoder(os.Stdout)
 	in := json.NewDecoder(os.Stdin)
-	if out.Encode(testStrictProcessReady{Key: key.PublicKey().Bytes(), PID: os.Getpid()}) != nil {
+	peer, err := newTestStrictPeer(t, key.PublicKey().Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.listener.Close()
+	if out.Encode(peer.ready) != nil {
 		t.Fatal("public identity")
 	}
 	var init testStrictProcessInit
@@ -71,16 +81,10 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	node := startTestHybridQuorumFloor(t, ctx, key, r, init.History, false)
-	if out.Encode(node.pid) != nil {
-		t.Fatal("floor readiness")
+	if peer.configure(init) != nil {
+		t.Fatal("peer pins")
 	}
-	for {
-		var req testStrictProcessRequest
-		if err := in.Decode(&req); err == io.EOF {
-			return
-		} else if err != nil {
-			t.Fatal(err)
-		}
+	execute := func(req testStrictProcessRequest) testStrictProcessResponse {
 		var rec ExperimentalAnchoredValidatorRecord
 		var vote Evidence
 		var err error
@@ -118,6 +122,36 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 			}
 		default:
 			resp.Status = "fenced"
+		}
+		return resp
+	}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		peer.serve(ctx, execute)
+	}()
+	defer func() {
+		cancel()
+		_ = peer.listener.Close()
+		<-finished
+	}()
+	if out.Encode(node.pid) != nil {
+		t.Fatal("floor and peer readiness")
+	}
+	for {
+		var req testStrictProcessRequest
+		if err := in.Decode(&req); err == io.EOF {
+			return
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		var resp testStrictProcessResponse
+		if len(req.Relay) != 0 {
+			dst := bytes.Clone(req.Relay)
+			req.Relay = nil
+			resp = peer.send(ctx, dst, req)
+		} else {
+			resp = execute(req)
 		}
 		if out.Encode(resp) != nil {
 			t.Fatal("response pipe")
@@ -209,8 +243,12 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := ExperimentalValidatorHistory{Genesis: g.cert, Council: g.council, Validators: roster, Accounts: f.accounts}
+	peers := make([]testStrictProcessReady, 0, len(nodes))
 	for _, n := range nodes {
-		if n.out.Encode(testStrictProcessInit{Pin: g.pin, History: h, Parent: parent, Root: root}) != nil {
+		peers = append(peers, n.ready)
+	}
+	for _, n := range nodes {
+		if n.out.Encode(testStrictProcessInit{Pin: g.pin, History: h, Parent: parent, Root: root, Peers: peers}) != nil {
 			t.Fatal("initial public proof")
 		}
 		var pid int
@@ -232,9 +270,12 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		}
 		return resp
 	}
-	call := func(i int, req testStrictProcessRequest, status string) testStrictProcessResponse {
+	callFrom := func(source, i int, req testStrictProcessRequest, status string) testStrictProcessResponse {
 		t.Helper()
-		resp := exchange(i, req, status)
+		if source != i {
+			req.Relay = nodes[i].ready.Key
+		}
+		resp := exchange(source, req, status)
 		n := nodes[i]
 		if status != "ok" && status != "proposal" {
 			if len(resp.Record) != 0 || len(resp.Vote) != 0 {
@@ -253,6 +294,10 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		}
 		floors[i] = rec
 		return resp
+	}
+	call := func(i int, req testStrictProcessRequest, status string) testStrictProcessResponse {
+		t.Helper()
+		return callFrom(i, i, req, status)
 	}
 	accounts := f.accounts
 	var proposalCount [4]uint64
@@ -317,12 +362,17 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		c.Proposal = proof
 		bad := c
 		bad.Header.StateRoot[0] ^= 1
-		_ = call(0, testStrictProcessRequest{History: h, Proposal: bad, Phase: PurposePrevote}, "rejected")
+		// Wrong transport-authenticated sender and corrupt leader proposal
+		// cannot reach the durable vote path. A subsequent valid request
+		// must still succeed, with no extra journal revision.
+		follower := (leader + 1) % len(nodes)
+		_ = callFrom((leader+2)%len(nodes), follower, testStrictProcessRequest{History: h, Proposal: c, Phase: PurposePrevote}, "rejected")
+		_ = callFrom(leader, follower, testStrictProcessRequest{History: h, Proposal: bad, Phase: PurposePrevote}, "rejected")
 		phase := func(p Purpose, qc *ExperimentalPhaseCertificate) ExperimentalPhaseCertificate {
 			t.Helper()
 			var votes []Evidence
 			for i := range nodes {
-				resp := call(i, testStrictProcessRequest{History: h, Proposal: c, Phase: p, QC: qc}, "ok")
+				resp := callFrom(leader, i, testStrictProcessRequest{History: h, Proposal: c, Phase: p, QC: qc}, "ok")
 				e, err := ParseBinary(resp.Vote)
 				if err != nil || !bytes.Equal(e.PublicKey, nodes[i].ready.Key) || e.Target != target ||
 					e.VerifyCryptographic(g.network, 0, p) != nil {
@@ -374,5 +424,5 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 			t.Fatal("validator process cleanup", err)
 		}
 	}
-	t.Log("ZSA3_ALL_PROCESS_OWNED_DURABLE_PROPOSER_H1_H2_PASS")
+	t.Log("ZSA3_DIRECT_HYBRID_PEER_DURABLE_PROPOSER_H1_H2_PASS")
 }
