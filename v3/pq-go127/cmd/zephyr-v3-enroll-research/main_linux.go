@@ -140,16 +140,32 @@ func prepareRecord(pinPath, historyPath, voterPath string) error {
 }
 
 func run() error {
-	op := flag.String("operation", "", "generate-key | public-key | prepare-record | enroll-signer | enroll-floor")
+	op := flag.String("operation", "", "generate-key | public-key | prepare-record | enroll-signer | enroll-floor | sign-wan-floor")
 	seed := flag.String("seed", "", "local raw ML-DSA-65 seed path (0600)")
 	dir := flag.String("directory", "", "dedicated existing empty role directory (0700)")
 	expected := flag.String("expected", "", "independently retained exact initial public ZAR3 record")
 	historyPath := flag.String("history", "", "public pinned genesis history JSON")
 	pinPath := flag.String("genesis-pin", "", "independently reviewed genesis pin JSON")
 	voterPath := flag.String("voter-public", "", "raw authorized voter public key")
+	wanScope := flag.String("wan-scope", "", "independently reviewed canonical WAN scope JSON")
+	wanOperator := flag.String("wan-operator-pin", "", "independent raw operator fingerprint")
+	wanClient := flag.String("wan-client-public", "", "independently reviewed raw client public key")
+	wanResponder := flag.String("wan-responder-public", "", "independently reviewed raw responder public key")
+	wanCertificate := flag.String("wan-certificate", "", "independently reviewed exact PEM leaf")
+	wanExpiry := flag.Int64("wan-expiry-unix", 0, "absolute operator-approved enrollment expiry")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return errors.New("unexpected positional argument")
+	}
+	if *op == "sign-wan-floor" {
+		if *seed == "" || *expected == "" || *dir != "" || *historyPath != "" || *pinPath != "" || *voterPath != "" ||
+			*wanScope == "" || *wanOperator == "" || *wanClient == "" || *wanResponder == "" || *wanCertificate == "" || *wanExpiry == 0 {
+			return errors.New("complete independently reviewed WAN enrollment material required")
+		}
+		return signWANFloor(*seed, *expected, *wanScope, *wanOperator, *wanClient, *wanResponder, *wanCertificate, *wanExpiry)
+	}
+	if *wanScope != "" || *wanOperator != "" || *wanClient != "" || *wanResponder != "" || *wanCertificate != "" || *wanExpiry != 0 {
+		return errors.New("WAN flags require sign-wan-floor")
 	}
 	if *op == "prepare-record" {
 		if *seed != "" || *dir != "" || *expected != "" || *pinPath == "" || *historyPath == "" || *voterPath == "" {
