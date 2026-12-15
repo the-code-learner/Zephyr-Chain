@@ -674,3 +674,40 @@ test('WAN original runner OIDC preflight has no provider, private RPC or DB capa
   assert.ok(jwks>=1);
   assert.equal((await handle(new Request('https://unit.invalid/_zephyr/v3/fly/v1/wan-preflight'),env,{fetcher})).status,404);
 });
+
+test('WAN review rendezvous matches only separately configured exact scope and digest; never authorizes launch',async()=>{
+  const wan=()=>({...context(),aud:'zephyr-v3-fly-floor-peer-v1',
+    workflow_ref:'the-code-learner/Zephyr-Chain/.github/workflows/v3-fly-floor-wan.yml@refs/heads/main'});
+  const request=input({materialDigest:'c'.repeat(64)});
+  const pin={...request,expiresAtUnix:timestamp()+120};
+  const fetcher=async url=>{
+    assert.equal(url,'https://token.actions.githubusercontent.com/.well-known/jwks');
+    return json({keys:[jwtKey]});
+  };
+  const enabled='reviewed-status-v1';
+  const env=(p=pin,mode=enabled)=>new Proxy({
+    ZEPHYR_V3_WAN_REVIEW_STATUS_ENABLED:mode,ZEPHYR_V3_WAN_REVIEW_STATUS_PIN:JSON.stringify(p)
+  },{get(target,key){if(!Object.hasOwn(target,key))throw Error('unexpected capability access');return target[key];}});
+  const run=(o=request,c=wan(),e=env())=>handle(post('wan-review',o,jwt(c)),e,{fetcher});
+  assert.equal((await run(request,wan(),env(pin,'disabled'))).status,404);
+  assert.equal((await run(request,context())).status,401);
+  assert.equal((await run({...request,runAttempt:'2'})).status,400);
+  assert.equal((await run({...request,materialDigest:'bad'})).status,400);
+  assert.equal((await run({...request,approved:true})).status,400);
+  for(const p of [{...pin,sourceSHA:'b'.repeat(40)},{...pin,nonce:'a'.repeat(32)},
+    {...pin,materialDigest:'d'.repeat(64)},{...pin,runID:'777'},{...pin,runAttempt:'2'},
+    {...pin,expiresAtUnix:timestamp()-1},{...pin,expiresAtUnix:timestamp()+721},{...pin,extra:true}]){
+    const r=await run(request,wan(),env(p));
+    assert.equal(r.status,409);
+    assert.equal((await r.json()).state,'WAN_REVIEW_NOT_CONFIRMED');
+  }
+  const r=await run();
+  assert.equal(r.status,200);
+  const packet=await r.json();
+  assert.equal(packet.state,'WAN_REVIEW_PIN_MATCHED');
+  assert.equal(packet.independent_review_pin_matched,true);
+  for(const k of ['launch_authorized','provider_access_attempted','private_rpc_invoked','fly_resources_created','mainnet_authorized','executed_bft_finality_verified'])
+    assert.equal(packet[k],false);
+  assert.equal(packet.materialDigest,undefined);
+  assert.equal(packet.nonce,undefined);
+});
