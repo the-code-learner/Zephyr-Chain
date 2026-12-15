@@ -28,8 +28,8 @@ type ExperimentalLocalValidatorProposalAnchor struct {
 // a quorum already exists for the candidate. Only explicit handover
 // vote methods admit a non-nil transition.
 type ExperimentalUncommittedV3Proposal struct {
-	Header    ExperimentalBlockHeader
-	Transfers []ExperimentalTransfer
+	Header     ExperimentalBlockHeader
+	Transfers  []ExperimentalTransfer
 	Proposal   Evidence
 	Transition *RosterTransition
 }
