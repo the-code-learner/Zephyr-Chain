@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -120,18 +121,59 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 		SourceSHA: strings.Repeat("a", 40), RunID: "701", RunAttempt: "1",
 		Nonce: strings.Repeat("b", 32), Address: addr,
 	}
-	now := time.Now()
-	values := ExperimentalWANFloorPin{
-		Scope: scope, RecordSHA256: sha256.Sum256(wire),
-		ClientSHA256: sha256.Sum256(client.PublicKey().Bytes()), ResponderSHA256: sha256.Sum256(pub),
-		CertificateSHA256: sha256.Sum256(cert.Bytes),
-		NotBeforeUnix:     now.Unix() - 1, NotAfterUnix: now.Unix() + 120,
+	write := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
-	signed, err := SignExperimentalWANFloorPin(operator, values)
-	if err != nil {
-		t.Fatal(err)
+	publicJSON := func(name string, value any) string {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return write(name, raw)
 	}
 	pin := sha256.Sum256(operator.PublicKey().Bytes())
+	scopePath := publicJSON("scope.json", scope)
+	operatorPath := write("operator.pin", pin[:])
+	initialPath := write("initial.zar3", wire)
+	clientPublicPath := write("client.pub", client.PublicKey().Bytes())
+	responderPath := write("responder.pub", pub)
+	certificatePath := write("cert.pem", certPEM)
+	operatorSeed := operator.Bytes()
+	operatorSeedPath := write("operator.seed", operatorSeed)
+	clear(operatorSeed)
+	expiry := time.Now().Add(120 * time.Second).Unix()
+	issuer := exec.CommandContext(ctx, filepath.Join(bin, "zephyr-v3-enroll-research"),
+		"-operation", "sign-wan-floor", "-seed", operatorSeedPath, "-expected", initialPath,
+		"-wan-scope", scopePath, "-wan-operator-pin", operatorPath, "-wan-client-public", clientPublicPath,
+		"-wan-responder-public", responderPath, "-wan-certificate", certificatePath,
+		"-wan-expiry-unix", strconv.FormatInt(expiry, 10))
+	issuer.Stderr = os.Stderr
+	proofWire, err := issuer.Output()
+	var signed ExperimentalSignedWANFloorPin
+	if err != nil || json.Unmarshal(proofWire, &signed) != nil {
+		t.Fatal("offline operator executable issuance", err)
+	}
+	// The signer receives the exact serialized proof from the issuer,
+	// not a test-generated or reconstructed packet.
+	proofPath := write("proof.json", proofWire)
+	if err := os.Remove(operatorSeedPath); err != nil {
+		t.Fatal("fixture operator seed isolation", err)
+	}
+	values := signed.Values
+	now := time.Now()
+	if values.Scope != scope || values.NotAfterUnix != expiry ||
+		values.RecordSHA256 != sha256.Sum256(wire) ||
+		values.ClientSHA256 != sha256.Sum256(client.PublicKey().Bytes()) ||
+		values.ResponderSHA256 != sha256.Sum256(pub) ||
+		values.CertificateSHA256 != sha256.Sum256(cert.Bytes) {
+		t.Fatal("issuer changed independent enrollment inputs")
+	}
 	reject := func(s ExperimentalWANFloorScope, p [32]byte, r, peer, der []byte, proof ExperimentalSignedWANFloorPin, when time.Time) {
 		t.Helper()
 		got, err := NewExperimentalOperatorPinnedWANFloorStore(s, p, r, client, peer, der, proof, when)
@@ -147,8 +189,8 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 	reject(wrong, pin, wire, pub, cert.Bytes, signed, now)
 	reject(scope, [32]byte{}, wire, pub, cert.Bytes, signed, now)
 	reject(scope, sha256.Sum256(pub), wire, pub, cert.Bytes, signed, now)
-	reject(scope, pin, wire, pub, cert.Bytes, signed, now.Add(121*time.Second))
-	reject(scope, pin, wire, pub, cert.Bytes, signed, now.Add(-2*time.Second))
+	reject(scope, pin, wire, pub, cert.Bytes, signed, time.Unix(values.NotAfterUnix, 0))
+	reject(scope, pin, wire, pub, cert.Bytes, signed, time.Unix(values.NotBeforeUnix-1, 0))
 	badRecord := bytes.Clone(wire)
 	badRecord[0] ^= 1
 	reject(scope, pin, badRecord, pub, cert.Bytes, signed, now)
@@ -178,26 +220,6 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 	}
 	// Exercise the real validator executable, not just its Go constructor.
 	// Retain independent scope, operator pin and initial record separately.
-	write := func(name string, data []byte) string {
-		t.Helper()
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-	publicJSON := func(name string, value any) string {
-		t.Helper()
-		raw, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return write(name, raw)
-	}
-	scopePath := publicJSON("scope.json", scope)
-	operatorPath := write("operator.pin", pin[:])
-	initialPath := write("initial.zar3", wire)
-	proofPath := publicJSON("proof.json", signed)
 	currentPath := write("current.zar3", wire)
 	voterSeed := voter.Bytes()
 	voterPath := write("voter.seed", voterSeed)
@@ -206,8 +228,8 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 	clientPath := write("client.seed", clientSeed)
 	clear(clientSeed)
 	args := []string{"-journal-dir", journal, "-expected", currentPath, "-voter-seed", voterPath,
-		"-client-seed", clientPath, "-server-public", write("responder.pub", pub),
-		"-floor-address", addr, "-floor-hostname", "zephyr-floor.invalid", "-tls-root", write("cert.pem", certPEM)}
+		"-client-seed", clientPath, "-server-public", responderPath,
+		"-floor-address", addr, "-floor-hostname", "zephyr-floor.invalid", "-tls-root", certificatePath}
 	wanArgs := []string{"-wan-scope", scopePath, "-wan-operator-pin", operatorPath, "-wan-initial", initialPath, "-wan-proof", proofPath}
 	block := f.proposed[0]
 	candidate := ExperimentalUncommittedV3Proposal{Header: block.Executed.Header, Transfers: block.Executed.Transfers, Transition: block.Executed.Transition, Proposal: block.Proposal}
@@ -307,5 +329,5 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
-	t.Log("ZAR3_WAN_GUEST_BOOTSTRAP_LOCAL_IDENTITY_AUTHENTICATED_PREVOTE_PASS\nZAR3_WAN_PINNED_VALIDATOR_CLI_PREVOTE_PRECOMMIT_PASS")
+	t.Log("ZAR3_WAN_GUEST_BOOTSTRAP_LOCAL_IDENTITY_AUTHENTICATED_PREVOTE_PASS\nZAR3_WAN_PINNED_VALIDATOR_CLI_PREVOTE_PRECOMMIT_PASS\nZAR3_WAN_OFFLINE_ISSUER_TO_VALIDATOR_EXECUTABLE_PASS")
 }
