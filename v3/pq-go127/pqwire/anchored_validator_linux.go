@@ -321,6 +321,7 @@ type ExperimentalAnchoredValidator struct {
 	dir      string
 	expected ExperimentalAnchoredValidatorRecord
 	consumed atomic.Bool
+	floor    ExperimentalAnchoredFloorStore
 }
 
 func OpenExperimentalAnchoredValidator(dir string, expected ExperimentalAnchoredValidatorRecord) (*ExperimentalAnchoredValidator, error) {
@@ -388,7 +389,8 @@ func (v *ExperimentalAnchoredValidator) sign(ctx context.Context, key *mldsa.Pri
 		next.PreviousDigest = r.Digest
 		next.Digest, err = next.commitment()
 		if err != nil || ctx.Err() != nil || !v.consumed.CompareAndSwap(false, true) ||
-			writeAnchoredValidator(v.dir, next) != nil || ctx.Err() != nil {
+			writeAnchoredValidator(v.dir, next) != nil || ctx.Err() != nil ||
+			v.retainSuccessor(ctx, r, next) != nil {
 			return ErrExperimentalFencing
 		}
 		e, err := SignExperimental(key, phase, state.Network, state.Epoch, state.Height, c.Proposal.Round, target)
@@ -497,7 +499,8 @@ func (v *ExperimentalAnchoredValidator) advance(ctx context.Context, h Experimen
 		next.Parent, next.ParentRoot, next.PreviousDigest = tip, root, r.Digest
 		next.Digest, err = next.commitment()
 		if err != nil || ctx.Err() != nil || !v.consumed.CompareAndSwap(false, true) ||
-			writeAnchoredValidator(v.dir, next) != nil || ctx.Err() != nil {
+			writeAnchoredValidator(v.dir, next) != nil || ctx.Err() != nil ||
+			v.retainSuccessor(ctx, r, next) != nil {
 			return ErrExperimentalFencing
 		}
 		out = next
