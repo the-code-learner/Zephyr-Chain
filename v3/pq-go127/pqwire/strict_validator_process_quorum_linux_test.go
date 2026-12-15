@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -27,17 +28,24 @@ type testStrictProcessInit struct {
 }
 
 type testStrictProcessRequest struct {
-	History  ExperimentalValidatorHistory
-	Proposal ExperimentalUncommittedV3Proposal
-	Phase    Purpose
-	QC       *ExperimentalPhaseCertificate
-	Advance  bool
-	Collect  bool
-	Propose  bool
-	Round    uint64
-	Tip      ExperimentalCheckpoint
-	Root     [32]byte
-	Relay    []byte
+	History        ExperimentalValidatorHistory
+	Proposal       ExperimentalUncommittedV3Proposal
+	Phase          Purpose
+	QC             *ExperimentalPhaseCertificate
+	Advance        bool
+	Timeout        bool
+	ReadTimeout    bool
+	ReadReady      bool
+	CollectTimeout bool
+	Progress       bool
+	Collect        bool
+	Propose        bool
+	Round          uint64
+	Tip            ExperimentalCheckpoint
+	Root           [32]byte
+	Relay          []byte
+	Timeouts       []ExperimentalRoundTimeoutCertificate
+	TimeoutTarget  [32]byte
 }
 
 type testStrictPhaseReceipt struct {
@@ -46,11 +54,13 @@ type testStrictPhaseReceipt struct {
 }
 
 type testStrictProcessResponse struct {
-	Record   []byte
-	Vote     []byte
-	Status   string
-	Phases   *ExperimentalTwoPhaseCommit
-	Receipts []testStrictPhaseReceipt
+	Record    []byte
+	Vote      []byte
+	Status    string
+	Phases    *ExperimentalTwoPhaseCommit
+	Receipts  []testStrictPhaseReceipt
+	TimeoutQC *ExperimentalRoundTimeoutCertificate
+	Prefix    []ExperimentalRoundTimeoutCertificate
 }
 
 type testStrictProcessReady struct {
@@ -90,23 +100,40 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	node := startTestHybridQuorumFloor(t, ctx, key, r, init.History, false)
+	// All signing paths in this child require certified round admission.
+	node.runtime, err = OpenExperimentalRoundCertifiedValidatorRuntime(ctx, node.runtime.dir, key, r, node.store)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if peer.configure(init) != nil {
 		t.Fatal("peer pins")
 	}
+	var operation sync.Mutex
+	timers := newTestStrictTimeoutTimers()
 	execute := func(req testStrictProcessRequest) testStrictProcessResponse {
+		operation.Lock()
+		defer operation.Unlock()
 		var rec ExperimentalAnchoredValidatorRecord
 		var vote Evidence
 		var err error
-		if req.Propose {
+		if req.Timeout {
+			if req.Propose || req.Advance || req.Collect || req.QC != nil || req.Phase != 0 || len(req.Relay) != 0 ||
+				len(req.Proposal.Proposal.Signature) != 0 || req.Proposal.Header != (ExperimentalBlockHeader{}) ||
+				len(req.Proposal.Transfers) != 0 || req.Proposal.Transition != nil {
+				err = ErrExperimentalVoteAdmission
+			} else {
+				rec, vote, err = node.runtime.TimeoutRoundAdmitted(ctx, req.History, req.Round, ExperimentalAnchoredOrdinary, req.Timeouts)
+			}
+		} else if req.Propose {
 			if req.Advance || req.QC != nil || req.Phase != 0 {
 				err = ErrExperimentalVoteAdmission
 			} else {
-				rec, vote, err = node.runtime.ProposeAdmitted(ctx, req.History, req.Proposal, req.Round, ExperimentalAnchoredOrdinary)
+				rec, vote, err = node.runtime.ProposeRoundAdmitted(ctx, req.History, req.Proposal, req.Round, ExperimentalAnchoredOrdinary, req.Timeouts)
 			}
 		} else if req.Advance {
 			rec, err = node.runtime.Advance(ctx, req.History, req.Tip, req.Root, ExperimentalAnchoredOrdinary)
 		} else {
-			rec, vote, err = node.runtime.VoteAdmitted(ctx, req.History, req.Proposal, req.Phase, req.QC, ExperimentalAnchoredOrdinary)
+			rec, vote, err = node.runtime.VoteRoundAdmitted(ctx, req.History, req.Proposal, req.Phase, req.QC, ExperimentalAnchoredOrdinary, req.Timeouts)
 		}
 		resp := testStrictProcessResponse{Status: "ok"}
 		switch err {
@@ -115,6 +142,8 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 		case nil:
 			if req.Propose {
 				resp.Status = "proposal"
+			} else if req.Timeout {
+				resp.Status = "timeout"
 			}
 			if verifyAnchoredFloor(ctx, node.store, rec) != nil || verifyAnchoredFloor(ctx, node.disk, rec) != nil {
 				t.Fatal("missing durable exact readback")
@@ -137,7 +166,7 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		peer.serve(ctx, execute)
+		peer.serve(ctx, execute, timers)
 	}()
 	defer func() {
 		cancel()
@@ -155,12 +184,28 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 			t.Fatal(err)
 		}
 		var resp testStrictProcessResponse
-		if req.Collect {
-			resp = peer.collectTwoPhases(ctx, init.History.Validators, req, execute)
-		} else if len(req.Relay) != 0 {
+		if len(req.Relay) != 0 {
 			dst := bytes.Clone(req.Relay)
 			req.Relay = nil
 			resp = peer.send(ctx, dst, req)
+		} else if req.Progress {
+			resp = peer.progressRounds(ctx, init.History.Validators, node.runtime, timers, req, execute)
+		} else if req.ReadTimeout {
+			resp = timers.read(ctx, req.TimeoutTarget)
+		} else if req.CollectTimeout {
+			current, stopped := node.runtime.Snapshot()
+			resp = testStrictProcessResponse{Status: "timeout-collection-failed"}
+			if !stopped {
+				resp = peer.collectTimeout(ctx, init.History.Validators, current, req.Round, timers)
+			}
+		} else if req.Timeout {
+			current, stopped := node.runtime.Snapshot()
+			resp = testStrictProcessResponse{Status: "rejected"}
+			if !stopped && timers.arm(ctx, current, req, execute) {
+				resp.Status = "armed"
+			}
+		} else if req.Collect {
+			resp = peer.collectTwoPhases(ctx, init.History.Validators, req, execute)
 		} else {
 			resp = execute(req)
 		}
@@ -269,6 +314,21 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		t.Fatal(err)
 	}
 	h := ExperimentalValidatorHistory{Genesis: g.cert, Council: g.council, Validators: roster, Accounts: f.accounts}
+	// In the one-outage scenario, deliberately kill the scheduled
+	// H1 round-two proposer. Peer ordering is not roster ordering.
+	// No child receives the fault choice or a destination round.
+	if dead == 1 {
+		missing, err := ExperimentalScheduledProposer(g.network, 0, 1, 2, parent.ActiveRosterRoot, roster)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, n := range nodes {
+			if bytes.Equal(n.ready.Key, missing) {
+				nodes[i], nodes[3] = nodes[3], nodes[i]
+				break
+			}
+		}
+	}
 	peers := make([]testStrictProcessReady, 0, len(nodes))
 	for _, n := range nodes {
 		peers = append(peers, n.ready)
@@ -334,7 +394,7 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 			req.Relay = nodes[i].ready.Key
 		}
 		resp := exchange(source, req, status)
-		if status != "ok" && status != "proposal" {
+		if status != "ok" && status != "proposal" && status != "timeout" {
 			if len(resp.Record) != 0 || len(resp.Vote) != 0 {
 				t.Fatal("refusal returned evidence")
 			}
@@ -350,6 +410,8 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 	}
 	accounts := f.accounts
 	var proposalCount [4]uint64
+	var timeoutCount [4]uint64
+	var certifiedTimeouts int
 	for height := uint64(1); height <= 2; height++ {
 		tx, err := SignExperimentalTransfer(f.walletKeys[0], g.network, 0, height, height, 1, f.walletKeys[1].PublicKey().Bytes())
 		if err != nil {
@@ -370,30 +432,118 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The fixture selects a scheduled live proposer, not a timeout
-		// certificate or autonomous round-change mechanism.
-		round := uint64(2)
+		// All children receive the same start command, with no round
+		// choice, availability set or selected proposer.
+		var round uint64
 		leader := -1
 		var pk []byte
-		for ; round < 256; round++ {
-			pk, err = ExperimentalScheduledProposer(g.network, 0, height, round, parent.ActiveRosterRoot, roster)
-			if err != nil {
-				t.Fatal(err)
+		progress := testStrictProcessRequest{History: h, Progress: true}
+		_ = callFrom(0, 1, progress, "rejected")
+		_ = callFrom(0, 1, testStrictProcessRequest{History: h, Timeout: true}, "rejected")
+		for i := 0; i < live; i++ {
+			if nodes[i].out.Encode(progress) != nil {
+				t.Fatal("start independent round loop")
 			}
-			for i := 0; i < live; i++ {
-				if bytes.Equal(nodes[i].ready.Key, pk) {
-					leader = i
+		}
+		var timeouts []ExperimentalRoundTimeoutCertificate
+		var firstReceipt testStrictPhaseReceipt
+		for i := 0; i < live; i++ {
+			var resp testStrictProcessResponse
+			if err := nodes[i].in.Decode(&resp); err != nil {
+				t.Fatal("independent round loop reply", i, err)
+			}
+			if i == 0 && live > 2 {
+				round = uint64(len(resp.Prefix))
+				if round < testStrictMinProbeRound || round >= MaxExperimentalCertifiedRound ||
+					(dead == 1 && height == 1 && round <= testStrictMinProbeRound) {
+					t.Fatal("invalid independently selected round", round)
+				}
+				pk, err = ExperimentalScheduledProposer(g.network, 0, height, round, parent.ActiveRosterRoot, roster)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for k, n := range nodes[:live] {
+					if bytes.Equal(n.ready.Key, pk) {
+						leader = k
+					}
+				}
+				if leader == -1 {
+					t.Fatal("selected proposer is unavailable")
 				}
 			}
-			if leader >= 0 {
-				break
+			want, count := "rounds-ready", int(round)
+			if live == 2 {
+				want, count = "rounds-insufficient", 1
+			}
+			if resp.Status != want || len(resp.Receipts) != count ||
+				len(resp.Record) != 0 || len(resp.Vote) != 0 || resp.TimeoutQC != nil || resp.Phases != nil {
+				t.Fatal("round loop result", i, resp.Status)
+			}
+			for r, receipt := range resp.Receipts {
+				acceptRecord(i, receipt.Record)
+				vote, err := ParseBinary(receipt.Vote)
+				timeoutTarget, targetErr := ExperimentalRoundTimeoutTarget(parent, root, uint64(r))
+				if err != nil || targetErr != nil || !bytes.Equal(vote.PublicKey, nodes[i].ready.Key) ||
+					vote.Height != height || vote.Round != uint64(r) || vote.Target != timeoutTarget ||
+					vote.VerifyCryptographic(g.network, 0, PurposeRoundTimeout) != nil ||
+					floors[i].RoundFloor != uint64(r+1) || floors[i].Journal.State.HasPrevote ||
+					floors[i].Journal.State.HasPrecommit || floors[i].Journal.State.Locked {
+					t.Fatal("invalid independent timeout receipt", i, r, err)
+				}
+				timeoutCount[i]++
+				if i == 1 && r == 0 {
+					firstReceipt = receipt
+				}
+			}
+			if live == 2 {
+				if len(resp.Prefix) != 0 {
+					t.Fatal("two live voters certified a round")
+				}
+			} else {
+				if len(resp.Prefix) != int(round) {
+					t.Fatal("incomplete independent prefix")
+				}
+				for r, q := range resp.Prefix {
+					if q.Round != uint64(r) || VerifyPinnedExperimentalRoundTimeoutCertificate(q, parent, root, roster) != nil {
+						t.Fatal("invalid independent timeout certificate", i, r)
+					}
+				}
+				if i == leader {
+					timeouts = resp.Prefix
+				}
 			}
 		}
-		if leader == -1 {
-			t.Fatal("no scheduled live proposer in fixture bound")
+		// Cached reads are idempotent and do not cause another signature.
+		timeoutTarget, err := ExperimentalRoundTimeoutTarget(parent, root, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
+		cached := exchange(0, testStrictProcessRequest{ReadTimeout: true, TimeoutTarget: timeoutTarget, Relay: nodes[1].ready.Key}, "timeout")
+		if !bytes.Equal(cached.Record, firstReceipt.Record) || !bytes.Equal(cached.Vote, firstReceipt.Vote) {
+			t.Fatal("cached timeout changed")
+		}
+		_ = exchange(0, testStrictProcessRequest{History: h, Timeout: true}, "rejected")
+		if live == 2 {
+			if len(h.Blocks) != 0 || parent.Height != 0 {
+				t.Fatal("insufficient timeout quorum advanced history")
+			}
+			_ = call(0, testStrictProcessRequest{History: h, Propose: true, Round: 1,
+				Proposal: ExperimentalUncommittedV3Proposal{Header: header, Transfers: transfers}}, "rejected")
+			break
+		}
+		if len(timeouts) != int(round) {
+			t.Fatal("missing scheduled leader prefix")
+		}
+		certifiedTimeouts += len(timeouts)
+		readyTarget, err := ExperimentalRoundTimeoutTarget(parent, root, round)
+		if err != nil {
+			t.Fatal(err)
+		}
+		followerIndex := (leader + 1) % live
+		_ = callFrom(followerIndex, leader, testStrictProcessRequest{ReadReady: true, TimeoutTarget: readyTarget}, "leader-ready")
+		_ = callFrom(leader, followerIndex, testStrictProcessRequest{ReadReady: true, TimeoutTarget: readyTarget}, "leader-not-ready")
 		c := ExperimentalUncommittedV3Proposal{Header: header, Transfers: transfers}
-		req := testStrictProcessRequest{History: h, Proposal: c, Propose: true, Round: round}
+		req := testStrictProcessRequest{History: h, Proposal: c, Propose: true, Round: round, Timeouts: timeouts}
 		refuse := func(i int, r testStrictProcessRequest) {
 			t.Helper()
 			resp := exchange(i, r, "rejected")
@@ -402,6 +552,9 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 			}
 		}
 		refuse((leader+1)%live, req)
+		missing := req
+		missing.Timeouts = nil
+		refuse(leader, missing)
 		broken := req
 		broken.Proposal.Header.StateRoot[0] ^= 1
 		refuse(leader, broken)
@@ -424,12 +577,12 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		// must still succeed, with no extra journal revision.
 		follower := (leader + 1) % live
 		if live >= 3 {
-			_ = callFrom((leader+2)%live, follower, testStrictProcessRequest{History: h, Proposal: c, Phase: PurposePrevote}, "rejected")
+			_ = callFrom((leader+2)%live, follower, testStrictProcessRequest{History: h, Proposal: c, Phase: PurposePrevote, Timeouts: timeouts}, "rejected")
 		}
-		_ = callFrom(leader, follower, testStrictProcessRequest{History: h, Proposal: bad, Phase: PurposePrevote}, "rejected")
+		_ = callFrom(leader, follower, testStrictProcessRequest{History: h, Proposal: bad, Phase: PurposePrevote, Timeouts: timeouts}, "rejected")
 		// One command invokes both phases in the scheduled proposer
 		// process. The parent does not construct either certificate.
-		collect := testStrictProcessRequest{History: h, Proposal: c, Collect: true}
+		collect := testStrictProcessRequest{History: h, Proposal: c, Collect: true, Timeouts: timeouts}
 		if live == 2 {
 			failed := exchange(leader, collect, "collection-failed")
 			if failed.Phases != nil || len(failed.Receipts) != 0 || len(failed.Record) != 0 || len(failed.Vote) != 0 {
@@ -487,11 +640,12 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		}
 		for i := 0; i < live; i++ {
 			resp := call(i, testStrictProcessRequest{History: h, Advance: true, Tip: parent, Root: nextRoot}, "ok")
-			if len(resp.Vote) != 0 || floors[i].Journal.Revision != 1+3*height+proposalCount[i] || floors[i].Journal.State.Height != height+1 {
+			if len(resp.Vote) != 0 || floors[i].Journal.Revision != 1+3*height+proposalCount[i]+timeoutCount[i] ||
+				floors[i].Journal.State.Height != height+1 || floors[i].RoundFloor != 0 {
 				t.Fatal("advance did not preserve journal lineage")
 			}
 		}
-		accounts = nextAccounts
+		accounts, root = nextAccounts, nextRoot
 	}
 	if len(pids) != 9 {
 		t.Fatal("expected coordinator, four validators, four floor services")
@@ -505,13 +659,16 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		}
 	}
 	if dead == 2 {
-		t.Log("ZSA3_TWO_UNAVAILABLE_NO_QUORUM_PASS")
+		t.Log("ZAR3_TWO_UNAVAILABLE_NO_TIMEOUT_QUORUM_PASS")
 	} else if dead == 1 {
-		if parent.Height != 2 {
+		if parent.Height != 2 || certifiedTimeouts < 2 {
 			t.Fatal("surviving quorum did not execute both heights")
 		}
-		t.Log("ZSA3_ONE_UNAVAILABLE_TWO_HEIGHT_QUORUM_PASS")
+		t.Log("ZAR3_ONE_UNAVAILABLE_CERTIFIED_ROUND_TWO_HEIGHT_QUORUM_PASS")
 	} else {
-		t.Log("ZSA3_LEADER_OWNED_TWO_PHASE_CERTIFICATES_H1_H2_PASS")
+		if certifiedTimeouts < 2 {
+			t.Fatal("missing certified round changes")
+		}
+		t.Log("ZAR3_CERTIFIED_LEADER_READINESS_H1_H2_PASS")
 	}
 }

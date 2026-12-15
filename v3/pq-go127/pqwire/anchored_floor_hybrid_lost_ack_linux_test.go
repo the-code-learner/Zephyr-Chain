@@ -65,6 +65,10 @@ func TestV3HybridFloorLostAckChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	journal := NewExperimentalPeerResponderMemoryJournal()
+	if os.Getenv("ZEPHYR_HYBRID_FLOOR_NORMAL") == "1" {
+		// Finite experiment budget for repeated CAS/readback sessions.
+		journal = newExperimentalPeerResponderMemoryJournal(4096)
+	}
 	events := json.NewEncoder(os.Stdout)
 	if events.Encode(testHybridFloorProcessReady{Addr: listener.Addr().String(), Key: server.PublicKey().Bytes(), Cert: cert.Certificate[0], PID: os.Getpid()}) != nil {
 		t.Fatal("readiness")

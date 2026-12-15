@@ -25,13 +25,24 @@ type ExperimentalPeerResponderReservation interface {
 // of one-time reservation; it is deliberately NOT durable or reusable for
 // production peer/server authentication.
 type ExperimentalPeerResponderMemoryJournal struct {
-	mu   sync.Mutex
-	seen map[[32]byte]struct{}
+	mu    sync.Mutex
+	seen  map[[32]byte]struct{}
+	limit int
 }
 
 func NewExperimentalPeerResponderMemoryJournal() *ExperimentalPeerResponderMemoryJournal {
+	return newExperimentalPeerResponderMemoryJournal(MaxExperimentalPeerResponderSeen)
+}
+
+// Internal research-only explicit budget. No eviction or renewal.
+// Keep a hard ceiling even in a larger bounded experiment.
+func newExperimentalPeerResponderMemoryJournal(limit int) *ExperimentalPeerResponderMemoryJournal {
+	if limit < 1 || limit > 4096 {
+		return nil
+	}
 	return &ExperimentalPeerResponderMemoryJournal{
-		seen: make(map[[32]byte]struct{}),
+		seen:  make(map[[32]byte]struct{}),
+		limit: limit,
 	}
 }
 
@@ -50,7 +61,7 @@ func (m *ExperimentalPeerResponderMemoryJournal) ReserveExperimentalPeerRequest(
 	if _, used := m.seen[digest]; used {
 		return false, ErrExperimentalPeerAuth
 	}
-	if len(m.seen) >= MaxExperimentalPeerResponderSeen {
+	if len(m.seen) >= m.limit {
 		return false, ErrExperimentalPeerAuth
 	}
 	m.seen[digest] = struct{}{}
