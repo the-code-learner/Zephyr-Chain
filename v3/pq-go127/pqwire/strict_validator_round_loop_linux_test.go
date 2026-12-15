@@ -85,7 +85,7 @@ func (p *testStrictPeer) progressRounds(ctx context.Context, roster []Validator,
 			if collected.Status != "timeout-insufficient" {
 				break
 			}
-			pause := time.NewTimer(50 * time.Millisecond)
+			pause := time.NewTimer(100 * time.Millisecond)
 			select {
 			case <-collectCtx.Done():
 			case <-pause.C:
@@ -147,7 +147,7 @@ func (p *testStrictPeer) awaitLeaderReady(ctx context.Context, leader []byte, ta
 		if reply.Status != "leader-not-ready" && reply.Status != "transport-failed" {
 			return false
 		}
-		pause := time.NewTimer(50 * time.Millisecond)
+		pause := time.NewTimer(100 * time.Millisecond)
 		select {
 		case <-probe.Done():
 		case <-pause.C:

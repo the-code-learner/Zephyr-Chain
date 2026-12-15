@@ -170,3 +170,30 @@ func TestV3PeerResponderOnceBoundedJournalFailsClosed(t *testing.T) {
 		t.Fatal("overflow changed protected replay state")
 	}
 }
+
+func TestV3PeerResponderExplicitBoundedJournal(t *testing.T) {
+	if newExperimentalPeerResponderMemoryJournal(0) != nil ||
+		newExperimentalPeerResponderMemoryJournal(4097) != nil {
+		t.Fatal("invalid replay journal capacity accepted")
+	}
+	store := newExperimentalPeerResponderMemoryJournal(128)
+	var first [32]byte
+	first[0] = 1
+	for i := 0; i < 128; i++ {
+		var d [32]byte
+		d[0] = byte(i + 1)
+		if ok, err := store.ReserveExperimentalPeerRequest(d); !ok || err != nil {
+			t.Fatal("bounded reservation", i, err)
+		}
+	}
+	var extra [32]byte
+	extra[1] = 1
+	for _, d := range [][32]byte{first, extra} {
+		if ok, err := store.ReserveExperimentalPeerRequest(d); ok || !errors.Is(err, ErrExperimentalPeerAuth) {
+			t.Fatal("replay or exhaustion incorrectly accepted", err)
+		}
+	}
+	if len(store.seen) != 128 {
+		t.Fatal("journal silently evicted a reservation")
+	}
+}

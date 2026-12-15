@@ -43,7 +43,7 @@ func newTestStrictPeer(t *testing.T, voter []byte) (*testStrictPeer, error) {
 	return &testStrictPeer{
 		ready: testStrictProcessReady{Key: bytes.Clone(voter), PID: os.Getpid(), Transport: key.PublicKey().Bytes(),
 			Addr: listener.Addr().String(), Cert: cert.Certificate[0]},
-		key: key, listener: listener, journal: NewExperimentalPeerResponderMemoryJournal(),
+		key: key, listener: listener, journal: newExperimentalPeerResponderMemoryJournal(4096),
 	}, nil
 }
 
