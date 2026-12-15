@@ -67,3 +67,21 @@ test('wrong verifier, malformed configuration and expired database-time claim fa
   assert.equal(raw.prepare('SELECT record_hex FROM zephyr_v3_compact_wallet_floor').get().record_hex,oldHex);
   raw.close();
 });
+
+test('native Go certified H2 to H3 receipt interoperates with WebCrypto and SQLite',{skip:!process.env.ZEPHYR_COMPACT_WALLET_GO_INTEROP_FILE},async()=>{
+  const fixture=JSON.parse(readFileSync(process.env.ZEPHYR_COMPACT_WALLET_GO_INTEROP_FILE,'utf8'));
+  const r=fixture.receipt,a=await parseCompactWalletRecord(r.oldHex),b=await parseCompactWalletRecord(r.nextHex);
+  assert.ok(a&&b);assert.equal(a.height,2);assert.equal(b.height,3);
+  assert.equal(b.previous,a.digest);
+  const {raw,db}=database();
+  raw.prepare('INSERT INTO zephyr_v3_compact_wallet_floor VALUES(?,?,?,?,?)').run(a.identity,a.raw,a.revision,a.height,a.digest);
+  const gate=await createResearchOnlyCompactWalletCAS({db,expectedOldHex:a.raw,expectedNextHex:b.raw,verifierSHA256:fixture.verifierSHA256});
+  assert.equal((await gate({...r,expiresUnix:r.expiresUnix-1})).accepted,false);
+  const wins=await Promise.all(Array.from({length:8},()=>gate(r)));
+  assert.equal(wins.filter(x=>x.accepted).length,1);
+  assert.equal(wins.find(x=>x.accepted).recordHex,b.raw);
+  assert.equal((await gate(r)).accepted,false);
+  assert.equal(raw.prepare('SELECT record_hex FROM zephyr_v3_compact_wallet_floor').get().record_hex,b.raw);
+  raw.close();
+  console.log('ORIGINAL_GO_CERTIFIED_COMPACT_WALLET_NATIVE_CAS_PASS');
+});

@@ -3,11 +3,16 @@
 package pqwire
 
 import (
+	"crypto/mldsa"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestV3OnlyCompactWalletStoreRestartChild(t *testing.T) {
@@ -98,6 +103,47 @@ func TestV3OnlyCompactWalletStoreConcurrentCASAndRestore(t *testing.T) {
 	floor, err := NewExperimentalCompactWalletRecord(f.genesis.pin, key, old, link.PreviousCommitment)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Native Go receipt is created only after complete certified compact
+	// continuity and account verification. The optional public test fixture
+	// is consumed by the separate native WebCrypto/SQLite workflow step.
+	verifier, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifierPin := sha256.Sum256(verifier.PublicKey().Bytes())
+	now := uint64(time.Now().Unix())
+	sign := func(pin [32]byte, p ExperimentalCompactAccountProof) (ExperimentalCompactWalletCASReceipt, error) {
+		return SignPinnedExperimentalCompactWalletCASReceipt(
+			verifier, pin, now, now+240, floor, link.NextCommitment, f.genesis.pin, f.genesis.council, key,
+			old, next, oldCert, nextCert, link, p,
+		)
+	}
+	receipt, err := sign(verifierPin, path)
+	if err != nil || receipt.OldHex != hex.EncodeToString(compactWalletRecordBytes(floor)) {
+		t.Fatal("valid certified transition did not produce remote receipt")
+	}
+	nextRecord, err := nextCompactWalletRecord(floor, next, link.NextCommitment)
+	if err != nil || receipt.NextHex != hex.EncodeToString(compactWalletRecordBytes(nextRecord)) {
+		t.Fatal("remote receipt does not bind exact next record")
+	}
+	badRemotePath := path
+	badRemotePath.Nonce++
+	if r, err := sign(verifierPin, badRemotePath); err == nil || r != (ExperimentalCompactWalletCASReceipt{}) {
+		t.Fatal("invalid proof yielded remote authorization")
+	}
+	if r, err := sign([32]byte{1}, path); err == nil || r != (ExperimentalCompactWalletCASReceipt{}) {
+		t.Fatal("foreign verifier pin accepted")
+	}
+	if name := os.Getenv("ZEPHYR_COMPACT_WALLET_GO_INTEROP_FILE"); name != "" {
+		publicFixture := struct {
+			Receipt ExperimentalCompactWalletCASReceipt `json:"receipt"`
+			Pin     string                              `json:"verifierSHA256"`
+		}{receipt, hex.EncodeToString(verifierPin[:])}
+		raw, err := json.Marshal(publicFixture)
+		if err != nil || os.WriteFile(name, raw, 0o600) != nil {
+			t.Fatal("cannot export disposable public interop fixture")
+		}
 	}
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
