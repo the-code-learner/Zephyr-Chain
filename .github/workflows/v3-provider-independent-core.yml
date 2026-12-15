@@ -1,0 +1,60 @@
+name: V3 provider-independent core offline gate
+on:
+  pull_request:
+    paths:
+      - 'v3/pq-go127/**'
+      - 'ci/v3-provider-independent-deps.py'
+      - '.github/workflows/v3-provider-independent-core.yml'
+      - 'docs/v3-provider-independence.md'
+  push:
+    branches: [main]
+    paths:
+      - 'v3/pq-go127/**'
+      - 'ci/v3-provider-independent-deps.py'
+      - '.github/workflows/v3-provider-independent-core.yml'
+      - 'docs/v3-provider-independence.md'
+permissions:
+  contents: read
+jobs:
+  portable-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Run actual portable V3 packages in an isolated offline Linux network namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          ns="zephyr-portable-$$"
+          sudo ip netns add "$ns"
+          trap 'sudo ip netns del "$ns"' EXIT
+          sudo ip -n "$ns" link set lo up
+          # Refuse any additional interface or route, not merely a missing
+          # HTTP token. No host network changes outside this fresh namespace.
+          sudo ip -n "$ns" -j link show | python3 -c 'import json,sys; assert [x["ifname"] for x in json.load(sys.stdin)] == ["lo"]'
+          sudo ip -n "$ns" -j route show | python3 -c 'import json,sys; assert json.load(sys.stdin) == []'
+          sudo ip -n "$ns" -6 -j route show | python3 -c 'import json,sys; assert all(x.get("dev") == "lo" for x in json.load(sys.stdin))'
+          work="$RUNNER_TEMP/zephyr-portable-offline"
+          mkdir -p "$work/cache" "$work/modules" "$work/home"
+          go_bin="$(dirname "$(command -v go)")"
+          user="$(id -un)"
+          sudo ip netns exec "$ns" runuser -u "$user" -- env -i \
+            HOME="$work/home" PATH="$go_bin:/usr/bin:/bin" \
+            GOCACHE="$work/cache" GOMODCACHE="$work/modules" \
+            GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off \
+            GOENV=off GOTELEMETRY=off CGO_ENABLED=0 \
+            ZEPHYR_REPO="$GITHUB_WORKSPACE" bash --noprofile --norc -euo pipefail -c '
+              cd "$ZEPHYR_REPO/v3/pq-go127"
+              python3 ../../ci/v3-provider-independent-deps.py --selftest
+              go list -mod=readonly -deps -json ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer | python3 ../../ci/v3-provider-independent-deps.py
+              go build -mod=readonly ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer
+              go test -mod=readonly -count=1 -timeout=5m ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer
+              python3 ../../ci/v3-provider-independent-deps.py --cache "$GOMODCACHE"
+              echo V3_PROVIDER_INDEPENDENT_OFFLINE_LAB_PASS
+            '
