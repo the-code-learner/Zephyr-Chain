@@ -94,7 +94,7 @@ func TestV3HybridFloorLostAckChild(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if raw[4] == 2 {
+			if raw[4] == 2 && os.Getenv("ZEPHYR_HYBRID_FLOOR_NORMAL") != "1" {
 				if events.Encode("CAS_DURABLE_BEFORE_ACK") != nil {
 					t.Fatal("fault readiness")
 				}
@@ -160,7 +160,7 @@ func TestV3HybridFloorProcessDeathBeforeAck(t *testing.T) {
 		t.Helper()
 		child = exec.CommandContext(ctx, os.Args[0], "-test.run=^TestV3HybridFloorLostAckChild$")
 		child.Env = append(os.Environ(), "ZEPHYR_HYBRID_FLOOR_DIR="+floorDir, "ZEPHYR_HYBRID_FLOOR_PIN="+pinPath,
-			"ZEPHYR_HYBRID_FLOOR_CLIENT="+base64.StdEncoding.EncodeToString(client.PublicKey().Bytes()))
+			"ZEPHYR_HYBRID_FLOOR_CLIENT="+base64.StdEncoding.EncodeToString(client.PublicKey().Bytes()), "ZEPHYR_HYBRID_FLOOR_NORMAL=0")
 		out, err := child.StdoutPipe()
 		if err != nil {
 			child = nil
