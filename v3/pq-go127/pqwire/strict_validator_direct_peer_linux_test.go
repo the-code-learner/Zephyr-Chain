@@ -143,6 +143,7 @@ func testStrictPeerWrite(c *tls.Conn, src any) error {
 func (p *testStrictPeer) serve(ctx context.Context, execute func(testStrictProcessRequest) testStrictProcessResponse, timers *testStrictTimeoutTimers) {
 	// Sequential, bounded single-connection test service. No general
 	// concurrent or hostile-network resource management is asserted.
+	missedFinal := false
 	for {
 		raw, err := p.listener.Accept()
 		if err != nil {
@@ -209,7 +210,8 @@ func (p *testStrictPeer) serve(ctx context.Context, execute func(testStrictProce
 					// Lab fault: discard H2 delivery before mutation
 					// at the first installed peer other than the proposer.
 					// Its existing precommit lock remains intact.
-					if req.Tip.Height == 2 && p.missFinalDelivery(from.Key) {
+					if req.Tip.Height == 2 && !missedFinal && p.missFinalDelivery(from.Key) {
+						missedFinal = true
 						return
 					}
 					reply := execute(req)
