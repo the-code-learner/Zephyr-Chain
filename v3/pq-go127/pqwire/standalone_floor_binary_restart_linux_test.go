@@ -24,6 +24,23 @@ import (
 // Exercise the actual standalone binary, not a duplicate test handler.
 // All identities and certificates are disposable lab fixtures.
 func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
+	testV3StandaloneFloorBinaries(t, "", "127.0.0.1:0")
+}
+
+func TestV3StandaloneFloorRoutedNetwork(t *testing.T) {
+	wrapper := os.Getenv("ZEPHYR_RESEARCH_FLOOR_WRAPPER")
+	listen := os.Getenv("ZEPHYR_RESEARCH_FLOOR_LISTEN")
+	if wrapper == "" && listen == "" {
+		t.Skip("explicit isolated routed network fixture required")
+	}
+	if wrapper == "" || listen != "192.0.2.2:19473" {
+		t.Fatal("incomplete routed network fixture")
+	}
+	testV3StandaloneFloorBinaries(t, wrapper, listen)
+}
+
+func testV3StandaloneFloorBinaries(t *testing.T, wrapper, listen string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	f := testV3OnlyChain(t)
@@ -167,6 +184,10 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 	launch := func(addr string) string {
 		t.Helper()
 		child = command("-listen", addr)
+		if wrapper != "" {
+			floorArgs := append(append([]string{binary}, args...), "-listen", addr)
+			child = exec.CommandContext(ctx, wrapper, floorArgs...)
+		}
 		out, err := child.StdoutPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -181,7 +202,10 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 		}
 		return strings.TrimSpace(strings.TrimPrefix(line, "ZEPHYR_RESEARCH_FLOOR_READY "))
 	}
-	addr := launch("127.0.0.1:0")
+	addr := launch(listen)
+	if wrapper != "" && addr != listen {
+		t.Fatal("routed endpoint was not the pinned address")
+	}
 	pid := child.Process.Pid
 	newClient := func(key *mldsa.PrivateKey) *ExperimentalHybridAnchoredFloorStore {
 		t.Helper()
@@ -276,6 +300,15 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 	if next.Journal.Revision != 2 || vote.VerifyCryptographic(g.network, 0, PurposePrevote) != nil ||
 		verifyAnchoredFloor(ctx, local, next) != nil {
 		t.Fatal("binary-backed vote", err)
+	}
+
+	if wrapper != "" {
+		// The separate CI namespace owns the floor endpoint. Its
+		// workflow tears down all processes in that namespace.
+		// This path tests actual non-loopback TLS/CAS, not a second
+		// VM or restart of the namespace wrapper.
+		t.Log("ZFR3_TWO_NETWORK_NAMESPACES_ROUTED_CERTIFIED_PREVOTE_PASS")
+		return
 	}
 
 	// Capture one authentic signed challenge whose reservation is
