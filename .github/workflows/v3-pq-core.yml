@@ -71,6 +71,9 @@ jobs:
         run: go build ./cmd/zephyr-v3-verify
       - name: V3-only CLI independently pinned real ML-DSA council and V2 downgrade refusal
         run: go test -race -count=2 ./cmd/zephyr-v3-verify -run '^TestV3ReadOnlyCLI' -timeout=4m
+      - name: V3 verified transfer receipt and absence across authenticated roster handover
+        working-directory: v3/pq-go127
+        run: go test -race -count=1 -run '^TestV3OnlyWalletReceipt|^TestV3ReadOnlyCLIWalletTransferReceipt$' ./pqwire ./cmd/zephyr-v3-verify -timeout=3m
       - name: V3 wallet readback of independently pinned executed H1-H2 (no live balance or signing)
         run: go test -race -count=2 ./cmd/zephyr-v3-verify -run '^TestV3ReadOnlyCLIWallet' -timeout=4m
       - name: V3 read-only genesis-pinned real ZEV3 witness and anti-slashing regression
