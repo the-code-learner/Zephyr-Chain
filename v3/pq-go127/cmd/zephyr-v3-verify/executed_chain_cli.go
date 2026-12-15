@@ -1,11 +1,14 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 
 	"github.com/zephyr-chain/zephyr-chain/v3/pq-go127/pqwire"
 )
@@ -29,6 +32,15 @@ type executedBlocksDocument struct {
 	Blocks []pqwire.ExperimentalV3OnlyProposedBlock `json:"blocks"`
 }
 
+// Decimal strings preserve all uint64 values in browser/JS wallet clients.
+// A missing account has no balance or nonce fields, not an implied zero.
+type verifiedAccountDocument struct {
+	PublicKeySHA256 string `json:"public_key_sha256"`
+	Exists          bool   `json:"exists"`
+	Balance         string `json:"balance_atomic_units,omitempty"`
+	Nonce           string `json:"nonce,omitempty"`
+}
+
 // These flags certify only read-only verification against operator-supplied
 // trust pins. A PRECOMMIT QC without a live, safely locked BFT runtime is
 // NOT real network finality, and neither pin file authenticates itself.
@@ -47,6 +59,8 @@ type executedChainSuccessDocument struct {
 	ExecutedBFTFinalityVerified        bool   `json:"executed_bft_finality_verified"`
 	IndependentOperatorCustodyVerified bool   `json:"independent_operator_custody_verified"`
 	ProductionPostQuantumHTTPSVerified bool   `json:"production_post_quantum_https_verified"`
+
+	VerifiedAccount *verifiedAccountDocument `json:"verified_account,omitempty"`
 }
 
 // This command cannot create transactions, keys, validators, ledger state,
@@ -62,6 +76,7 @@ func runExecutedChain(
 	genesisRoster []pqwire.Validator,
 	genesisAccounts []pqwire.ExperimentalAccount,
 	genesisReport successDocument,
+	accountKeyB64 string,
 ) int {
 	refuse := func(reason string) int {
 		fmt.Fprintln(stderr, "refused: "+reason)
@@ -111,7 +126,26 @@ func runExecutedChain(
 		Network: network, Height: tip.Height, BlockHash: blockHash,
 		ActiveEpoch: tip.ActiveEpoch, ActiveRosterRoot: rosterRoot,
 	}
-	if err := pqwire.VerifyPinnedExperimentalV3OnlyChain(
+	var account *verifiedAccountDocument
+	if accountKeyB64 != "" {
+		key, err := decodePublicKey(accountKeyB64)
+		if err != nil || base64.StdEncoding.EncodeToString(key) != accountKeyB64 {
+			return refuse("noncanonical ML-DSA-65 account key")
+		}
+		verified, err := pqwire.VerifyPinnedExperimentalV3OnlyAccount(
+			genesisCert, genesisPin, council, genesisRoster, genesisAccounts,
+			proof.Blocks, expectedTip, stateRoot, key,
+		)
+		if err != nil {
+			return refuse("account key or complete independently pinned executed proof mismatch")
+		}
+		digest := sha256.Sum256(key)
+		account = &verifiedAccountDocument{PublicKeySHA256: hex.EncodeToString(digest[:]), Exists: verified.Exists}
+		if verified.Exists {
+			account.Balance = strconv.FormatUint(verified.Balance, 10)
+			account.Nonce = strconv.FormatUint(verified.Nonce, 10)
+		}
+	} else if err := pqwire.VerifyPinnedExperimentalV3OnlyChain(
 		genesisCert, genesisPin, council, genesisRoster, genesisAccounts,
 		proof.Blocks, expectedTip, stateRoot,
 	); err != nil {
@@ -135,6 +169,7 @@ func runExecutedChain(
 		IndependentOperatorCustodyVerified: false,
 		ProductionPostQuantumHTTPSVerified: false,
 	}
+	report.VerifiedAccount = account
 	report.Protocol = "zephyr/v3/ML-DSA-65/experimental/verify-executed-chain-only"
 	report.MainnetAuthorized = false
 	encoder := json.NewEncoder(out)
