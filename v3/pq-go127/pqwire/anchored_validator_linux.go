@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync/atomic"
 	"syscall"
 )
@@ -467,17 +468,17 @@ func (v *ExperimentalAnchoredValidator) SignHandoverPrecommit(ctx context.Contex
 // genuine QCs. New parent and reset per-height state commit together.
 // No terminal handover or live BFT unlock is implemented.
 func (v *ExperimentalAnchoredValidator) Advance(ctx context.Context, h ExperimentalValidatorHistory, tip ExperimentalCheckpoint, root [32]byte) (ExperimentalAnchoredValidatorRecord, error) {
-	return v.advance(ctx, h, tip, root, false)
+	return v.advance(ctx, h, tip, root, false, false)
 }
 
 // CompleteActivation advances only once the strict full history,
 // INCLUDING the new committee's actual first two-phase quorum, passes.
 // The pending mode applies solely to the previous parent prefix.
 func (v *ExperimentalAnchoredValidator) CompleteActivation(ctx context.Context, h ExperimentalValidatorHistory, tip ExperimentalCheckpoint, root [32]byte) (ExperimentalAnchoredValidatorRecord, error) {
-	return v.advance(ctx, h, tip, root, true)
+	return v.advance(ctx, h, tip, root, true, false)
 }
 
-func (v *ExperimentalAnchoredValidator) advance(ctx context.Context, h ExperimentalValidatorHistory, tip ExperimentalCheckpoint, root [32]byte, pending bool) (ExperimentalAnchoredValidatorRecord, error) {
+func (v *ExperimentalAnchoredValidator) advance(ctx context.Context, h ExperimentalValidatorHistory, tip ExperimentalCheckpoint, root [32]byte, pending, catchup bool) (ExperimentalAnchoredValidatorRecord, error) {
 	fail := func() (ExperimentalAnchoredValidatorRecord, error) {
 		return ExperimentalAnchoredValidatorRecord{}, ErrExperimentalFencing
 	}
@@ -493,23 +494,53 @@ func (v *ExperimentalAnchoredValidator) advance(ctx context.Context, h Experimen
 		}
 		j := r.Journal
 		s := j.State
-		if j.Revision == math.MaxUint64 || s.Height == math.MaxUint64 || !s.Locked || !s.HasPrecommit ||
+		if j.Revision == math.MaxUint64 || s.Height == math.MaxUint64 ||
 			tip.Height != s.Height || tip.Height != uint64(len(h.Blocks)) || tip.Network != s.Network ||
-			tip.ActiveEpoch != s.Epoch || tip.ActiveRosterRoot != r.Parent.ActiveRosterRoot ||
-			tip.BlockHash != s.LockedTarget || tip.BlockHash != s.LastPrecommitTarget {
+			tip.ActiveEpoch != s.Epoch || tip.ActiveRosterRoot != r.Parent.ActiveRosterRoot {
 			return ErrExperimentalFencing
 		}
 		last := h.Blocks[len(h.Blocks)-1]
-		if last.Executed.Transition != nil || last.Executed.Phases.PrecommitQC.Round < s.LastPrecommitRound {
+		if catchup {
+			// A separate ordinary-only path for an observer that has
+			// NEVER reserved any signing intent at this exact height.
+			// In particular, a proposer reservation is not pristine.
+			pristine, err := NewExperimentalConservativeLock(s.Network, s.Epoch, s.Height)
+			if pending || v.floor == nil || err != nil || s != pristine {
+				return ErrExperimentalFencing
+			}
+		} else if !s.Locked || !s.HasPrecommit || tip.BlockHash != s.LockedTarget ||
+			tip.BlockHash != s.LastPrecommitTarget || last.Executed.Phases.PrecommitQC.Round < s.LastPrecommitRound {
+			return ErrExperimentalFencing
+		}
+		if last.Executed.Transition != nil {
 			return ErrExperimentalFencing
 		}
 		a := ExperimentalLocalValidatorProposalAnchor{JournalDigest: j.Digest, GenesisPin: r.GenesisPin, Parent: r.Parent, ParentStateRoot: r.ParentRoot}
 		c := ExperimentalUncommittedV3Proposal{Header: last.Executed.Header, Transfers: last.Executed.Transfers, Proposal: last.Proposal}
-		target, _, err := verifyLocalValidatorProposalWithActivation(j, a, h.Genesis, h.Council, h.Validators, h.Accounts, h.Blocks[:len(h.Blocks)-1], c, pending)
+		target, roster, err := verifyLocalValidatorProposalWithActivation(j, a, h.Genesis, h.Council, h.Validators, h.Accounts, h.Blocks[:len(h.Blocks)-1], c, pending)
 		if err != nil || target != tip.BlockHash || VerifyPinnedExperimentalV3OnlyChain(
 			h.Genesis, r.GenesisPin, h.Council, h.Validators, h.Accounts, h.Blocks, tip, root,
 		) != nil {
 			return ErrExperimentalFencing
+		}
+		if catchup {
+			// A genuine signature by this supposedly pristine key is
+			// positive evidence of inconsistent custody. Refuse even
+			// when the rest of the certificate is fully valid.
+			if bytes.Equal(last.Proposal.PublicKey, j.ValidatorPublicKey) {
+				return ErrExperimentalFencing
+			}
+			ordered := append([]Validator(nil), roster...)
+			sort.Slice(ordered, func(i, k int) bool {
+				return bytes.Compare(ordered[i].PublicKey, ordered[k].PublicKey) < 0
+			})
+			for _, qc := range []ExperimentalPhaseCertificate{last.Executed.Phases.PrevoteQC, last.Executed.Phases.PrecommitQC} {
+				for _, signer := range qc.Signers {
+					if int(signer.Index) >= len(ordered) || bytes.Equal(ordered[signer.Index].PublicKey, j.ValidatorPublicKey) {
+						return ErrExperimentalFencing
+					}
+				}
+			}
 		}
 		state, err := NewExperimentalConservativeLock(s.Network, s.Epoch, s.Height+1)
 		if err != nil {

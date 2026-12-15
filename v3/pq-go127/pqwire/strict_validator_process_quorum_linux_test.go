@@ -212,6 +212,21 @@ func startTestStrictProcess(t *testing.T, ctx context.Context) *testStrictProces
 }
 
 func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
+	for _, scenario := range []struct {
+		name string
+		dead int
+	}{
+		{"all-online", 0},
+		{"one-validator-SIGKILL", 1},
+		{"two-validators-SIGKILL", 2},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			testStrictProcessQuorumScenario(t, scenario.dead)
+		})
+	}
+}
+
+func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	f := testV3OnlyChain(t)
@@ -267,6 +282,25 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 			t.Fatal("distinct floor PID", err)
 		}
 		pids[pid] = true
+	}
+	// The initial roster and public pins stay unchanged. Kill complete
+	// process groups after bootstrap; their TCP endpoints really vanish.
+	live := len(nodes) - dead
+	for i := live; i < len(nodes); i++ {
+		n := nodes[i]
+		if err := syscall.Kill(-n.cmd.Process.Pid, syscall.SIGKILL); err != nil {
+			t.Fatal("fault injection", err)
+		}
+		_ = n.stdin.Close()
+		err := n.cmd.Wait()
+		exit, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatal("expected SIGKILL", err)
+		}
+		status, ok := exit.Sys().(syscall.WaitStatus)
+		if !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
+			t.Fatal("unexpected exit status", status)
+		}
 	}
 	var floors [4]ExperimentalAnchoredValidatorRecord
 	exchange := func(i int, req testStrictProcessRequest, status string) testStrictProcessResponse {
@@ -336,19 +370,27 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The fixture selects a scheduled live proposer, not a timeout
+		// certificate or autonomous round-change mechanism.
 		round := uint64(2)
-		pk, err := ExperimentalScheduledProposer(g.network, 0, height, round, parent.ActiveRosterRoot, roster)
-		if err != nil {
-			t.Fatal(err)
-		}
 		leader := -1
-		for i, n := range nodes {
-			if bytes.Equal(n.ready.Key, pk) {
-				leader = i
+		var pk []byte
+		for ; round < 256; round++ {
+			pk, err = ExperimentalScheduledProposer(g.network, 0, height, round, parent.ActiveRosterRoot, roster)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < live; i++ {
+				if bytes.Equal(nodes[i].ready.Key, pk) {
+					leader = i
+				}
+			}
+			if leader >= 0 {
+				break
 			}
 		}
 		if leader == -1 {
-			t.Fatal("scheduled child absent")
+			t.Fatal("no scheduled live proposer in fixture bound")
 		}
 		c := ExperimentalUncommittedV3Proposal{Header: header, Transfers: transfers}
 		req := testStrictProcessRequest{History: h, Proposal: c, Propose: true, Round: round}
@@ -359,7 +401,7 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 				t.Fatal("rejected proposer released evidence")
 			}
 		}
-		refuse((leader+1)%len(nodes), req)
+		refuse((leader+1)%live, req)
 		broken := req
 		broken.Proposal.Header.StateRoot[0] ^= 1
 		refuse(leader, broken)
@@ -380,13 +422,26 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		// Wrong transport-authenticated sender and corrupt leader proposal
 		// cannot reach the durable vote path. A subsequent valid request
 		// must still succeed, with no extra journal revision.
-		follower := (leader + 1) % len(nodes)
-		_ = callFrom((leader+2)%len(nodes), follower, testStrictProcessRequest{History: h, Proposal: c, Phase: PurposePrevote}, "rejected")
+		follower := (leader + 1) % live
+		if live >= 3 {
+			_ = callFrom((leader+2)%live, follower, testStrictProcessRequest{History: h, Proposal: c, Phase: PurposePrevote}, "rejected")
+		}
 		_ = callFrom(leader, follower, testStrictProcessRequest{History: h, Proposal: bad, Phase: PurposePrevote}, "rejected")
 		// One command invokes both phases in the scheduled proposer
 		// process. The parent does not construct either certificate.
-		collected := exchange(leader, testStrictProcessRequest{History: h, Proposal: c, Collect: true}, "certified")
-		if collected.Phases == nil || len(collected.Receipts) != 2*len(nodes) ||
+		collect := testStrictProcessRequest{History: h, Proposal: c, Collect: true}
+		if live == 2 {
+			failed := exchange(leader, collect, "collection-failed")
+			if failed.Phases != nil || len(failed.Receipts) != 0 || len(failed.Record) != 0 || len(failed.Vote) != 0 {
+				t.Fatal("insufficient quorum returned certification")
+			}
+			if len(h.Blocks) != 0 || parent.Height != 0 {
+				t.Fatal("insufficient quorum advanced history")
+			}
+			break
+		}
+		collected := exchange(leader, collect, "certified")
+		if collected.Phases == nil || len(collected.Receipts) != 2*live ||
 			len(collected.Record) != 0 || len(collected.Vote) != 0 ||
 			VerifyPinnedExperimentalTwoPhaseCommit(*collected.Phases, header, header.RosterRoot, roster) != nil {
 			t.Fatal("leader returned invalid two-phase proof")
@@ -401,8 +456,8 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 			if cert.Round != round || len(cert.Signers) != 3 {
 				t.Fatal("incorrect leader quorum")
 			}
-			for i := range nodes {
-				receipt := collected.Receipts[phaseIndex*len(nodes)+i]
+			for i := 0; i < live; i++ {
+				receipt := collected.Receipts[phaseIndex*live+i]
 				acceptRecord(i, receipt.Record)
 				vote, err := ParseBinary(receipt.Vote)
 				if err != nil || !bytes.Equal(vote.PublicKey, nodes[i].ready.Key) ||
@@ -416,7 +471,7 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 						included = bytes.Equal(signer.Signature, vote.Signature)
 					}
 				}
-				if included != (i != int(height)%len(nodes)) {
+				if included != (dead != 0 || i != int(height)%len(nodes)) {
 					t.Fatal("leader QC did not use expected actual receipt subset")
 				}
 			}
@@ -430,7 +485,7 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		if VerifyPinnedExperimentalV3OnlyChain(g.cert, g.pin, g.council, roster, f.accounts, h.Blocks, parent, nextRoot) != nil {
 			t.Fatal("executed proof from independent process votes")
 		}
-		for i := range nodes {
+		for i := 0; i < live; i++ {
 			resp := call(i, testStrictProcessRequest{History: h, Advance: true, Tip: parent, Root: nextRoot}, "ok")
 			if len(resp.Vote) != 0 || floors[i].Journal.Revision != 1+3*height+proposalCount[i] || floors[i].Journal.State.Height != height+1 {
 				t.Fatal("advance did not preserve journal lineage")
@@ -441,7 +496,7 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 	if len(pids) != 9 {
 		t.Fatal("expected coordinator, four validators, four floor services")
 	}
-	for _, n := range nodes {
+	for _, n := range nodes[:live] {
 		if n.stdin.Close() != nil {
 			t.Fatal("close request stream")
 		}
@@ -449,5 +504,14 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 			t.Fatal("validator process cleanup", err)
 		}
 	}
-	t.Log("ZSA3_LEADER_OWNED_TWO_PHASE_CERTIFICATES_H1_H2_PASS")
+	if dead == 2 {
+		t.Log("ZSA3_TWO_UNAVAILABLE_NO_QUORUM_PASS")
+	} else if dead == 1 {
+		if parent.Height != 2 {
+			t.Fatal("surviving quorum did not execute both heights")
+		}
+		t.Log("ZSA3_ONE_UNAVAILABLE_TWO_HEIGHT_QUORUM_PASS")
+	} else {
+		t.Log("ZSA3_LEADER_OWNED_TWO_PHASE_CERTIFICATES_H1_H2_PASS")
+	}
 }
