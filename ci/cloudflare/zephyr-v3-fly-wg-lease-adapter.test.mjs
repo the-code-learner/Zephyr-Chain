@@ -5,7 +5,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {exactPrivate6PNPlan} from './zephyr-v3-fly-6pn-private-contract.mjs';
+import {exactPrivate6PNPlan,FIXED_6PN_PEER_MUTATION,FIXED_6PN_PEER_REMOVE_MUTATION} from './zephyr-v3-fly-6pn-private-contract.mjs';
+import {executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove} from './zephyr-v3-shared-fly-broker.mjs';
 import {reserveOriginalRunPeerLease,createOriginalRunPeerLeaseAuthority} from './zephyr-v3-fly-wg-lease-adapter.mjs';
 const here=fileURLToPath(new URL('.',import.meta.url));
 const bridge=`
@@ -71,7 +72,7 @@ test('real SQLite one-shot claims, exact scope and expired active revocation',as
  assert.equal(await c.confirmRevoked(f.i),true);
  assert.deepEqual(f.state(),[['REVOKED',5]]);
  f.cleanup();
- await assert.rejects(f.reserve);
+ assert.equal(await f.reserve(),false);
 });
 test('lost committed add claim is not resumable, and blocks cleanup',async t=>{
  const f=fixture(t);await f.reserve();
@@ -102,4 +103,53 @@ test('expired reservation cannot claim add; no parent mismatch or implicit reser
  assert.equal(await f.authority().claimAdd(f.i),false);
  assert.deepEqual(f.state(),[['RESERVED',1]]);
  assert.throws(f.cleanup);
+});
+
+test('provider adapter with real SQL lease: exact one-shot add and remove; lost claim issues no mutation',async t=>{
+ for(const lostClaim of [false,true]){
+  const f=fixture(t);
+  await f.reserve();
+  let present=false,adds=0,removes=0;
+  const org='Organization_PrivateFixture';
+  const reply=(x)=>new Response(JSON.stringify(x),{status:200});
+  const fetcher=async(url,opt)=>{
+   if(url==='https://api.machines.dev/v1/apps?org_slug=personal')
+    return reply({total_apps:1,apps:[{name:f.i.appName,network:f.i.network}]});
+   assert.equal(url,'https://api.fly.io/graphql');
+   const b=JSON.parse(opt.body);
+   if(b.query==='query { organization(slug: "personal") { id slug paidPlan } }')
+    return reply({data:{organization:{id:org,slug:'personal',paidPlan:false}}});
+   if(b.query==='query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }'){
+    const nodes=present?[{name:f.i.peerName,network:f.i.network,pubkey:f.i.clientPublicKey}]:[];
+    return reply({data:{organization:{id:org,slug:'personal',wireGuardPeers:{totalCount:nodes.length,nodes}}}});
+   }
+   if(b.query===FIXED_6PN_PEER_MUTATION){
+    assert.deepEqual(f.state(),[['ADD_UNCERTAIN',2]]);
+    adds++;present=true;
+    return reply({data:{addWireGuardPeer:{network:f.i.network,peerip:'fdaa:0:28a6:a7b:ce2:0:a:402',endpointip:'iad1.gateway.6pn.dev',pubkey:f.gateway}}});
+   }
+   if(b.query===FIXED_6PN_PEER_REMOVE_MUTATION){
+    assert.deepEqual(f.state(),[['REVOKE_PENDING',4]]);
+    removes++;present=false;
+    return reply({data:{removeWireGuardPeer:{organization:{id:org,slug:'personal'}}}});
+   }
+   throw Error('unexpected request');
+  };
+  const ctx={sha:f.i.sourceSHA,run:f.i.runID,attempt:f.i.runAttempt,direct:false,networkReadOnly:false};
+  const token='fixture-only';
+  if(lostClaim)f.lose();
+  const add=await executeExactOriginalRunPeerAdd(token,fetcher,ctx,f.i.nonce,f.i.clientPublicKey,f.authority());
+  if(lostClaim){
+   assert.equal(add.state,'PEER_ADD_UNCERTAIN');assert.equal(adds,0);
+   assert.equal(add.parameters,undefined);assert.throws(f.cleanup);
+   assert.notEqual((await executeExactOriginalRunPeerAdd(token,fetcher,ctx,f.i.nonce,f.i.clientPublicKey,f.authority())).state,'PEER_ACTIVE_CONFIRMED');
+   assert.equal(adds,0);
+   continue;
+  }
+  assert.equal(add.state,'PEER_ACTIVE_CONFIRMED');assert.equal(adds,1);
+  assert.deepEqual(f.state(),[['ACTIVE',3]]);assert.throws(f.cleanup);
+  const remove=await executeExactOriginalRunPeerRemove(token,fetcher,ctx,f.i.nonce,f.i.clientPublicKey,f.authority());
+  assert.equal(remove.state,'PEER_REVOKED_CONFIRMED');assert.equal(removes,1);
+  assert.deepEqual(f.state(),[['REVOKED',5]]);f.cleanup();
+ }
 });
