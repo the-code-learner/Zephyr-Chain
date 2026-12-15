@@ -632,16 +632,9 @@ test('protected-main B requester-only probe is opt-in and mutually exclusive wit
  assert.equal((w.match(/inputs\.prepare_executed_h2_source_only == true && inputs\.prove_b_requester_only != true/g)||[]).length,2);
 });
 
-
-test('temporary no-Fly requester dispatcher is the only explicit protected-main probe dispatch path',()=>{
- const w=readFileSync('.github/workflows/v3-b-main-probe-dispatch-once-20261215.yml','utf8');
- const s=readFileSync('ci/cloudflare/zephyr-v3-b-main-probe-dispatch-once.mjs','utf8');
- assert.match(w,/actions: write/);
- assert.doesNotMatch(w,/contents: write|id-token: write|workflow_dispatch:|secrets\./);
- assert.match(s,/const PR=444;/);
- assert.match(s,/prove_b_requester_only:'true'/);
- for(const field of ['launch_fly','conditional_two_phase','prepare_executed_h2_source_only'])
-  assert.ok(s.includes(field+":'false'"));
- assert.equal((s.match(/github\.rest\.actions\.createWorkflowDispatch\(/g)||[]).length,1);
- assert.doesNotMatch(s,/launch_fly:'true'|git\.createRef|flyctl/);
+test('consumed protected-main no-Fly dispatcher is absent',()=>{
+ const paths=readdirSync('.github/workflows',{withFileTypes:true}).filter(x=>x.isFile()).map(x=>x.name);
+ assert.equal(paths.includes('v3-b-main-probe-dispatch-once-20261215.yml'),false);
+ const sourceFiles=readdirSync('ci/cloudflare',{withFileTypes:true}).filter(x=>x.isFile()).map(x=>x.name);
+ assert.equal(sourceFiles.some(x=>x.startsWith('zephyr-v3-b-main-probe-dispatch-once')),false);
 });
