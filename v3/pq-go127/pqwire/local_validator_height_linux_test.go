@@ -107,12 +107,79 @@ func TestV3LocalValidatorJournalAuthenticatedHeightAdvance(t *testing.T) {
 	})
 	j = open(h3)
 	refuse(j, f.proposed, f.tip, f.tipStateRoot)
-	voted3, vote3, err := j.SignPrevote(ctx, key, 2, tip.BlockHash)
+	candidate := ExperimentalUncommittedV3Proposal{
+		Header: header, Transfers: signed.Transfers, Proposal: blocks[2].Proposal,
+	}
+	anchor := ExperimentalLocalValidatorProposalAnchor{
+		JournalDigest: h3.Digest, GenesisPin: f.genesis.pin, Parent: f.tip, ParentStateRoot: f.tipStateRoot,
+	}
+	prevote := func(anchor ExperimentalLocalValidatorProposalAnchor, candidate ExperimentalUncommittedV3Proposal, history []ExperimentalV3OnlyProposedBlock) (ExperimentalSigningJournalEntry, Evidence, error) {
+		return j.SignVerifiedPrevote(ctx, key, anchor, f.genesis.cert, f.genesis.council, f.rosterA, f.accounts, history, candidate)
+	}
+	rejectProposal := func(a ExperimentalLocalValidatorProposalAnchor, c ExperimentalUncommittedV3Proposal, history []ExperimentalV3OnlyProposedBlock) {
+		t.Helper()
+		if r, v, err := prevote(a, c, history); err == nil || r.Revision != 0 || len(v.Signature) != 0 {
+			t.Fatal("invalid candidate produced signed evidence")
+		}
+		if r, err := j.Load(ctx, pub); err != nil || !equalLocalValidatorJournal(r, h3) {
+			t.Fatal("invalid candidate consumed the correct floor")
+		}
+	}
+	badAnchor := anchor
+	badAnchor.JournalDigest[0] ^= 1
+	rejectProposal(badAnchor, candidate, f.proposed)
+	badAnchor = anchor
+	badAnchor.ParentStateRoot[0] ^= 1
+	rejectProposal(badAnchor, candidate, f.proposed)
+	badAnchor = anchor
+	badAnchor.GenesisPin.ProtocolPolicyDigest[0] ^= 1
+	rejectProposal(badAnchor, candidate, f.proposed)
+	badCandidate := candidate
+	badCandidate.Header.ParentHash[0] ^= 1
+	// Genuine scheduled proposer signs an incompatible parent.
+	badCandidate.Proposal = testSignScheduledV3Proposal(t, badCandidate.Header, f.rosterB, f.validatorB, 2)
+	rejectProposal(anchor, badCandidate, f.proposed)
+	badCandidate = candidate
+	badCandidate.Header.StateRoot[0] ^= 1
+	// Real signature over an unexecuted root is not sufficient.
+	badCandidate.Proposal = testSignScheduledV3Proposal(t, badCandidate.Header, f.rosterB, f.validatorB, 2)
+	rejectProposal(anchor, badCandidate, f.proposed)
+	badCandidate = candidate
+	badCandidate.Transfers = nil
+	rejectProposal(anchor, badCandidate, f.proposed)
+	badCandidate = candidate
+	badCandidate.Proposal.Signature = append([]byte(nil), candidate.Proposal.Signature...)
+	badCandidate.Proposal.Signature[0] ^= 1
+	rejectProposal(anchor, badCandidate, f.proposed)
+	badHistory := cloneV3OnlyProposed(f.proposed)
+	badHistory[0].Proposal.Signature[0] ^= 1
+	rejectProposal(anchor, candidate, badHistory)
+	rejectProposal(anchor, candidate, f.proposed[:1])
+	voted3, vote3, err := prevote(anchor, candidate, f.proposed)
 	if err != nil || vote3.Height != 3 || vote3.VerifyCryptographic(tip.Network, tip.ActiveEpoch, PurposePrevote) != nil {
 		t.Fatal("H3 prevote", err)
 	}
 	j = open(voted3)
-	locked3, commit3, err := j.SignPrecommit(ctx, key, phases.PrevoteQC, tip.ActiveRosterRoot, f.rosterB)
+	// Stale anchor cannot be reused after the durable prevote. The
+	// independently retained parent is unchanged, only journal digest moves.
+	precommit := func(a ExperimentalLocalValidatorProposalAnchor, q ExperimentalPhaseCertificate) (ExperimentalSigningJournalEntry, Evidence, error) {
+		return j.SignVerifiedPrecommit(ctx, key, a, f.genesis.cert, f.genesis.council, f.rosterA, f.accounts, f.proposed, candidate, q)
+	}
+	if r, v, err := precommit(anchor, phases.PrevoteQC); err == nil || r.Revision != 0 || len(v.Signature) != 0 {
+		t.Fatal("stale anchor authorized precommit")
+	}
+	anchor.JournalDigest = voted3.Digest
+	badQC := clonePhaseCert(phases.PrevoteQC)
+	badQC.Round++
+	if r, v, err := precommit(anchor, badQC); err == nil || r.Revision != 0 || len(v.Signature) != 0 {
+		t.Fatal("foreign round authorized precommit")
+	}
+	badQC = clonePhaseCert(phases.PrevoteQC)
+	badQC.Signers[0].Signature[0] ^= 1
+	if r, v, err := precommit(anchor, badQC); err == nil || r.Revision != 0 || len(v.Signature) != 0 {
+		t.Fatal("forged quorum authorized precommit")
+	}
+	locked3, commit3, err := precommit(anchor, phases.PrevoteQC)
 	if err != nil || commit3.Height != 3 || commit3.VerifyCryptographic(tip.Network, tip.ActiveEpoch, PurposePrecommit) != nil {
 		t.Fatal("H3 precommit", err)
 	}
