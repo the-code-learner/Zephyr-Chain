@@ -165,6 +165,10 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 			current, stopped := node.runtime.Snapshot()
 			if stopped || !admitTestStrictCertifiedDelivery(current, req) {
 				err = ErrExperimentalVoteAdmission
+			} else if !peer.retainFinal(req) {
+				// Public proof persistence failed; do not mutate the
+				// signing journal or retry a potentially uncertain write.
+				err = ErrExperimentalFencing
 			} else {
 				rec, err = node.runtime.Advance(ctx, req.History, req.Tip, req.Root, ExperimentalAnchoredOrdinary)
 			}
@@ -749,6 +753,23 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 			unknown.BlockHash[0] ^= 1
 			_ = callFrom(missed, leader, testStrictProcessRequest{ReadFinal: true, Tip: unknown}, "final-unavailable")
 			_ = callFrom(missed, leader, testStrictProcessRequest{ReadFinal: true, Tip: parent, Deliver: true}, "rejected")
+			_ = callFrom(missed, leader, testStrictProcessRequest{ReadFinal: true, Tip: parent}, "final-unavailable")
+			replica := -1
+			for i := 0; i < live; i++ {
+				if i != leader && i != missed && seenAdvance[i] {
+					replica = i
+					break
+				}
+			}
+			if replica < 0 {
+				t.Fatal("no surviving proof replica")
+			}
+			replicated := callFrom(missed, replica, testStrictProcessRequest{ReadFinal: true, Tip: parent}, "final-proof")
+			if replicated.Final == nil || replicated.Final.Tip != parent || replicated.Final.Root != nextRoot ||
+				VerifyPinnedExperimentalV3OnlyChain(g.cert, g.pin, g.council, roster, f.accounts,
+					replicated.Final.History.Blocks, parent, nextRoot) != nil {
+				t.Fatal("replica returned invalid proof")
+			}
 			recovered := exchange(missed, testStrictProcessRequest{RecoverFinal: true}, "advanced")
 			acceptRecord(missed, recovered.Record)
 			if len(recovered.Vote) != 0 || floors[missed].Parent != parent || floors[missed].ParentRoot != nextRoot ||
@@ -756,7 +777,7 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 				t.Fatal("pulled proof did not advance exact lineage")
 			}
 			_ = exchange(missed, testStrictProcessRequest{RecoverFinal: true}, "rejected")
-			t.Log("ZAR3_MISSED_BLOCK_PULL_EXACT_ADVANCE_PASS")
+			t.Log("ZAR3_MISSED_BLOCK_REPLICA_PULL_EXACT_ADVANCE_PASS")
 		}
 		replay := testStrictProcessRequest{History: h, Deliver: true, Tip: parent, Root: nextRoot}
 		_ = callFrom(followerIndex, (leader+2)%live, replay, "rejected")

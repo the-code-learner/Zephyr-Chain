@@ -134,7 +134,25 @@ func TestV3OriginalValidatorRestartChild(t *testing.T) {
 		var next ExperimentalAnchoredValidatorRecord
 		var vote Evidence
 		if req.Advance {
-			next, err = v.CatchUpOrdinary(ctx, req.History, req.Tip, req.Root)
+			records, err := v.CatchUpOrdinaryFromArchive(ctx, filepath.Join(dir, "public-archive"), req.Tip, req.Root)
+			resp := testStrictProcessResponse{Status: "fenced"}
+			if err == nil && len(records) > 0 {
+				if verifyAnchoredFloor(ctx, store, records[len(records)-1]) != nil {
+					t.Fatal("missing external confirmation")
+				}
+				resp.Status = "ok"
+			}
+			for _, record := range records {
+				raw, err := record.MarshalBinary()
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Advances = append(resp.Advances, testStrictPhaseReceipt{Record: raw})
+			}
+			if out.Encode(resp) != nil {
+				t.Fatal("archive catchup reply")
+			}
+			continue
 		} else {
 			next, vote, err = v.VoteAdmitted(ctx, req.History, req.Proposal, req.Phase, req.QC, ExperimentalAnchoredOrdinary)
 		}
@@ -167,6 +185,10 @@ func TestV3OriginalValidatorProcessRestartCatchup(t *testing.T) {
 	dir := t.TempDir()
 	if os.Chmod(dir, 0o700) != nil {
 		t.Fatal("private lab directory")
+	}
+	archive := filepath.Join(dir, "public-archive")
+	if os.Mkdir(archive, 0o700) != nil {
+		t.Fatal("public archive directory")
 	}
 	var child *exec.Cmd
 	var stdin io.WriteCloser
@@ -373,6 +395,9 @@ func TestV3OriginalValidatorProcessRestartCatchup(t *testing.T) {
 			}
 		}
 		tips[height-1], rootsAt[height-1] = parent, nextRoot
+		if RetainExperimentalLocalFinalityProof(archive, g.pin, ExperimentalFinalityProof{History: h, Tip: parent, Root: nextRoot}) != nil {
+			t.Fatal("retain surviving quorum proof")
+		}
 		accounts = nextAccounts
 	}
 	restarted := launch("0")
@@ -398,13 +423,29 @@ func TestV3OriginalValidatorProcessRestartCatchup(t *testing.T) {
 		prior = next
 		return resp
 	}
-	for i := range tips {
-		prefix := h
-		prefix.Blocks = h.Blocks[:i+1]
-		resp := call(testStrictProcessRequest{History: prefix, Tip: tips[i], Root: rootsAt[i], Advance: true})
-		if len(resp.Vote) != 0 || prior.Journal.State.Height != uint64(i+2) {
-			t.Fatal("catch-up signed or skipped")
+	// One independently pinned destination, no per-height history
+	// supplied through the control pipe. The restarted child loads
+	// the public archive and confirms each CAS in ascending order.
+	if out.Encode(testStrictProcessRequest{Tip: tips[1], Root: rootsAt[1], Advance: true}) != nil {
+		t.Fatal("archive catchup command")
+	}
+	var learned testStrictProcessResponse
+	if err := in.Decode(&learned); err != nil || learned.Status != "ok" || len(learned.Advances) != 2 ||
+		len(learned.Vote) != 0 || len(learned.Record) != 0 {
+		t.Fatal("archive catchup response", learned.Status, err)
+	}
+	for i, receipt := range learned.Advances {
+		next, err := ParseExperimentalAnchoredValidatorRecord(receipt.Record)
+		if err != nil || len(receipt.Vote) != 0 || next.PreviousDigest != prior.Digest ||
+			next.Journal.PreviousDigest != prior.Journal.Digest || next.Journal.Revision != prior.Journal.Revision+1 ||
+			next.Parent != tips[i] || next.ParentRoot != rootsAt[i] || next.RoundFloor != 0 ||
+			next.Journal.State.Height != uint64(i+2) {
+			t.Fatal("archive catchup skipped or changed lineage", err)
 		}
+		prior = next
+	}
+	if verifyAnchoredFloor(ctx, local, prior) != nil {
+		t.Fatal("archive catchup final floor")
 	}
 	resp := call(testStrictProcessRequest{History: h, Proposal: candidate, Phase: PurposePrevote})
 	vote, err := ParseBinary(resp.Vote)
@@ -415,5 +456,5 @@ func TestV3OriginalValidatorProcessRestartCatchup(t *testing.T) {
 	if stdin.Close() != nil || child.Wait() != nil {
 		t.Fatal("restart child cleanup")
 	}
-	t.Log("ZSA3_SIGKILL_ORIGINAL_VOTER_AND_CLIENT_KEYS_CATCHUP_H3_PASS")
+	t.Log("ZAR3_SIGKILL_ORIGINAL_IDENTITY_ARCHIVE_CATCHUP_H3_PASS")
 }
