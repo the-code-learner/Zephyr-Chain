@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Check the Go dependency closure of named portable V3 packages.
+
+Source/test gate only, not a proof of runtime behavior or absence of all
+provider-specific strings. The isolated Linux execution gate is separate.
+"""
+import json
+import sys
+
+MODULE = "github.com/zephyr-chain/zephyr-chain/v3/pq-go127"
+PORTABLE = {
+    MODULE + "/pqwire",
+    MODULE + "/cmd/zephyr-v3-verify",
+    MODULE + "/cmd/zephyr-v3-peer-lab",
+    MODULE + "/cmd/zephyr-v3-lab-signer",
+}
+
+
+def check(raw):
+    decoder = json.JSONDecoder()
+    seen = set()
+    while raw.strip():
+        item, end = decoder.raw_decode(raw.lstrip())
+        raw = raw.lstrip()[end:]
+        if not isinstance(item, dict):
+            raise ValueError("invalid go list record")
+        path = item.get("ImportPath")
+        if not isinstance(path, str) or not path or path in seen:
+            raise ValueError("missing or duplicate package identity")
+        if item.get("Error") or item.get("DepsErrors") or item.get("Incomplete"):
+            raise ValueError("incomplete dependency closure: " + path)
+        seen.add(path)
+        if item.get("Standard") is True:
+            if item.get("Module"):
+                raise ValueError("standard library record has module: " + path)
+            continue
+        mod = item.get("Module")
+        if (path not in PORTABLE or not isinstance(mod, dict)
+                or mod.get("Path") != MODULE or mod.get("Main") is not True
+                or mod.get("Replace")):
+            raise ValueError("nonportable dependency: " + path)
+    if not PORTABLE.issubset(seen):
+        raise ValueError("missing portable package in closure")
+    return len(seen)
+
+
+def selftest():
+    items = [{"ImportPath": p, "Module": {"Path": MODULE, "Main": True}}
+             for p in sorted(PORTABLE)]
+    items.append({"ImportPath": "crypto/mldsa", "Standard": True})
+    encode = lambda values: "\n".join(map(json.dumps, values))
+    assert check(encode(items)) == 5
+    for extra in (
+        {"ImportPath": "github.com/cloudflare/cloudflare-go", "Module": {"Path": "github.com/cloudflare/cloudflare-go"}},
+        {"ImportPath": MODULE + "/cmd/zephyr-v3-gh-fly-direct", "Module": {"Path": MODULE, "Main": True}},
+        {"ImportPath": "example.org/opaque", "Standard": True, "Module": {"Path": "example.org"}},
+        {"ImportPath": "bad", "Incomplete": True},
+        items[0],
+    ):
+        try:
+            check(encode(items + [extra]))
+        except ValueError:
+            continue
+        raise AssertionError("nonportable dependency accepted")
+    try:
+        check(encode(items[1:]))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("missing target accepted")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--selftest"]:
+        selftest()
+        print("V3 portable dependency guard negative fixtures PASS")
+    elif not sys.argv[1:]:
+        count = check(sys.stdin.read())
+        print(f"V3 portable dependency closure PASS: {count} packages")
+    else:
+        raise SystemExit("unexpected argument")
