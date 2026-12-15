@@ -94,13 +94,17 @@ func run(args []string, out, stderr io.Writer) int {
 	trustedTipPath := flags.String("trusted-tip", "", "optional separately authenticated immutable terminal checkpoint and executed state root JSON")
 	executedProofPath := flags.String("executed-chain", "", "optional untrusted full signed proposer/PREVOTE/PRECOMMIT multi-height executed transfer JSON")
 	accountKeyArg := flags.String("account-key-b64", "", "optional exact canonical ML-DSA-65 public account key; requires executed chain and independent tip")
+	transferArg := flags.String("transfer-commitment-hex", "", "optional exact signed-transfer message commitment; requires executed chain and independent tip")
 	purposeArg := flags.String("equivocation-purpose", "", "expected exact proposal, prevote or precommit role")
 	roundArg := flags.String("equivocation-round", "", "expected canonical decimal signing round, required with ZEV3")
 	parseErr := flags.Parse(args)
-	accountKeySpecified := false
+	accountKeySpecified, transferSpecified := false, false
 	flags.Visit(func(f *flag.Flag) {
 		if f.Name == "account-key-b64" {
 			accountKeySpecified = true
+		}
+		if f.Name == "transfer-commitment-hex" {
+			transferSpecified = true
 		}
 	})
 	if parseErr != nil || flags.NArg() != 0 ||
@@ -109,7 +113,8 @@ func run(args []string, out, stderr io.Writer) int {
 		(*equivocationPath != "" && (*purposeArg == "" || *roundArg == "")) ||
 		(*trustedTipPath == "") != (*executedProofPath == "") ||
 		(*executedProofPath != "" && *equivocationPath != "") ||
-		(accountKeySpecified && (*accountKeyArg == "" || *executedProofPath == "")) {
+		(accountKeySpecified && (*accountKeyArg == "" || *executedProofPath == "")) ||
+		(transferSpecified && (*transferArg == "" || *executedProofPath == "" || accountKeySpecified)) {
 		fmt.Fprintln(stderr, "refused: trusted genesis files and complete optional ZEV3 pin arguments required")
 		return 2
 	}
@@ -234,7 +239,7 @@ func run(args []string, out, stderr io.Writer) int {
 	if *executedProofPath != "" {
 		return runExecutedChain(
 			out, stderr, *trustedTipPath, *executedProofPath,
-			infos[3], infos[4], pin, cert, council, validators, accounts, report, *accountKeyArg,
+			infos[3], infos[4], pin, cert, council, validators, accounts, report, *accountKeyArg, *transferArg,
 		)
 	}
 	if *equivocationPath != "" {
