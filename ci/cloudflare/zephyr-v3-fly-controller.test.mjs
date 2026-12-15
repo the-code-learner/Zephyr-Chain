@@ -583,3 +583,62 @@ test('Fly omission of documented false auto_destroy is allowed but true/null/non
     assert.equal(cleaned.app_deleted_verified,true);
   }
 });
+
+test('WAN named RPC HTTP boundary: distinct signed original-run identity, exact method and sanitized response',async()=>{
+  const wan=()=>({...context(),aud:'zephyr-v3-fly-floor-peer-v1',
+    workflow_ref:'the-code-learner/Zephyr-Chain/.github/workflows/v3-fly-floor-wan.yml@refs/heads/main'});
+  const calls=[];
+  const flags={actualTunnelVerified:false,executedBFTFinalityVerified:false,mainnetAuthorized:false};
+  const client=Buffer.alloc(32,7).toString('base64'),gateway=Buffer.alloc(32,8).toString('base64');
+  let result={state:'WAN_MACHINE_CONFIG_CONFIRMED',...flags,machineCreatedVerified:true,guestReadyVerified:false,raw:'never expose'};
+  const record=method=>async(auth,body)=>{calls.push({method,auth,body});return result;};
+  const env={ZEPHYR_V3_WAN_HTTP_ENABLED:'reviewed-wan-http-v1',ZEPHYR_V3_WAN_HTTP_REVIEWED_SOURCE:sha,
+    FLY_PEER_INTERNAL:{launchFloor:record('launchFloor'),managePeer:record('managePeer'),cleanupFloor:record('cleanupFloor'),
+      recoverExpiredFloor:()=>{throw Error('operator capability called');}},
+    FLY_SHARED_INTERNAL:{fetch:()=>{throw Error('legacy binding called');}}};
+  const fetcher=async url=>{
+    assert.equal(url,'https://token.actions.githubusercontent.com/.well-known/jwks');
+    return json({keys:[jwtKey]});
+  };
+  const launch=input({material:{initialB64:'YQ==',historyB64:'Yg==',clientPublicB64:'Yw=='}});
+  const run=async(path,body,claims=wan(),e=env)=>handle(post(path,body,jwt(claims)),e,{fetcher});
+  assert.equal((await run('wan-launch',launch,wan(),{})).status,404);
+  assert.equal((await run('wan-launch',launch,context())).status,401);
+  assert.equal((await run('wan-launch',launch,{...wan(),ref:'refs/heads/feature'})).status,401);
+  assert.equal((await run('wan-launch',launch,{...wan(),event_name:'push'})).status,401);
+  assert.equal((await run('wan-launch',launch,{...wan(),sha:'b'.repeat(40)})).status,401);
+  assert.equal((await run('wan-launch',{...launch,runID:'777'})).status,400);
+  assert.equal((await run('wan-launch',{...launch,material:{...launch.material,seed:'secret'}})).status,400);
+  assert.equal((await run('wan-launch',launch,wan(),{...env,FLY_PEER_INTERNAL:undefined})).status,503);
+  assert.equal((await run('wan-recover',input())).status,404);
+  assert.equal((await run('start',input())).status,401);
+  assert.equal(calls.length,0);
+  let r=await run('wan-launch',launch);
+  assert.equal(r.status,200);
+  let packet=await r.json();
+  assert.equal(packet.machine_created_verified,true);
+  assert.equal(packet.guest_ready_verified,false);
+  assert.equal(packet.raw,undefined);
+  assert.equal(packet.mainnet_authorized,false);
+  assert.equal(calls[0].method,'launchFloor');
+  const peer=input({operation:'add',client_pubkey:client});
+  result={state:'PEER_ACTIVE_CONFIRMED',...flags,parameters:{clientAssignedIPv6:'fdaa:1:2:0:0:0:0:1/120',
+    allowedIPs:'fdaa:1:2::/48',gatewayWireGuardPublicKey:gateway,gatewayEndpoint:'iad.gateway.6pn.dev:51820',
+    independentPeerReadbackVerified:true,sourceOnly:true,mainnetAuthorized:false,raw:'never expose'}};
+  r=await run('wan-peer',peer);
+  assert.equal(r.status,200);
+  packet=await r.json();
+  assert.equal(packet.parameters.gatewayWireGuardPublicKey,gateway);
+  assert.equal(packet.parameters.raw,undefined);
+  assert.equal(calls[1].method,'managePeer');
+  result.parameters.allowedIPs='::/0';
+  assert.equal((await run('wan-peer',peer)).status,503);
+  result={state:'PEER_REVOKED_CONFIRMED',...flags,exactPeerAbsent:true};
+  assert.equal((await run('wan-peer',peer)).status,503);
+  assert.equal((await run('wan-peer',{...peer,operation:'remove'})).status,200);
+  result={state:'WAN_CLEANED_CONFIRMED',...flags,appDeletedVerified:true,exactPeerAbsent:true};
+  assert.equal((await run('wan-cleanup',input({operation:'cleanup'}))).status,200);
+  assert.equal(calls.at(-1).method,'cleanupFloor');
+  result={...result,mainnetAuthorized:true};
+  assert.equal((await run('wan-cleanup',input({operation:'cleanup'}))).status,503);
+});
