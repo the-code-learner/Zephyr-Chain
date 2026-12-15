@@ -2,7 +2,7 @@
 // No live Worker route or Fly permission. Native Web Crypto verification
 // is isolated from the administrative controller for independent testing.
 import {createResearchOnlyH2ClaimGate} from './zephyr-v3-h2-oidc-claim-source.mjs';
-import {verifyH2GoAttestation} from './zephyr-v3-h2-attestation-verifier.mjs';
+import {verifyH2GoAttestation,verifyH2GoResponderAttestation} from './zephyr-v3-h2-attestation-verifier.mjs';
 
 const HEX=/^[0-9a-f]{64}$/;
 function hash(x){return typeof x==='string'&&HEX.test(x)&&x!=='0'.repeat(64);}
@@ -42,4 +42,28 @@ export function createResearchOnlyH2EnrolledAttestedClaimGate(options={}){
   if(!options.independentlyEnrolledDeploymentScope||!hash(options.independentlyEnrolledChallenge))
     throw Error('ZEPHYR_V3_H2_NO_INDEPENDENT_ENROLLED_SCOPE');
   return createResearchOnlyH2AttestedClaimGate(options);
+}
+
+// Distinct enrolled factory; no caller-supplied verifier callback, no
+// fallback to legacy attestation or source-only permit without ZRG3.
+export function createResearchOnlyH2ResponderBoundClaimGate({
+  db,independentlyPinnedSource,independentlyPinnedDeploymentRequesterSHA256,
+  independentlyPinnedVerifierSHA256,independentlyEnrolledDeploymentScope,
+  independentlyEnrolledChallenge,independentlyPinnedResponder,
+  oidcFetcher=fetch,trustedClockUnix=()=>Math.floor(Date.now()/1000)
+}={}){
+  const pin=independentlyPinnedVerifierSHA256,r=independentlyPinnedResponder;
+  if(!hash(pin)||!independentlyPinnedSource||!independentlyEnrolledDeploymentScope||
+    !hash(independentlyEnrolledChallenge)||!r||!hash(r.responderSHA256)||!hash(r.responderGrantSHA256)||
+    [independentlyPinnedSource.sourceRequesterSHA256,independentlyPinnedSource.operatorAuthoritySHA256,
+      independentlyPinnedDeploymentRequesterSHA256,r.responderSHA256].includes(pin))
+    throw Error('ZEPHYR_V3_H2_NO_INDEPENDENT_RESPONDER_ATTESTATION');
+  const responder=Object.freeze({...r});
+  return createResearchOnlyH2ClaimGate({
+    db,independentlyPinnedSource,independentlyPinnedDeploymentRequesterSHA256,
+    independentlyEnrolledDeploymentScope,independentlyEnrolledChallenge,
+    independentlyPinnedResponder:responder,oidcFetcher,trustedClockUnix,
+    verifyGoFIPS204:async ({source,identity,independentlyPinnedDeploymentRequesterSHA256:deploymentPin,publicEvidence,nowUnix})=>
+      verifyH2GoResponderAttestation(publicEvidence,pin,source,identity,deploymentPin,nowUnix,responder)
+  });
 }
