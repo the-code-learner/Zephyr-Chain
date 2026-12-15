@@ -140,7 +140,7 @@ func prepareRecord(pinPath, historyPath, voterPath string) error {
 }
 
 func run() error {
-	op := flag.String("operation", "", "generate-key | public-key | prepare-record | enroll-signer | enroll-floor | sign-wan-floor | verify-wan-floor")
+	op := flag.String("operation", "", "generate-key | public-key | prepare-record | prepare-wan-material | enroll-signer | enroll-floor | sign-wan-floor | verify-wan-floor")
 	seed := flag.String("seed", "", "local raw ML-DSA-65 seed path (0600)")
 	dir := flag.String("directory", "", "dedicated existing empty role directory (0700)")
 	expected := flag.String("expected", "", "independently retained exact initial public ZAR3 record")
@@ -168,6 +168,13 @@ func run() error {
 	}
 	if *wanProof != "" {
 		return errors.New("WAN proof flag requires verify-wan-floor")
+	}
+	if *op == "prepare-wan-material" {
+		if *seed != "" || *dir != "" || *expected != "" || *pinPath == "" || *historyPath == "" || *voterPath == "" ||
+			*wanClient == "" || *wanScope != "" || *wanOperator != "" || *wanResponder != "" || *wanCertificate != "" || *wanExpiry != 0 {
+			return errors.New("prepare-wan-material accepts only independent genesis pin, public history, voter and client keys")
+		}
+		return prepareWANMaterial(*pinPath, *historyPath, *voterPath, *wanClient)
 	}
 	if *op == "sign-wan-floor" {
 		if *seed == "" || *expected == "" || *dir != "" || *historyPath != "" || *pinPath != "" || *voterPath != "" ||

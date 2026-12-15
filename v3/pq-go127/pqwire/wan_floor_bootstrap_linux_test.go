@@ -80,11 +80,70 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 			t.Fatal("build", err, string(output))
 		}
 	}
+	// Exercise the exact public-only preparation executable before starting
+	// the floor. No private seed is supplied to this operation.
+	writeMaterialInput := func(name string, raw []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	pinJSON, err := json.Marshal(g.pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	materialArgs := []string{"-operation", "prepare-wan-material",
+		"-genesis-pin", writeMaterialInput("material-genesis.json", pinJSON),
+		"-history", writeMaterialInput("material-history.json", hw),
+		"-voter-public", writeMaterialInput("material-voter.pub", voter.PublicKey().Bytes()),
+		"-wan-client-public", writeMaterialInput("material-client.pub", client.PublicKey().Bytes())}
+	materialWire, err := exec.CommandContext(ctx, filepath.Join(bin, "zephyr-v3-enroll-research"), materialArgs...).Output()
+	var material struct {
+		InitialB64      string `json:"initialB64"`
+		HistoryB64      string `json:"historyB64"`
+		ClientPublicB64 string `json:"clientPublicB64"`
+	}
+	if err != nil || json.Unmarshal(materialWire, &material) != nil ||
+		material.InitialB64 != base64.StdEncoding.EncodeToString(wire) ||
+		material.HistoryB64 != base64.StdEncoding.EncodeToString(hw) ||
+		material.ClientPublicB64 != base64.StdEncoding.EncodeToString(client.PublicKey().Bytes()) {
+		t.Fatal("public materialWire differs from independently verified fixture", err)
+	}
+	canonicalMaterial, err := json.Marshal(material)
+	if err != nil || !bytes.Equal(materialWire, append(canonicalMaterial, '\n')) {
+		t.Fatal("noncanonical or extra materialWire fields")
+	}
+	badPin := g.pin
+	badPin.ManifestCommitment[0] ^= 1
+	badPinJSON, err := json.Marshal(badPin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []struct {
+		index int
+		path  string
+	}{
+		{3, writeMaterialInput("material-wrong-genesis.json", badPinJSON)},
+		{7, materialArgs[9]},
+		{9, materialArgs[7]},
+		{9, writeMaterialInput("material-council.pub", g.council[0])},
+		{9, writeMaterialInput("material-other-voter.pub", f.validatorA[1].PublicKey().Bytes())},
+		{9, writeMaterialInput("material-wallet.pub", f.accounts[0].PublicKey)},
+	} {
+		a := append([]string(nil), materialArgs...)
+		a[bad.index] = bad.path
+		if out, err := exec.CommandContext(ctx, filepath.Join(bin, "zephyr-v3-enroll-research"), a...).Output(); err == nil || len(out) != 0 {
+			t.Fatal("invalid public material emitted materialWire", bad.index)
+		}
+	}
+	t.Log("ZAR3_WAN_PUBLIC_MATERIAL_PREPARATION_EXECUTABLE_PASS")
 	state := filepath.Join(dir, "state")
 	script := "../../../ci/cloudflare/zephyr-v3-wan-floor-bootstrap.sh"
-	publicEnv := []string{"ZEPHYR_WAN_INITIAL_B64=" + base64.StdEncoding.EncodeToString(wire),
-		"ZEPHYR_WAN_HISTORY_B64=" + base64.StdEncoding.EncodeToString(hw),
-		"ZEPHYR_WAN_CLIENT_PUBLIC_B64=" + base64.StdEncoding.EncodeToString(client.PublicKey().Bytes())}
+	publicEnv := []string{"ZEPHYR_WAN_INITIAL_B64=" + material.InitialB64,
+		"ZEPHYR_WAN_HISTORY_B64=" + material.HistoryB64,
+		"ZEPHYR_WAN_CLIENT_PUBLIC_B64=" + material.ClientPublicB64}
 	bootstrap := func() *exec.Cmd {
 		if wrapper != "" {
 			// sudo/runuser may scrub inherited environment. Pass only the
@@ -238,6 +297,19 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 	if err := os.Remove(operatorSeedPath); err != nil {
 		t.Fatal("fixture operator seed isolation", err)
 	}
+	// Verify the exact public proof from the actual guest snapshot using
+	// the public-only executable, before constructing the floor channel.
+	// The issuer seed has already been removed.
+	verifyProof := exec.CommandContext(ctx, filepath.Join(bin, "zephyr-v3-enroll-research"),
+		"-operation", "verify-wan-floor", "-expected", initialPath,
+		"-wan-scope", scopePath, "-wan-operator-pin", operatorPath, "-wan-client-public", clientPublicPath,
+		"-wan-responder-public", responderPath, "-wan-certificate", certificatePath, "-wan-proof", proofPath)
+	verifiedScope, err := verifyProof.Output()
+	expectedScopeJSON, marshalErr := json.Marshal(scope)
+	if err != nil || marshalErr != nil || !bytes.Equal(verifiedScope, append(expectedScopeJSON, '\n')) {
+		t.Fatal("public verifier rejected actual guest identity", err)
+	}
+	t.Log("ZAR3_WAN_PUBLIC_PREPARE_ISSUE_VERIFY_EXECUTABLE_PASS")
 	values := signed.Values
 	now := time.Now()
 	if values.Scope != scope || values.NotAfterUnix != expiry ||

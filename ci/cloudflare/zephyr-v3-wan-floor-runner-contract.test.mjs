@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {wanFloorMaterialDigest} from './zephyr-v3-wan-floor-machine-contract.mjs';
-import {prepareOriginalWANLaunch,exactOriginalWANPeerRoute} from './zephyr-v3-wan-floor-runner-contract.mjs';
+import {proposeOriginalWANMaterial,prepareOriginalWANLaunch,exactOriginalWANPeerRoute} from './zephyr-v3-wan-floor-runner-contract.mjs';
 const context={sourceSHA:'a'.repeat(40),runID:'701',runAttempt:'1',nonce:'b'.repeat(32)};
 const scope={SourceSHA:context.sourceSHA,RunID:context.runID,RunAttempt:context.runAttempt,Nonce:context.nonce,Address:'[fdaa:1:2::3]:19473'};
 const key=Buffer.alloc(32,7).toString('base64'),gateway=Buffer.alloc(32,9).toString('base64');
@@ -35,4 +35,16 @@ test('original runner narrows exact provider scope to sole independently pinned 
  }
  assert.throws(()=>exactOriginalWANPeerRoute(context,scope,key,{...packet,mainnet_authorized:true}));
  assert.throws(()=>exactOriginalWANPeerRoute(context,scope,key,{...packet,raw:'never accept'}));
+});
+
+test('candidate digest is not an independent authorization',async()=>{
+ if(!globalThis.crypto)globalThis.crypto=webcrypto;
+ const material={initialB64:'YQ==',historyB64:'e30=',clientPublicB64:Buffer.alloc(1952,5).toString('base64')};
+ const candidate=await proposeOriginalWANMaterial(context,material);
+ assert.equal(candidate.materialDigest,await wanFloorMaterialDigest(context,material));
+ assert.equal(candidate.independentReviewRequired,true);
+ assert.equal(candidate.mainnetAuthorized,false);
+ await assert.rejects(()=>prepareOriginalWANLaunch(context,material,candidate));
+ assert.notEqual((await proposeOriginalWANMaterial({...context,runAttempt:'2'},material)).materialDigest,candidate.materialDigest);
+ await assert.rejects(()=>proposeOriginalWANMaterial(context,{...material,seed:'never'}));
 });
