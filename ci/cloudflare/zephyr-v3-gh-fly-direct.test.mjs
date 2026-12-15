@@ -597,7 +597,7 @@ test('six-original-GH-VM executed H1-H2 same-run public prestage is reusable, ma
  assert.match(paid,/\[ "\$PREPARE_EXECUTED_H2" = true \]/);
  assert.match(paid,/\[ "\$REQUEST_FLY" = true \]/);
  assert.match(paid,/\[ "\$CONDITIONAL_TWO_PHASE" = true \]/);
- assert.equal((paid.match(/inputs\.launch_fly == true && inputs\.prepare_executed_h2_source_only != true && inputs\.conditional_two_phase/g)||[]).length,5,
+ assert.equal((paid.match(/inputs\.launch_fly == true && inputs\.prepare_executed_h2_source_only != true && inputs\.prove_b_requester_only != true && inputs\.conditional_two_phase/g)||[]).length,5,
    'every original Fly source job must refuse concurrent six-runner executed H2 source preparation');
  assert.match(paid,/inputs\.launch_fly == true &&\s*\n\s*inputs\.prepare_executed_h2_source_only != true &&/);
  assert.match(paid,/original-executed-h2-source-six-vms:\s*\n/);
@@ -614,4 +614,20 @@ test('six-original-GH-VM executed H1-H2 same-run public prestage is reusable, ma
  assert.match(section,/original-gh-fly-executed-h1-h2-public-bundle\.json/);
  assert.doesNotMatch(section,/id-token: write|v3-gh-fly-direct-controller\.sh|FLY_SHARED_INTERNAL|flyctl/);
  assert.match(section,/NO Fly created/);
+});
+
+
+test('protected-main B requester-only probe is opt-in and mutually exclusive with every Fly job',()=>{
+ const w=readFileSync('.github/workflows/v3-gh-fly-direct.yml','utf8');
+ assert.match(w,/prove_b_requester_only:\s*\n\s+description:.*NEVER launch Fly\n\s+required: true\n\s+default: false/);
+ assert.match(w,/\[ "\$B_REQUESTER_ONLY" = true \]/);
+ const section=w.split('  protected-main-b-requester-probe:')[1]?.split('  original-gh-prevote-signers:')[0];
+ assert.ok(section);
+ for(const gate of ["github.event_name == 'workflow_dispatch'","github.ref == 'refs/heads/main'",
+  'inputs.prove_b_requester_only == true','inputs.launch_fly == false',
+  'inputs.prepare_executed_h2_source_only == false','inputs.conditional_two_phase == false'])
+  assert.ok(section.includes(gate),gate);
+ assert.doesNotMatch(section,/v3-gh-fly-direct-controller\.sh|FLY_SHARED_INTERNAL|flyctl|upload-artifact/);
+ assert.equal((w.match(/inputs\.prepare_executed_h2_source_only != true && inputs\.prove_b_requester_only != true/g)||[]).length,6);
+ assert.equal((w.match(/inputs\.prepare_executed_h2_source_only == true && inputs\.prove_b_requester_only != true/g)||[]).length,2);
 });
