@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"crypto/mldsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -176,7 +178,7 @@ func testBuildExecutedCLIProof(t *testing.T) testExecutedCLIInput {
 }
 
 func testRunExecutedCLI(
-	t *testing.T, f testCLIInput, tip, proof []byte,
+	t *testing.T, f testCLIInput, tip, proof []byte, extra ...string,
 ) (int, string, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -193,13 +195,14 @@ func testRunExecutedCLI(
 		}
 	}
 	var stdout, stderr bytes.Buffer
-	code := run([]string{
+	args := []string{
 		"-trusted-pin", filepath.Join(dir, "genesis-pin.json"),
 		"-inventory", filepath.Join(dir, "genesis-inventory.json"),
 		"-certificate", filepath.Join(dir, "genesis.zgc3"),
 		"-trusted-tip", filepath.Join(dir, "operator-terminal.json"),
 		"-executed-chain", filepath.Join(dir, "executed-blocks.json"),
-	}, &stdout, &stderr)
+	}
+	code := run(append(args, extra...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -394,5 +397,77 @@ func TestV3ReadOnlyExecutedProofTrustedTipCannotAliasOrDowngradeToEquivocation(t
 		x := append([]string(nil), args...)
 		x[7] = hardAlias
 		refuse("same-inode tip and proof hardlink", x)
+	}
+}
+
+func TestV3ReadOnlyCLIWalletAccountAfterTwoExecutedHeights(t *testing.T) {
+	f := testBuildExecutedCLIProof(t)
+	for i, want := range []struct{ balance, nonce string }{{"91", "1"}, {"115", "1"}, {"121", "0"}} {
+		key := f.genesis.accountKeys[i].PublicKey().Bytes()
+		code, stdout, stderr := testRunExecutedCLI(t, f.genesis, f.tip, f.proof, "-account-key-b64", base64.StdEncoding.EncodeToString(key))
+		if code != 0 {
+			t.Fatalf("verified wallet state refused: %s", stderr)
+		}
+		var report executedChainSuccessDocument
+		if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(key)
+		if report.VerifiedAccount == nil || !report.VerifiedAccount.Exists ||
+			report.VerifiedAccount.Balance != want.balance || report.VerifiedAccount.Nonce != want.nonce ||
+			report.VerifiedAccount.PublicKeySHA256 != hex.EncodeToString(digest[:]) ||
+			report.VerifiedTipHeight != 2 || !report.ExternalTipPinMatched || report.MainnetAuthorized || report.ExecutedBFTFinalityVerified {
+			t.Fatalf("unexpected historical account readback: %+v", report.VerifiedAccount)
+		}
+	}
+	// A syntactically valid but unknown PQ account has no balance or nonce.
+	unknown, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := testRunExecutedCLI(t, f.genesis, f.tip, f.proof, "-account-key-b64", base64.StdEncoding.EncodeToString(unknown.PublicKey().Bytes()))
+	if code != 0 {
+		t.Fatalf("unknown account historical absence proof refused: %s", stderr)
+	}
+	var result executedChainSuccessDocument
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.VerifiedAccount == nil || result.VerifiedAccount.Exists || strings.Contains(stdout, "balance_atomic_units") || strings.Contains(stdout, `"nonce"`) {
+		t.Fatalf("absence incorrectly converted into balance: %s", stdout)
+	}
+	code, stdout, _ = testRunExecutedCLI(t, f.genesis, f.tip, f.proof)
+	if code != 0 || strings.Contains(stdout, "verified_account") {
+		t.Fatal("existing no-query report changed")
+	}
+}
+
+func TestV3ReadOnlyCLIWalletRejectsPartialProofAndClassicalKey(t *testing.T) {
+	f := testBuildExecutedCLIProof(t)
+	key := base64.StdEncoding.EncodeToString(f.genesis.accountKeys[0].PublicKey().Bytes())
+	var proof executedBlocksDocument
+	if err := json.Unmarshal(f.proof, &proof); err != nil {
+		t.Fatal(err)
+	}
+	// Valid execution and both QCs must still fail if the final proposer is forged.
+	proof.Blocks[1].Proposal.Signature[0] ^= 1
+	forged, err := json.Marshal(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		key   string
+		proof []byte
+	}{
+		{key, forged},
+		{"", f.proof},
+		{base64.StdEncoding.EncodeToString(make([]byte, 65)), f.proof},
+		{key + "\n", f.proof},
+		{key, []byte(`{"blocks":[]}`)},
+	} {
+		code, stdout, _ := testRunExecutedCLI(t, f.genesis, f.tip, tc.proof, "-account-key-b64", tc.key)
+		if code == 0 || stdout != "" {
+			t.Fatal("unverified account result escaped")
+		}
 	}
 }

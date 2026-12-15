@@ -103,11 +103,29 @@ func VerifyPinnedExperimentalV3OnlyChain(
 	expectedTip ExperimentalCheckpoint,
 	expectedTipStateRoot [32]byte,
 ) error {
+	_, err := verifiedExperimentalV3OnlyAccounts(
+		genesis, pin, council, genesisValidators, genesisAccounts,
+		blocks, expectedTip, expectedTipStateRoot,
+	)
+	return err
+}
+
+// Verified accounts remain internal until proposer and role separation pass.
+func verifiedExperimentalV3OnlyAccounts(
+	genesis ExperimentalGenesisCertificate,
+	pin ExperimentalGenesisPin,
+	council [][]byte,
+	genesisValidators []Validator,
+	genesisAccounts []ExperimentalAccount,
+	blocks []ExperimentalV3OnlyProposedBlock,
+	expectedTip ExperimentalCheckpoint,
+	expectedTipStateRoot [32]byte,
+) ([]ExperimentalAccount, error) {
 	if len(blocks) == 0 || len(blocks) > MaxExperimentalChainBlocks ||
 		expectedTipStateRoot == ([32]byte{}) ||
 		expectedTip.Network != pin.Network ||
 		expectedTip.Height == 0 {
-		return ErrExperimentalV3Only
+		return nil, ErrExperimentalV3Only
 	}
 	// Initial authority keys, committee powers and complete snapshot
 	// are authenticated from pins instead of copying expected roots
@@ -116,7 +134,7 @@ func VerifyPinnedExperimentalV3OnlyChain(
 		genesis, pin, council, genesisValidators, genesisAccounts,
 	)
 	if err != nil {
-		return ErrExperimentalV3Only
+		return nil, ErrExperimentalV3Only
 	}
 	phaseBlocks := make([]ExperimentalPhaseOnlyExecutedBlock, len(blocks))
 	for i, b := range blocks {
@@ -126,15 +144,16 @@ func VerifyPinnedExperimentalV3OnlyChain(
 		if len(b.Proposal.PublicKey) != PublicKeySize ||
 			len(b.Proposal.Signature) != SignatureSize ||
 			b.Proposal.Purpose != PurposeProposal {
-			return ErrExperimentalV3Only
+			return nil, ErrExperimentalV3Only
 		}
 		phaseBlocks[i] = b.Executed
 	}
-	if err := VerifyPinnedExperimentalPhaseOnlyExecutedChain(
+	accounts, err := verifiedExperimentalPhaseOnlyAccounts(
 		start, startState, genesisAccounts, genesisValidators,
 		phaseBlocks, expectedTip, expectedTipStateRoot,
-	); err != nil {
-		return fmt.Errorf("%w: executed BFT-phase ancestry: %v", ErrExperimentalV3Only, err)
+	)
+	if err != nil {
+		return nil, fmt.Errorf("%w: executed BFT-phase ancestry: %v", ErrExperimentalV3Only, err)
 	}
 
 	authorityKeys := make(map[string]struct{}, len(council))
@@ -151,11 +170,11 @@ func VerifyPinnedExperimentalV3OnlyChain(
 			header.Epoch != current.ActiveEpoch ||
 			header.ParentHash != current.BlockHash ||
 			header.RosterRoot != current.ActiveRosterRoot {
-			return fmt.Errorf("%w: block %d wrong active committee", ErrExperimentalV3Only, i)
+			return nil, fmt.Errorf("%w: block %d wrong active committee", ErrExperimentalV3Only, i)
 		}
 		target, err := header.Commitment()
 		if err != nil {
-			return ErrExperimentalV3Only
+			return nil, ErrExperimentalV3Only
 		}
 		round := b.Executed.Phases.PrevoteQC.Round
 		proposer, err := ExperimentalScheduledProposer(
@@ -169,7 +188,7 @@ func VerifyPinnedExperimentalV3OnlyChain(
 			b.Proposal.Round != round ||
 			b.Proposal.Target != target ||
 			b.Proposal.VerifyCryptographic(header.Network, header.Epoch, PurposeProposal) != nil {
-			return fmt.Errorf("%w: block %d unapproved proposer or forged proposal", ErrExperimentalV3Only, i)
+			return nil, fmt.Errorf("%w: block %d unapproved proposer or forged proposal", ErrExperimentalV3Only, i)
 		}
 		current.Height = header.Height
 		current.BlockHash = target
@@ -177,7 +196,7 @@ func VerifyPinnedExperimentalV3OnlyChain(
 			transition := b.Executed.Transition
 			for _, v := range transition.NextRoster {
 				if _, roleAlias := authorityKeys[string(v.PublicKey)]; roleAlias {
-					return fmt.Errorf("%w: block %d genesis council reused as new validator", ErrExperimentalV3Only, i)
+					return nil, fmt.Errorf("%w: block %d genesis council reused as new validator", ErrExperimentalV3Only, i)
 				}
 			}
 			current.ActiveEpoch = transition.ToEpoch
@@ -188,7 +207,52 @@ func VerifyPinnedExperimentalV3OnlyChain(
 	// This is checked above by the executed lineage verifier too; keep
 	// the proposer authorization's tip tied to the SAME pinned chain.
 	if current != expectedTip {
-		return ErrExperimentalV3Only
+		return nil, ErrExperimentalV3Only
 	}
-	return nil
+	return accounts, nil
+}
+
+// ExperimentalVerifiedAccount is a historical readback, not a live balance,
+// spend authorization or proof of independently operated consensus. Missing
+// accounts are distinct from present accounts with zero balance/nonce.
+type ExperimentalVerifiedAccount struct {
+	Exists  bool
+	Balance uint64
+	Nonce   uint64
+}
+
+// VerifyPinnedExperimentalV3OnlyAccount returns one account only after the
+// complete externally pinned V3-only proposer, quorum, genesis and execution
+// checks. It does not accept a peer's balance, state root or public-key hash
+// as an alternative to the exact ML-DSA-65 public key. No partial state is
+// returned on any invalid evidence; callers must separately establish pin
+// freshness and independent custody. The complete bounded proof is required.
+func VerifyPinnedExperimentalV3OnlyAccount(
+	genesis ExperimentalGenesisCertificate,
+	pin ExperimentalGenesisPin,
+	council [][]byte,
+	genesisValidators []Validator,
+	genesisAccounts []ExperimentalAccount,
+	blocks []ExperimentalV3OnlyProposedBlock,
+	expectedTip ExperimentalCheckpoint,
+	expectedTipStateRoot [32]byte,
+	accountPublicKey []byte,
+) (ExperimentalVerifiedAccount, error) {
+	// Reuse the exact canonical account-key validation of the state root.
+	if _, err := ExperimentalAccountsRoot(pin.Network, []ExperimentalAccount{{PublicKey: accountPublicKey}}); err != nil {
+		return ExperimentalVerifiedAccount{}, ErrExperimentalV3Only
+	}
+	accounts, err := verifiedExperimentalV3OnlyAccounts(
+		genesis, pin, council, genesisValidators, genesisAccounts,
+		blocks, expectedTip, expectedTipStateRoot,
+	)
+	if err != nil {
+		return ExperimentalVerifiedAccount{}, err
+	}
+	for _, account := range accounts {
+		if bytes.Equal(account.PublicKey, accountPublicKey) {
+			return ExperimentalVerifiedAccount{Exists: true, Balance: account.Balance, Nonce: account.Nonce}, nil
+		}
+	}
+	return ExperimentalVerifiedAccount{}, nil
 }
