@@ -106,6 +106,43 @@ func TestV3GHFlyTwoScopeDistinctABActualHybridTLSAndPinnedResponder(t *testing.T
 	if err != nil || g.Source.network() == g.Deployment.network() || g.ValidUntilUnix != v.ValidUntilUnix {
 		t.Fatal("invalid separate A/B fixture")
 	}
+	t.Run("independent responder attestation after full verification", func(t *testing.T) {
+		verifier := newKey()
+		pin := sha256.Sum256(verifier.PublicKey().Bytes())
+		loads := 0
+		load := func() (*mldsa.PrivateKey, error) {
+			loads++
+			return verifier, nil
+		}
+		a, err := verifyAndAttestResponderBoundH2(trust, req, pin, now, load)
+		if err != nil || loads != 1 || a.Protocol != h2ResponderAttestationProtocol ||
+			a.Receipt.ResponderSHA256 != fmt.Sprintf("%x", trust.ResponderSHA256) ||
+			a.Receipt.ResponderGrantSHA256 != fmt.Sprintf("%x", trust.ResponderGrantSHA256) ||
+			a.Receipt.GrantFromUnix != now.Unix() || a.Receipt.GrantUntilUnix != v.ValidUntilUnix ||
+			a.Receipt.PermitSHA256 != fmt.Sprintf("%x", trust.PermitSHA256) {
+			t.Fatal("verified responder attestation missing exact grant", err)
+		}
+		raw, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields struct {
+			Receipt map[string]any `json:"receipt"`
+		}
+		if json.Unmarshal(raw, &fields) != nil || len(fields.Receipt) != 18 {
+			t.Fatal("unexpected native responder receipt shape")
+		}
+		for _, bad := range []twoScopeTransportRequest{unsignedReq, {Protocol: req.Protocol, Original: req.Original, SourceEnvelope: req.SourceEnvelope, Permit: req.Permit, ResponderGrant: []byte("bad")}} {
+			loads = 0
+			if got, err := verifyAndAttestResponderBoundH2(trust, bad, pin, now, load); err == nil || got != (h2ResponderAttestation{}) || loads != 0 {
+				t.Fatal("invalid grant reached independent verifier loader")
+			}
+		}
+		loads = 0
+		if got, err := verifyAndAttestResponderBoundH2(trust, req, trust.ResponderSHA256, now, load); err == nil || got != (h2ResponderAttestation{}) || loads != 0 {
+			t.Fatal("responder used as independent verifier")
+		}
+	})
 	t.Run("operator responder grant fail closed", func(t *testing.T) {
 		reject := func(tr twoScopeTransportTrust, r twoScopeTransportRequest, at time.Time) {
 			t.Helper()

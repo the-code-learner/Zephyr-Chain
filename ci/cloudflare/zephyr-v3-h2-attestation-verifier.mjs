@@ -4,6 +4,8 @@
 // flag webcrypto_modern_algorithms). Unsupported runtimes fail closed.
 
 const PROTOCOL='zephyr/v3/gh-fly/go-verified-d1-attestation/1';
+const RESPONDER_PROTOCOL='zephyr/v3/gh-fly/go-verified-responder-d1-attestation/1';
+const GRANT_FIELDS=['responderSHA256','responderGrantSHA256','grantFromUnix','grantUntilUnix'];
 const SHA=/^[a-f0-9]{40}$/;
 const HEX=/^[a-f0-9]{64}$/;
 const RUN=/^[1-9][0-9]{0,17}$/;
@@ -33,8 +35,11 @@ function canonicalB64(x,bytes){
     return Uint8Array.from(decoded,c=>c.charCodeAt(0));
   }catch{return null;}
 }
-function receiptShape(r){
-  if(!plain(r)||Object.keys(r).sort().join(',')!==RECEIPT_KEYS)return false;
+function receiptShape(r,grant){
+  if(!plain(r)||Object.keys(r).sort().join(',')!==(grant?[...FIELDS,...GRANT_FIELDS].sort().join(','):RECEIPT_KEYS))return false;
+  if(grant&&(!hash(r.responderSHA256)||!hash(r.responderGrantSHA256)||
+    !validUnix(r.grantFromUnix)||!validUnix(r.grantUntilUnix)||r.grantFromUnix<r.validFromUnix||
+    r.grantUntilUnix>r.validUntilUnix||r.grantUntilUnix<=r.grantFromUnix))return false;
   return FIELDS.every(k=>{
     if(k.endsWith('SHA256'))return hash(r[k]);
     if(k.endsWith('SHA'))return typeof r[k]==='string'&&SHA.test(r[k]);
@@ -44,24 +49,35 @@ function receiptShape(r){
   })&&r.validUntilUnix>r.validFromUnix&&
     r.validUntilUnix-r.validFromUnix<=1200;
 }
-function message(r,pin,issued){
+function message(r,pin,issued,grant){
   return new TextEncoder().encode(JSON.stringify([
-    PROTOCOL,issued,pin,...FIELDS.map(k=>r[k])
+    grant?RESPONDER_PROTOCOL:PROTOCOL,issued,pin,...FIELDS.map(k=>r[k]),...(grant?GRANT_FIELDS.map(k=>r[k]):[])
   ]));
 }
 // Cryptographic proof only: the caller must supply independently authenticated
 // pins, live B identity and trusted time. No OIDC, D1, or Fly authorization.
-export async function verifyH2GoAttestation(a,pin,source,identity,deploymentPin,now){
+export function verifyH2GoAttestation(a,pin,source,identity,deploymentPin,now){
+  return verifyAttestation(a,pin,source,identity,deploymentPin,now,null);
+}
+export function verifyH2GoResponderAttestation(a,pin,source,identity,deploymentPin,now,responder){
+  if(!plain(responder)||!hash(responder.responderSHA256)||!hash(responder.responderGrantSHA256)||
+    [pin,source?.sourceRequesterSHA256,source?.operatorAuthoritySHA256,deploymentPin].includes(responder.responderSHA256))
+    return null;
+  return verifyAttestation(a,pin,source,identity,deploymentPin,now,Object.freeze({...responder}));
+}
+async function verifyAttestation(a,pin,source,identity,deploymentPin,now,grant){
   if(!hash(pin)||!plain(source)||!plain(identity)||!hash(deploymentPin)||
     pin===source.sourceRequesterSHA256||pin===source.operatorAuthoritySHA256||pin===deploymentPin)
     return null;
   if(!plain(a)||Object.keys(a).sort().join(',')!==ENVELOPE_KEYS||
-    a.protocol!==PROTOCOL||!validUnix(a.issuedUnix)||!validUnix(now)||
+    a.protocol!==(grant?RESPONDER_PROTOCOL:PROTOCOL)||!validUnix(a.issuedUnix)||!validUnix(now)||
     now<a.issuedUnix-MAX_EARLY_SKEW||now-a.issuedUnix>MAX_INITIAL_AGE||
-    !receiptShape(a.receipt))return null;
+    !receiptShape(a.receipt,grant))return null;
   // Snapshot untrusted JSON scalars before any asynchronous crypto.
   const issued=a.issuedUnix;
   const r=Object.freeze({...a.receipt});
+  if(grant&&(r.responderSHA256!==grant.responderSHA256||r.responderGrantSHA256!==grant.responderGrantSHA256||
+    issued<r.grantFromUnix||issued>=r.grantUntilUnix||now<r.grantFromUnix||now>=r.grantUntilUnix))return null;
   const pub=canonicalB64(a.verifierPublicKeyB64,1952);
   const sig=canonicalB64(a.signatureB64,3309);
   if(!pub||!sig||issued<r.validFromUnix-30||issued>=r.validUntilUnix||
@@ -78,7 +94,7 @@ export async function verifyH2GoAttestation(a,pin,source,identity,deploymentPin,
     if(actual!==pin)return null;
     const key=await crypto.subtle.importKey('raw-public',pub,
       {name:'ML-DSA-65'},false,['verify']);
-    if(!await crypto.subtle.verify({name:'ML-DSA-65'},key,sig,message(r,pin,issued)))
+    if(!await crypto.subtle.verify({name:'ML-DSA-65'},key,sig,message(r,pin,issued,grant)))
       return null;
     return r;
   }catch{return null;}
