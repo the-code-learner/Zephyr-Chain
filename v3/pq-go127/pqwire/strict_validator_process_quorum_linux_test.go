@@ -436,7 +436,7 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 				}
 				// Neither an incomplete prefix nor the closed round can
 				// now authorize a proposal. No phase collection follows.
-				_ = call(0, testStrictProcessRequest{History: h, Propose: true, Round: round+1,
+				_ = call(0, testStrictProcessRequest{History: h, Propose: true, Round: round + 1,
 					Proposal: ExperimentalUncommittedV3Proposal{Header: header, Transfers: transfers}}, "rejected")
 				leader = -1
 				break
