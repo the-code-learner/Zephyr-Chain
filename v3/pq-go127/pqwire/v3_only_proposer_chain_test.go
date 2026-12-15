@@ -12,6 +12,7 @@ type testV3OnlyChainFixture struct {
 	genesis      testGenesisProof
 	validatorA   []*mldsa.PrivateKey
 	validatorB   []*mldsa.PrivateKey
+	walletKeys   []*mldsa.PrivateKey
 	rosterA      []Validator
 	rosterB      []Validator
 	accounts     []ExperimentalAccount
@@ -140,7 +141,7 @@ func testV3OnlyChain(t *testing.T) testV3OnlyChainFixture {
 		Proposal: testSignScheduledV3Proposal(t, h2, rosterB, keysB, 2),
 	}
 	return testV3OnlyChainFixture{
-		genesis: g, validatorA: keysA, validatorB: keysB,
+		genesis: g, validatorA: keysA, validatorB: keysB, walletKeys: users,
 		rosterA: rosterA, rosterB: rosterB, accounts: accounts,
 		proposed: []ExperimentalV3OnlyProposedBlock{first, second},
 		tip:      tip, tipStateRoot: tipRoot,
