@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync"
 	"testing"
 )
 
@@ -27,6 +28,8 @@ type testStrictPeer struct {
 	pin      ExperimentalGenesisPin
 	peers    []testStrictProcessReady
 	journal  *ExperimentalPeerResponderMemoryJournal
+	finalMu  sync.Mutex
+	final    *testStrictProcessRequest
 }
 
 func newTestStrictPeer(t *testing.T, voter []byte) (*testStrictPeer, error) {
@@ -140,6 +143,7 @@ func testStrictPeerWrite(c *tls.Conn, src any) error {
 func (p *testStrictPeer) serve(ctx context.Context, execute func(testStrictProcessRequest) testStrictProcessResponse, timers *testStrictTimeoutTimers) {
 	// Sequential, bounded single-connection test service. No general
 	// concurrent or hostile-network resource management is asserted.
+	missedFinal := false
 	for {
 		raw, err := p.listener.Accept()
 		if err != nil {
@@ -166,6 +170,14 @@ func (p *testStrictPeer) serve(ctx context.Context, execute func(testStrictProce
 			}
 			var req testStrictProcessRequest
 			if testStrictPeerDecode(c, &req) != nil {
+				return
+			}
+			if req.ReadFinal {
+				_ = testStrictPeerWrite(c, p.readFinal(req))
+				return
+			}
+			if req.RecoverFinal {
+				_ = testStrictPeerWrite(c, testStrictProcessResponse{Status: "rejected"})
 				return
 			}
 			// Read-only exact advancement observation is authenticated,
@@ -195,6 +207,13 @@ func (p *testStrictPeer) serve(ctx context.Context, execute func(testStrictProce
 					!bytes.Equal(from.Key, req.History.Blocks[len(req.History.Blocks)-1].Proposal.PublicKey) {
 					_ = testStrictPeerWrite(c, testStrictProcessResponse{Status: "rejected"})
 				} else {
+					// Lab fault: discard H2 delivery before mutation
+					// at the first installed peer other than the proposer.
+					// Its existing precommit lock remains intact.
+					if req.Tip.Height == 2 && !missedFinal && p.missFinalDelivery(from.Key) {
+						missedFinal = true
+						return
+					}
 					reply := execute(req)
 					// Lab fault only: drop H1 network delivery ACK
 					// after exact local and external durable readback.

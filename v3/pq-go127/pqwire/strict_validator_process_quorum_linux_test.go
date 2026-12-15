@@ -38,6 +38,8 @@ type testStrictProcessRequest struct {
 	ReadTimeout    bool
 	ReadReady      bool
 	ReadAdvance    bool
+	ReadFinal      bool
+	RecoverFinal   bool
 	CollectTimeout bool
 	Progress       bool
 	Collect        bool
@@ -65,6 +67,7 @@ type testStrictProcessResponse struct {
 	Receipts  []testStrictPhaseReceipt
 	Advances  []testStrictPhaseReceipt
 	Recovered int
+	Final     *testStrictProcessRequest
 	TimeoutQC *ExperimentalRoundTimeoutCertificate
 	Prefix    []ExperimentalRoundTimeoutCertificate
 }
@@ -228,6 +231,8 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 			dst := bytes.Clone(req.Relay)
 			req.Relay = nil
 			resp = peer.send(ctx, dst, req)
+		} else if req.RecoverFinal {
+			resp = peer.recoverFinal(ctx, init.History.Validators, node.runtime, req, execute)
 		} else if req.Progress {
 			certifiedPrefix = nil
 			resp = peer.progressRounds(ctx, init.History.Validators, node.runtime, timers, req, execute)
@@ -623,8 +628,19 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		injected := certify
 		injected.Timeouts = timeouts
 		refuse(leader, injected)
-		collected := exchange(leader, certify, "candidate-delivered")
-		if collected.Phases == nil || len(collected.Receipts) != 2*live || len(collected.Advances) != live ||
+		wantDelivery, wantAdvances := "candidate-delivered", live
+		missed := -1
+		if height == 2 {
+			wantDelivery, wantAdvances = "candidate-partial", live-1
+			for i := 0; i < live; i++ {
+				if i != leader {
+					missed = i
+					break
+				}
+			}
+		}
+		collected := exchange(leader, certify, wantDelivery)
+		if collected.Phases == nil || len(collected.Receipts) != 2*live || len(collected.Advances) != wantAdvances ||
 			len(collected.Record) == 0 || len(collected.Vote) == 0 ||
 			VerifyPinnedExperimentalTwoPhaseCommit(*collected.Phases, header, header.RosterRoot, roster) != nil {
 			t.Fatal("leader returned invalid candidate certification")
@@ -697,13 +713,50 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		}
 		// All advances were delivered directly. Read-only reconciliation
 		// must not generate an extra revision or another vote.
-		for i, receipt := range collected.Advances {
+		seenAdvance := make(map[int]bool)
+		for _, receipt := range collected.Advances {
+			record, err := ParseExperimentalAnchoredValidatorRecord(receipt.Record)
+			i := -1
+			for k, n := range nodes[:live] {
+				if bytes.Equal(record.Journal.ValidatorPublicKey, n.ready.Key) {
+					i = k
+				}
+			}
+			if err != nil || i < 0 || i == missed || seenAdvance[i] {
+				t.Fatal("unexpected advance identity", i, err)
+			}
+			seenAdvance[i] = true
 			acceptRecord(i, receipt.Record)
 			if len(receipt.Vote) != 0 || floors[i].Journal.Revision != 1+3*height+proposalCount[i]+timeoutCount[i] ||
 				floors[i].Journal.State.Height != height+1 || floors[i].RoundFloor != 0 ||
 				floors[i].Parent != parent || floors[i].ParentRoot != nextRoot {
 				t.Fatal("direct delivery did not preserve journal lineage")
 			}
+		}
+		if missed >= 0 {
+			// A genuinely missing block is NOT a lost delivery ACK.
+			// The leader must have retained its valid QC and reported
+			// partial delivery. The receiver pulls the proof itself.
+			prior := floors[missed]
+			if !prior.Journal.State.Locked || prior.Parent.Height+1 != height {
+				t.Fatal("missing recipient was not locked at predecessor")
+			}
+			observe := testStrictProcessRequest{ReadAdvance: true, Tip: parent, Root: nextRoot,
+				AdvanceFrom: prior.Digest, Relay: nodes[missed].ready.Key}
+			_ = exchange(leader, observe, "advance-unavailable")
+			_ = callFrom(leader, missed, testStrictProcessRequest{RecoverFinal: true}, "rejected")
+			unknown := parent
+			unknown.BlockHash[0] ^= 1
+			_ = callFrom(missed, leader, testStrictProcessRequest{ReadFinal: true, Tip: unknown}, "final-unavailable")
+			_ = callFrom(missed, leader, testStrictProcessRequest{ReadFinal: true, Tip: parent, Deliver: true}, "rejected")
+			recovered := exchange(missed, testStrictProcessRequest{RecoverFinal: true}, "advanced")
+			acceptRecord(missed, recovered.Record)
+			if len(recovered.Vote) != 0 || floors[missed].Parent != parent || floors[missed].ParentRoot != nextRoot ||
+				floors[missed].RoundFloor != 0 || floors[missed].Journal.Revision != 1+3*height+proposalCount[missed]+timeoutCount[missed] {
+				t.Fatal("pulled proof did not advance exact lineage")
+			}
+			_ = exchange(missed, testStrictProcessRequest{RecoverFinal: true}, "rejected")
+			t.Log("ZAR3_MISSED_BLOCK_PULL_EXACT_ADVANCE_PASS")
 		}
 		replay := testStrictProcessRequest{History: h, Deliver: true, Tip: parent, Root: nextRoot}
 		_ = callFrom(followerIndex, (leader+2)%live, replay, "rejected")
@@ -750,6 +803,6 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		if certifiedTimeouts < 2 {
 			t.Fatal("missing certified round changes")
 		}
-		t.Log("ZAR3_DIRECT_DELIVERY_LOST_ACK_READONLY_RECONCILIATION_H1_H2_PASS")
+		t.Log("ZAR3_LOST_ACK_AND_MISSED_BLOCK_PULL_H1_H2_PASS")
 	}
 }
