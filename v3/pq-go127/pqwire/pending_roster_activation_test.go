@@ -59,9 +59,13 @@ func TestV3PendingRosterActivationIsNotCompletedHandover(t *testing.T) {
 	for _, change := range []func(*ExperimentalV3OnlyProposedBlock){
 		func(b *ExperimentalV3OnlyProposedBlock) { b.Proposal.Signature[0] ^= 1 },
 		func(b *ExperimentalV3OnlyProposedBlock) { b.Executed.Phases.PrecommitQC.Signers[0].Signature[0] ^= 1 },
-		func(b *ExperimentalV3OnlyProposedBlock) { b.Executed.Phases.PrevoteQC.Signers = b.Executed.Phases.PrevoteQC.Signers[:2] },
+		func(b *ExperimentalV3OnlyProposedBlock) {
+			b.Executed.Phases.PrevoteQC.Signers = b.Executed.Phases.PrevoteQC.Signers[:2]
+		},
 		func(b *ExperimentalV3OnlyProposedBlock) { b.Executed.Transfers[0].Amount++ },
-		func(b *ExperimentalV3OnlyProposedBlock) { b.Executed.Transition.Approvals = b.Executed.Transition.Approvals[:2] },
+		func(b *ExperimentalV3OnlyProposedBlock) {
+			b.Executed.Transition.Approvals = b.Executed.Transition.Approvals[:2]
+		},
 		func(b *ExperimentalV3OnlyProposedBlock) { b.Executed.Transition.ActivationHeight++ },
 		func(b *ExperimentalV3OnlyProposedBlock) { b.Executed.Transition.NextRoster[0].Power++ },
 	} {
