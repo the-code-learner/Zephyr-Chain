@@ -33,10 +33,27 @@ export async function executeOperatorControl(env,event){
     if(mode==='binding-probe-v1'){
       // The named operator fetch is unconditionally 404, even with live
       // operator switches. This probe cannot invoke any privileged method.
-      if(typeof rpc?.fetch!=='function')return refused();
-      const r=await rpc.fetch(new Request('https://operator-rpc.invalid/',{method:'GET',redirect:'manual'}));
-      if(r?.status!==404)return uncertain();
-      if(r.body!==null){await r.body.cancel();return uncertain();}
+      if(typeof rpc?.fetch!=='function')return result('WAN_CONTROL_REFUSED',{reason:'PROBE_BINDING_MISSING'});
+      const failure=reason=>result('WAN_CONTROL_UNVERIFIED',{reason});
+      let r;
+      try{r=await rpc.fetch(new Request('https://operator-rpc.invalid/',{method:'GET',redirect:'manual'}));}
+      catch{return failure('PROBE_RPC_EXCEPTION');}
+      if(r?.status!==404||r.redirected)return failure('PROBE_STATUS_REFUSED');
+      // A named service binding can serialize a null response body as a
+      // zero-byte ReadableStream. Require actual EOF, never trust length
+      // headers, never buffer or expose provider/response bytes.
+      if(r.body!==null){
+        let reader;
+        try{
+          reader=r.body.getReader();
+          const item=await reader.read();
+          if(!item.done){
+            try{await reader.cancel();}catch{}
+            return failure('PROBE_BODY_NOT_EMPTY');
+          }
+        }catch{return failure('PROBE_BODY_UNVERIFIED');}
+        finally{if(reader)try{reader.releaseLock();}catch{}}
+      }
       return result('WAN_OPERATOR_BINDING_DENIAL_VERIFIED',{operatorFetchDenied:true});
     }
     const raw=env.ZEPHYR_OPERATOR_EXPECTED_CONTEXT;

@@ -60,3 +60,16 @@ test('management API literal empty params accepted; all nonempty or noncanonical
  assert.equal((await executeOperatorControl(env,{...event,workflowName:'other'})).reason,'WORKFLOW_MISMATCH');
  assert.equal((await executeOperatorControl(env,{...event,schedule:{}})).reason,'SCHEDULE_FORBIDDEN');
 });
+
+test('named RPC zero-byte stream accepted only with actual EOF and exact 404',async()=>{
+ const env={ZEPHYR_OPERATOR_MODE:'binding-probe-v1',ZEPHYR_OPERATOR_INSTANCE:event.instanceId};
+ const invoke=async fetch=>executeOperatorControl({...env,FLOOR_OPERATOR_INTERNAL:{fetch}},event);
+ const empty=new ReadableStream({start(c){c.close();}});
+ assert.equal((await invoke(async()=>new Response(empty,{status:404}))).state,'WAN_OPERATOR_BINDING_DENIAL_VERIFIED');
+ assert.equal((await invoke(async()=>new Response('',{status:404}))).reason,'PROBE_BODY_NOT_EMPTY');
+ assert.equal((await invoke(async()=>new Response('x',{status:404}))).reason,'PROBE_BODY_NOT_EMPTY');
+ assert.equal((await invoke(async()=>new Response(null,{status:200}))).reason,'PROBE_STATUS_REFUSED');
+ assert.equal((await invoke(async()=>({status:404,redirected:true,body:null}))).reason,'PROBE_STATUS_REFUSED');
+ assert.equal((await invoke(async()=>{throw Error('provider data must not escape');})).reason,'PROBE_RPC_EXCEPTION');
+ assert.equal((await invoke(async()=>({status:404,body:{getReader(){throw Error('unreadable');}}}))).reason,'PROBE_BODY_UNVERIFIED');
+});
