@@ -30,6 +30,8 @@ type testStrictProcessRequest struct {
 	Phase    Purpose
 	QC       *ExperimentalPhaseCertificate
 	Advance  bool
+	Propose  bool
+	Round    uint64
 	Tip      ExperimentalCheckpoint
 	Root     [32]byte
 }
@@ -72,12 +74,53 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 	if out.Encode(node.pid) != nil {
 		t.Fatal("floor readiness")
 	}
+	// Test-only, volatile proposal reservation. This is intentionally
+	// NOT a production proposal journal or a crash-safe proposer API.
+	proposed := make(map[[2]uint64]bool)
 	for {
 		var req testStrictProcessRequest
 		if err := in.Decode(&req); err == io.EOF {
 			return
 		} else if err != nil {
 			t.Fatal(err)
+		}
+		if req.Propose {
+			resp := testStrictProcessResponse{Status: "rejected"}
+			current, stopped := node.runtime.Snapshot()
+			c := req.Proposal
+			slot := [2]uint64{c.Header.Height, req.Round}
+			if !stopped && !req.Advance && req.QC == nil && !proposed[slot] &&
+				c.Transition == nil && verifyAnchoredFloor(ctx, node.store, current) == nil &&
+				verifyAnchoredFloor(ctx, node.disk, current) == nil {
+				pk, err := ExperimentalScheduledProposer(c.Header.Network, c.Header.Epoch, c.Header.Height,
+					req.Round, current.Parent.ActiveRosterRoot, init.History.Validators)
+				target, hashErr := c.Header.Commitment()
+				if err == nil && hashErr == nil && bytes.Equal(pk, key.PublicKey().Bytes()) {
+					// Sign internally to use the existing complete verifier.
+					// No proof is released until execution and ancestry pass.
+					c.Proposal, err = SignExperimental(key, PurposeProposal, c.Header.Network,
+						c.Header.Epoch, c.Header.Height, req.Round, target)
+					anchor := ExperimentalLocalValidatorProposalAnchor{JournalDigest: current.Journal.Digest,
+						GenesisPin: current.GenesisPin, Parent: current.Parent, ParentStateRoot: current.ParentRoot}
+					h := req.History
+					if err == nil {
+						_, _, err = verifyLocalValidatorProposal(current.Journal, anchor, h.Genesis, h.Council,
+							h.Validators, h.Accounts, h.Blocks, c)
+					}
+					if err == nil {
+						resp.Vote, err = c.Proposal.MarshalBinary()
+						if err != nil {
+							t.Fatal(err)
+						}
+						proposed[slot] = true
+						resp.Status = "proposal"
+					}
+				}
+			}
+			if out.Encode(resp) != nil {
+				t.Fatal("proposal response")
+			}
+			continue
 		}
 		var rec ExperimentalAnchoredValidatorRecord
 		var vote Evidence
@@ -160,7 +203,7 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 	defer cancel()
 	f := testV3OnlyChain(t)
 	g := f.genesis
-	var nodes [3]*testStrictProcessNode
+	var nodes [4]*testStrictProcessNode
 	roster := make([]Validator, 0, 4)
 	pids := map[int]bool{os.Getpid(): true}
 	for i := range nodes {
@@ -172,13 +215,9 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		pids[n.ready.PID] = true
 		roster = append(roster, Validator{PublicKey: n.ready.Key, Power: 1})
 	}
-	// The fourth member is a disposable proposal-only key. Its key is
-	// held by the coordinator, but it NEVER contributes a phase vote.
-	proposer, err := mldsa.GenerateKey(mldsa.MLDSA65())
-	if err != nil {
-		t.Fatal(err)
-	}
-	roster = append(roster, Validator{PublicKey: proposer.PublicKey().Bytes(), Power: 1})
+	// Every active committee key is generated in a distinct child.
+	// The coordinator owns only the research council/wallet fixture keys.
+	var err error
 	g.manifest, err = NewExperimentalGenesisManifest(g.manifest.ChainID, g.network, g.manifest.ReleaseDigest,
 		g.manifest.ProtocolPolicyDigest, f.accounts, roster, g.council)
 	if err != nil {
@@ -212,8 +251,8 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		}
 		pids[pid] = true
 	}
-	var floors [3]ExperimentalAnchoredValidatorRecord
-	call := func(i int, req testStrictProcessRequest, status string) testStrictProcessResponse {
+	var floors [4]ExperimentalAnchoredValidatorRecord
+	exchange := func(i int, req testStrictProcessRequest, status string) testStrictProcessResponse {
 		t.Helper()
 		n := nodes[i]
 		if n.out.Encode(req) != nil {
@@ -223,6 +262,12 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		if err := n.in.Decode(&resp); err != nil || resp.Status != status {
 			t.Fatal("validator response", i, resp.Status, err)
 		}
+		return resp
+	}
+	call := func(i int, req testStrictProcessRequest, status string) testStrictProcessResponse {
+		t.Helper()
+		resp := exchange(i, req, status)
+		n := nodes[i]
 		if status != "ok" {
 			if len(resp.Record) != 0 || len(resp.Vote) != 0 {
 				t.Fatal("refusal returned evidence")
@@ -262,24 +307,42 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var round uint64
-		for ; round < 256; round++ {
-			pk, err := ExperimentalScheduledProposer(g.network, 0, height, round, parent.ActiveRosterRoot, roster)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if bytes.Equal(pk, proposer.PublicKey().Bytes()) {
-				break
-			}
-		}
-		if round == 256 {
-			t.Fatal("no scheduled proposal-only member in bounded fixture")
-		}
-		proof, err := SignExperimental(proposer, PurposeProposal, g.network, 0, height, round, target)
+		round := uint64(2)
+		pk, err := ExperimentalScheduledProposer(g.network, 0, height, round, parent.ActiveRosterRoot, roster)
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := ExperimentalUncommittedV3Proposal{Header: header, Transfers: transfers, Proposal: proof}
+		leader := -1
+		for i, n := range nodes {
+			if bytes.Equal(n.ready.Key, pk) {
+				leader = i
+			}
+		}
+		if leader == -1 {
+			t.Fatal("scheduled child absent")
+		}
+		c := ExperimentalUncommittedV3Proposal{Header: header, Transfers: transfers}
+		req := testStrictProcessRequest{History: h, Proposal: c, Propose: true, Round: round}
+		refuse := func(i int, r testStrictProcessRequest) {
+			t.Helper()
+			resp := exchange(i, r, "rejected")
+			if len(resp.Record) != 0 || len(resp.Vote) != 0 {
+				t.Fatal("rejected proposer released evidence")
+			}
+		}
+		refuse((leader+1)%len(nodes), req)
+		broken := req
+		broken.Proposal.Header.StateRoot[0] ^= 1
+		refuse(leader, broken)
+		resp := exchange(leader, req, "proposal")
+		proof, err := ParseBinary(resp.Vote)
+		if err != nil || len(resp.Record) != 0 || proof.Round != round || proof.Height != height ||
+			!bytes.Equal(proof.PublicKey, pk) || proof.Target != target ||
+			proof.VerifyCryptographic(g.network, 0, PurposeProposal) != nil {
+			t.Fatal("invalid process-owned scheduled proposal", err)
+		}
+		refuse(leader, req)
+		c.Proposal = proof
 		bad := c
 		bad.Header.StateRoot[0] ^= 1
 		_ = call(0, testStrictProcessRequest{History: h, Proposal: bad, Phase: PurposePrevote}, "rejected")
@@ -298,7 +361,12 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 			if _, err := BuildExperimentalPhaseCertificate(p, g.network, 0, height, round, target, header.RosterRoot, roster, votes[:2]); err == nil {
 				t.Fatal("two of four accepted")
 			}
-			q, err := BuildExperimentalPhaseCertificate(p, g.network, 0, height, round, target, header.RosterRoot, roster, votes)
+			// A different three-member subset certifies each height.
+			// All four have reserved their own vote, so all can advance.
+			omit := int(height) % len(nodes)
+			quorum := append([]Evidence(nil), votes[:omit]...)
+			quorum = append(quorum, votes[omit+1:]...)
+			q, err := BuildExperimentalPhaseCertificate(p, g.network, 0, height, round, target, header.RosterRoot, roster, quorum)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -323,8 +391,8 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 		}
 		accounts = nextAccounts
 	}
-	if len(pids) != 7 {
-		t.Fatal("expected coordinator, three validators, three floor services")
+	if len(pids) != 9 {
+		t.Fatal("expected coordinator, four validators, four floor services")
 	}
 	for _, n := range nodes {
 		if n.stdin.Close() != nil {
@@ -334,5 +402,5 @@ func TestV3ProcessOwnedValidatorStrictTwoHeights(t *testing.T) {
 			t.Fatal("validator process cleanup", err)
 		}
 	}
-	t.Log("ZSA3_PROCESS_OWNED_THREE_VOTERS_SIX_CHILD_PIDS_H1_H2_PASS")
+	t.Log("ZSA3_ALL_PROCESS_OWNED_FOUR_VOTERS_EIGHT_CHILD_PIDS_H1_H2_PASS")
 }
