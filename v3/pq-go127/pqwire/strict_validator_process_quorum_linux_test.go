@@ -39,6 +39,7 @@ type testStrictProcessRequest struct {
 	CollectTimeout bool
 	Progress       bool
 	Collect        bool
+	Certify        bool
 	Propose        bool
 	Round          uint64
 	Tip            ExperimentalCheckpoint
@@ -176,6 +177,9 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 	if out.Encode(node.pid) != nil {
 		t.Fatal("floor and peer readiness")
 	}
+	var certifiedPrefix []ExperimentalRoundTimeoutCertificate
+	var certifiedParent ExperimentalCheckpoint
+	var certifiedRoot [32]byte
 	for {
 		var req testStrictProcessRequest
 		if err := in.Decode(&req); err == io.EOF {
@@ -189,7 +193,18 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 			req.Relay = nil
 			resp = peer.send(ctx, dst, req)
 		} else if req.Progress {
+			certifiedPrefix = nil
 			resp = peer.progressRounds(ctx, init.History.Validators, node.runtime, timers, req, execute)
+			if resp.Status == "rounds-ready" {
+				current, stopped := node.runtime.Snapshot()
+				if !stopped && current.RoundFloor == uint64(len(resp.Prefix)) {
+					certifiedPrefix = resp.Prefix
+					certifiedParent, certifiedRoot = current.Parent, current.ParentRoot
+				}
+			}
+		} else if req.Certify {
+			resp = peer.certifyCandidate(ctx, init.History.Validators, node.runtime, timers, req,
+				certifiedParent, certifiedRoot, certifiedPrefix, execute)
 		} else if req.ReadTimeout {
 			resp = timers.read(ctx, req.TimeoutTarget)
 		} else if req.CollectTimeout {
@@ -529,6 +544,8 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 			}
 			_ = call(0, testStrictProcessRequest{History: h, Propose: true, Round: 1,
 				Proposal: ExperimentalUncommittedV3Proposal{Header: header, Transfers: transfers}}, "rejected")
+			_ = call(0, testStrictProcessRequest{History: h, Certify: true,
+				Proposal: ExperimentalUncommittedV3Proposal{Header: header, Transfers: transfers}}, "rejected")
 			break
 		}
 		if len(timeouts) != int(round) {
@@ -558,9 +575,27 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		broken := req
 		broken.Proposal.Header.StateRoot[0] ^= 1
 		refuse(leader, broken)
-		resp := call(leader, req, "proposal")
+		// A single unsigned candidate command. The proposer uses
+		// its own previously verified prefix, not one supplied by us.
+		certify := testStrictProcessRequest{History: h, Proposal: c, Certify: true}
+		refuse((leader+1)%live, certify)
+		remote := certify
+		_ = callFrom(followerIndex, leader, remote, "rejected")
+		badCandidate := certify
+		badCandidate.Proposal.Header.StateRoot[0] ^= 1
+		refuse(leader, badCandidate)
+		injected := certify
+		injected.Timeouts = timeouts
+		refuse(leader, injected)
+		collected := exchange(leader, certify, "candidate-certified")
+		if collected.Phases == nil || len(collected.Receipts) != 2*live ||
+			len(collected.Record) == 0 || len(collected.Vote) == 0 ||
+			VerifyPinnedExperimentalTwoPhaseCommit(*collected.Phases, header, header.RosterRoot, roster) != nil {
+			t.Fatal("leader returned invalid candidate certification")
+		}
+		acceptRecord(leader, collected.Record)
 		proposalCount[leader]++
-		proof, err := ParseBinary(resp.Vote)
+		proof, err := ParseBinary(collected.Vote)
 		if err != nil || !floors[leader].Journal.State.HasPrevote ||
 			floors[leader].Journal.State.LastPrevoteTarget != target || floors[leader].Journal.State.LastPrevoteRound != round ||
 			proof.Round != round || proof.Height != height ||
@@ -568,37 +603,14 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 			proof.VerifyCryptographic(g.network, 0, PurposeProposal) != nil {
 			t.Fatal("invalid process-owned scheduled proposal", err)
 		}
-		refuse(leader, req)
+		refuse(leader, certify)
 		c.Proposal = proof
 		bad := c
 		bad.Header.StateRoot[0] ^= 1
-		// Wrong transport-authenticated sender and corrupt leader proposal
-		// cannot reach the durable vote path. A subsequent valid request
-		// must still succeed, with no extra journal revision.
-		follower := (leader + 1) % live
-		if live >= 3 {
-			_ = callFrom((leader+2)%live, follower, testStrictProcessRequest{History: h, Proposal: c, Phase: PurposePrevote, Timeouts: timeouts}, "rejected")
-		}
-		_ = callFrom(leader, follower, testStrictProcessRequest{History: h, Proposal: bad, Phase: PurposePrevote, Timeouts: timeouts}, "rejected")
-		// One command invokes both phases in the scheduled proposer
-		// process. The parent does not construct either certificate.
-		collect := testStrictProcessRequest{History: h, Proposal: c, Collect: true, Timeouts: timeouts}
-		if live == 2 {
-			failed := exchange(leader, collect, "collection-failed")
-			if failed.Phases != nil || len(failed.Receipts) != 0 || len(failed.Record) != 0 || len(failed.Vote) != 0 {
-				t.Fatal("insufficient quorum returned certification")
-			}
-			if len(h.Blocks) != 0 || parent.Height != 0 {
-				t.Fatal("insufficient quorum advanced history")
-			}
-			break
-		}
-		collected := exchange(leader, collect, "certified")
-		if collected.Phases == nil || len(collected.Receipts) != 2*live ||
-			len(collected.Record) != 0 || len(collected.Vote) != 0 ||
-			VerifyPinnedExperimentalTwoPhaseCommit(*collected.Phases, header, header.RosterRoot, roster) != nil {
-			t.Fatal("leader returned invalid two-phase proof")
-		}
+		// Negative requests after certification must not change any
+		// journal or release a second signature.
+		_ = callFrom((leader+2)%live, followerIndex, testStrictProcessRequest{History: h, Proposal: c, Phase: PurposePrevote, Timeouts: timeouts}, "rejected")
+		_ = callFrom(leader, followerIndex, testStrictProcessRequest{History: h, Proposal: bad, Phase: PurposePrevote, Timeouts: timeouts}, "rejected")
 		pv, pc := collected.Phases.PrevoteQC, collected.Phases.PrecommitQC
 		ordered := append([]Validator(nil), roster...)
 		sort.Slice(ordered, func(i, j int) bool {
@@ -669,6 +681,6 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		if certifiedTimeouts < 2 {
 			t.Fatal("missing certified round changes")
 		}
-		t.Log("ZAR3_CERTIFIED_LEADER_READINESS_H1_H2_PASS")
+		t.Log("ZAR3_LOCAL_PREFIX_CANDIDATE_CERTIFICATION_H1_H2_PASS")
 	}
 }

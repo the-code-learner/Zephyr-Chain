@@ -24,7 +24,7 @@ func (p *testStrictPeer) progressRounds(ctx context.Context, roster []Validator,
 	fail := testStrictProcessResponse{Status: "rounds-failed"}
 	if ctx.Err() != nil || !req.Progress || req.Round != 0 ||
 		req.Timeout || req.ReadTimeout || req.ReadReady || req.CollectTimeout || req.Propose || req.Advance ||
-		req.Collect || req.Phase != 0 || req.QC != nil || len(req.Relay) != 0 || len(req.Timeouts) != 0 {
+		req.Collect || req.Certify || req.Phase != 0 || req.QC != nil || len(req.Relay) != 0 || len(req.Timeouts) != 0 {
 		return fail
 	}
 	initial, stopped := runtime.Snapshot()
