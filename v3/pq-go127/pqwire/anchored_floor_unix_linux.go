@@ -88,30 +88,43 @@ func ServeExperimentalAnchoredFloorUnixConn(ctx context.Context, c *net.UnixConn
 	if err != nil || ctx.Err() != nil || len(raw) < 5 || !bytes.Equal(raw[:4], []byte("ZSF3")) {
 		return ErrExperimentalFencing
 	}
-	var reply []byte
-	switch raw[4] {
-	case 1:
-		if len(raw) != 5 {
-			return ErrExperimentalFencing
-		}
-		record, err := store.Load(ctx, pin, key)
-		if err != nil || len(record) != anchoredValidatorWireSize {
-			return ErrExperimentalFencing
-		}
-		reply = append([]byte("ZSR3\x01"), record...)
-	case 2:
-		if len(raw) != 5+2*anchoredValidatorWireSize ||
-			store.CompareAndSwap(ctx, pin, key, raw[5:5+anchoredValidatorWireSize], raw[5+anchoredValidatorWireSize:]) != nil {
-			return ErrExperimentalFencing
-		}
-		reply = []byte("ZSR3\x02")
-	default:
-		return ErrExperimentalFencing
+	reply, err := applyAnchoredFloorRequest(ctx, store, pin, key, raw)
+	if err != nil {
+		return err
 	}
 	if ctx.Err() != nil || anchoredFloorWrite(c, reply) != nil {
 		return ErrExperimentalFencing
 	}
 	return nil
+}
+
+// Shared fixed-frame application boundary. Transport authentication and
+// complete bounded framing must have succeeded before this function.
+func applyAnchoredFloorRequest(ctx context.Context, store *ExperimentalLocalAnchoredFloorStore, pin ExperimentalGenesisPin, key, raw []byte) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || store == nil || len(raw) < 5 || !bytes.Equal(raw[:4], []byte("ZSF3")) {
+		return nil, ErrExperimentalFencing
+	}
+	var reply []byte
+	switch raw[4] {
+	case 1:
+		if len(raw) != 5 {
+			return nil, ErrExperimentalFencing
+		}
+		record, err := store.Load(ctx, pin, key)
+		if err != nil || len(record) != anchoredValidatorWireSize {
+			return nil, ErrExperimentalFencing
+		}
+		reply = append([]byte("ZSR3\x01"), record...)
+	case 2:
+		if len(raw) != 5+2*anchoredValidatorWireSize ||
+			store.CompareAndSwap(ctx, pin, key, raw[5:5+anchoredValidatorWireSize], raw[5+anchoredValidatorWireSize:]) != nil {
+			return nil, ErrExperimentalFencing
+		}
+		reply = []byte("ZSR3\x02")
+	default:
+		return nil, ErrExperimentalFencing
+	}
+	return reply, nil
 }
 
 func (s *ExperimentalUnixAnchoredFloorStore) exchange(ctx context.Context, pin ExperimentalGenesisPin, key, request []byte, op byte, replySize int) ([]byte, error) {

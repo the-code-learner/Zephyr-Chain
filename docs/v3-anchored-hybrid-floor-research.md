@@ -1,0 +1,5 @@
+# Research: authenticated hybrid TLS floor transport
+
+P0 #290/#327. Reuses existing ZPH3/ZPA3 one-use peer challenge and mutual ML-DSA exporter role proofs over strictly negotiated TLS1.3 X25519MLKEM768. The transport network domain hashes the entire installed genesis pin, validator key and ordered, distinct transport keys. One exact bounded CAS/load request per connection after mutual admission; no listener, enrollment, retry, fallback or peer-selected destination. Shared application framing with Unix adapter. Real loopback TLS test rejects wrong requester/responder identity and bare TLS request, releases an actual execution-verified prevote via strict runtime and checks the durable remote adapter floor; stale CAS rejected.
+
+Research only: test x509 trust is classical, ML-DSA application identity is separately pinned. The server still trusts the authorized CAS caller and the local filesystem; no hardware custody, independent operators, whole-host rollback defense or WAN consensus is proven. The server operator must provide the listener, shared bounded responder journal, admission/concurrency limits and independently installed keys. No D1/Fly changes.

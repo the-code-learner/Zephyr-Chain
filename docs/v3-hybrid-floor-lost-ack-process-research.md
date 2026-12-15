@@ -1,0 +1,5 @@
+# Research: real process death after floor CAS before acknowledgement
+
+P0 #290/#327. Adds a live loopback hybrid TLS subprocess test. The child generates a separate ML-DSA transport identity and receives only public namespace/client configuration. It authenticates using the existing exporter-bound admission, performs the real durable CAS, reports the fault boundary over the private test stdout and blocks before sending acknowledgement. Parent sends SIGKILL, checks signal termination, verifies no validator evidence escaped, exact matching local and floor successor, permanent session stop and stale snapshot refusal. A replacement child using the same disk but a new transport identity is rejected under the old ML-DSA pin; explicitly pinned replacement may read the preserved public floor, not automatically resume signing.
+
+This test is same-host, disposable and uses an independently generated classical test TLS certificate plus ML-DSA application identity. It does not prove restart with the original transport key, power-loss durability, independent operator custody, whole-host rollback defense or WAN finality. No provider or D1 changes.
