@@ -297,6 +297,19 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 	if err := os.Remove(operatorSeedPath); err != nil {
 		t.Fatal("fixture operator seed isolation", err)
 	}
+	// Verify the exact public proof from the actual guest snapshot using
+	// the public-only executable, before constructing the floor channel.
+	// The issuer seed has already been removed.
+	verifyProof := exec.CommandContext(ctx, filepath.Join(bin, "zephyr-v3-enroll-research"),
+		"-operation", "verify-wan-floor", "-expected", initialPath,
+		"-wan-scope", scopePath, "-wan-operator-pin", operatorPath, "-wan-client-public", clientPublicPath,
+		"-wan-responder-public", responderPath, "-wan-certificate", certificatePath, "-wan-proof", proofPath)
+	verifiedScope, err := verifyProof.Output()
+	expectedScopeJSON, marshalErr := json.Marshal(scope)
+	if err != nil || marshalErr != nil || !bytes.Equal(verifiedScope, append(expectedScopeJSON, '\n')) {
+		t.Fatal("public verifier rejected actual guest identity", err)
+	}
+	t.Log("ZAR3_WAN_PUBLIC_PREPARE_ISSUE_VERIFY_EXECUTABLE_PASS")
 	values := signed.Values
 	now := time.Now()
 	if values.Scope != scope || values.NotAfterUnix != expiry ||

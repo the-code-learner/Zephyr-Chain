@@ -92,23 +92,29 @@ func SignExperimentalWANFloorPin(key *mldsa.PrivateKey, v ExperimentalWANFloorPi
 	return ExperimentalSignedWANFloorPin{Values: v, OperatorKey: pub, SignedWitness: raw}, nil
 }
 
-// NewExperimentalOperatorPinnedWANFloorStore authenticates off-path
-// enrollment before constructing the existing mutually authenticated
-// hybrid floor channel. expectedScope, expectedOperator and initialRecord
-// MUST be independently installed, never derived from the signed packet.
-// Admission is time-bounded; this does not implement session revocation,
-// independent operator custody, or attestation of the underlying VM.
-func NewExperimentalOperatorPinnedWANFloorStore(expectedScope ExperimentalWANFloorScope, expectedOperator [32]byte, initialRecord []byte, client *mldsa.PrivateKey, responder, certDER []byte, signed ExperimentalSignedWANFloorPin, now time.Time) (*ExperimentalHybridAnchoredFloorStore, error) {
-	refuse := func() (*ExperimentalHybridAnchoredFloorStore, error) { return nil, ErrExperimentalFencing }
+// VerifyExperimentalWANFloorPin authenticates the independently installed
+// public enrollment inputs before any network setup. It takes no private
+// key and opens no connection. It does not attest physical custody or
+// actual tunnel readiness, and its result is not a substitute for the
+// validator's own admission and mutual channel authentication.
+func VerifyExperimentalWANFloorPin(expectedScope ExperimentalWANFloorScope, expectedOperator [32]byte, initialRecord, client, responder, certDER []byte, signed ExperimentalSignedWANFloorPin, now time.Time) error {
+	_, _, err := verifyExperimentalWANFloorPin(expectedScope, expectedOperator, initialRecord, client, responder, certDER, signed, now)
+	return err
+}
+
+func verifyExperimentalWANFloorPin(expectedScope ExperimentalWANFloorScope, expectedOperator [32]byte, initialRecord, client, responder, certDER []byte, signed ExperimentalSignedWANFloorPin, now time.Time) (ExperimentalAnchoredValidatorRecord, *x509.Certificate, error) {
+	refuse := func() (ExperimentalAnchoredValidatorRecord, *x509.Certificate, error) {
+		return ExperimentalAnchoredValidatorRecord{}, nil, ErrExperimentalFencing
+	}
 	v := signed.Values
 	if !v.valid() || v.Scope != expectedScope || expectedOperator == ([32]byte{}) ||
-		now.Unix() < v.NotBeforeUnix || now.Unix() >= v.NotAfterUnix || client == nil ||
+		now.Unix() < v.NotBeforeUnix || now.Unix() >= v.NotAfterUnix || len(client) != PublicKeySize ||
 		len(initialRecord) != anchoredValidatorWireSize || len(responder) != PublicKeySize ||
 		len(certDER) == 0 || len(certDER) > 4096 ||
 		len(signed.OperatorKey) != PublicKeySize || len(signed.SignedWitness) != WireSize ||
 		sha256.Sum256(signed.OperatorKey) != expectedOperator ||
 		sha256.Sum256(initialRecord) != v.RecordSHA256 ||
-		sha256.Sum256(client.PublicKey().Bytes()) != v.ClientSHA256 ||
+		sha256.Sum256(client) != v.ClientSHA256 ||
 		sha256.Sum256(responder) != v.ResponderSHA256 || sha256.Sum256(certDER) != v.CertificateSHA256 ||
 		expectedOperator == v.ClientSHA256 || expectedOperator == v.ResponderSHA256 {
 		return refuse()
@@ -116,6 +122,9 @@ func NewExperimentalOperatorPinnedWANFloorStore(expectedScope ExperimentalWANFlo
 	record, err := ParseExperimentalAnchoredValidatorRecord(initialRecord)
 	if err != nil || record.Parent.Height != 0 || record.Journal.Revision != 1 ||
 		record.RoundFloor != 0 || sha256.Sum256(record.Journal.ValidatorPublicKey) == expectedOperator {
+		return refuse()
+	}
+	if _, err := newExperimentalFloorChannel(record.GenesisPin, record.Journal.ValidatorPublicKey, client, responder); err != nil {
 		return refuse()
 	}
 	network := wanFloorPinNetwork(expectedScope)
@@ -132,6 +141,22 @@ func NewExperimentalOperatorPinnedWANFloorStore(expectedScope ExperimentalWANFlo
 		!bytes.Equal(cert.RawIssuer, cert.RawSubject) || cert.CheckSignatureFrom(cert) != nil {
 		return refuse()
 	}
+	return record, cert, nil
+}
+
+// NewExperimentalOperatorPinnedWANFloorStore independently re-verifies
+// the same public enrollment before constructing the authenticated channel.
+// No caller's earlier offline verification is trusted as authorization.
+func NewExperimentalOperatorPinnedWANFloorStore(expectedScope ExperimentalWANFloorScope, expectedOperator [32]byte, initialRecord []byte, client *mldsa.PrivateKey, responder, certDER []byte, signed ExperimentalSignedWANFloorPin, now time.Time) (*ExperimentalHybridAnchoredFloorStore, error) {
+	refuse := func() (*ExperimentalHybridAnchoredFloorStore, error) { return nil, ErrExperimentalFencing }
+	if client == nil {
+		return refuse()
+	}
+	record, cert, err := verifyExperimentalWANFloorPin(expectedScope, expectedOperator, initialRecord, client.PublicKey().Bytes(), responder, certDER, signed, now)
+	if err != nil {
+		return refuse()
+	}
+	v := signed.Values
 	roots := x509.NewCertPool()
 	roots.AddCert(cert)
 	store, err := NewExperimentalHybridAnchoredFloorStore(expectedScope.Address, "zephyr-floor.invalid", roots,

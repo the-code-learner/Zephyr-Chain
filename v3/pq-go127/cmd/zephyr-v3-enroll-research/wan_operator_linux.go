@@ -104,3 +104,54 @@ func signWANFloor(seedPath, initialPath, scopePath, operatorPath, clientPath, re
 	// automatic registration or claim that the input provenance was proven.
 	return json.NewEncoder(os.Stdout).Encode(signed)
 }
+
+// Public-only verification for the original runner before route setup.
+// Output the independently supplied canonical scope only after the actual
+// ML-DSA signature, roles, record, certificate and time window verify.
+func verifyWANFloor(initialPath, scopePath, operatorPath, clientPath, responderPath, certPath, proofPath string) error {
+	refused := errors.New("WAN public enrollment verification refused")
+	readCanonical := func(path string, limit int64, dst any) bool {
+		raw, err := readFile(path, limit, false)
+		if err != nil || json.Unmarshal(raw, dst) != nil {
+			return false
+		}
+		canonical, err := json.Marshal(dst)
+		return err == nil && bytes.Equal(bytes.TrimSpace(raw), canonical)
+	}
+	var scope pqwire.ExperimentalWANFloorScope
+	var proof pqwire.ExperimentalSignedWANFloorPin
+	if !readCanonical(scopePath, 2048, &scope) || !readCanonical(proofPath, 64<<10, &proof) {
+		return refused
+	}
+	initial, err := readFile(initialPath, 64<<10, false)
+	if err != nil {
+		return refused
+	}
+	pinBytes, err := readFile(operatorPath, 32, false)
+	if err != nil || len(pinBytes) != 32 {
+		return refused
+	}
+	var pin [32]byte
+	copy(pin[:], pinBytes)
+	client, err := readFile(clientPath, pqwire.PublicKeySize, false)
+	if err != nil {
+		return refused
+	}
+	responder, err := readFile(responderPath, pqwire.PublicKeySize, false)
+	if err != nil {
+		return refused
+	}
+	certPEM, err := readFile(certPath, 64<<10, false)
+	if err != nil {
+		return refused
+	}
+	block, rest := pem.Decode(certPEM)
+	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 ||
+		!bytes.HasPrefix(bytes.TrimSpace(certPEM), []byte("-----BEGIN CERTIFICATE-----")) {
+		return refused
+	}
+	if pqwire.VerifyExperimentalWANFloorPin(scope, pin, initial, client, responder, block.Bytes, proof, time.Now()) != nil {
+		return refused
+	}
+	return json.NewEncoder(os.Stdout).Encode(scope)
+}

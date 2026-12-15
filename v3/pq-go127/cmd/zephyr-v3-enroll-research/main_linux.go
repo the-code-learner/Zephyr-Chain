@@ -140,7 +140,7 @@ func prepareRecord(pinPath, historyPath, voterPath string) error {
 }
 
 func run() error {
-	op := flag.String("operation", "", "generate-key | public-key | prepare-record | prepare-wan-material | enroll-signer | enroll-floor | sign-wan-floor")
+	op := flag.String("operation", "", "generate-key | public-key | prepare-record | prepare-wan-material | enroll-signer | enroll-floor | sign-wan-floor | verify-wan-floor")
 	seed := flag.String("seed", "", "local raw ML-DSA-65 seed path (0600)")
 	dir := flag.String("directory", "", "dedicated existing empty role directory (0700)")
 	expected := flag.String("expected", "", "independently retained exact initial public ZAR3 record")
@@ -153,9 +153,21 @@ func run() error {
 	wanResponder := flag.String("wan-responder-public", "", "independently reviewed raw responder public key")
 	wanCertificate := flag.String("wan-certificate", "", "independently reviewed exact PEM leaf")
 	wanExpiry := flag.Int64("wan-expiry-unix", 0, "absolute operator-approved enrollment expiry")
+	wanProof := flag.String("wan-proof", "", "exact public signed WAN proof JSON (verification only)")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return errors.New("unexpected positional argument")
+	}
+	if *op == "verify-wan-floor" {
+		if *seed != "" || *dir != "" || *historyPath != "" || *pinPath != "" || *voterPath != "" ||
+			*expected == "" || *wanScope == "" || *wanOperator == "" || *wanClient == "" ||
+			*wanResponder == "" || *wanCertificate == "" || *wanProof == "" || *wanExpiry != 0 {
+			return errors.New("complete public WAN verification inputs only")
+		}
+		return verifyWANFloor(*expected, *wanScope, *wanOperator, *wanClient, *wanResponder, *wanCertificate, *wanProof)
+	}
+	if *wanProof != "" {
+		return errors.New("WAN proof flag requires verify-wan-floor")
 	}
 	if *op == "prepare-wan-material" {
 		if *seed != "" || *dir != "" || *expected != "" || *pinPath == "" || *historyPath == "" || *voterPath == "" ||
