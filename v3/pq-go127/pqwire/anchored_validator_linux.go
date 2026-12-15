@@ -257,9 +257,11 @@ func verifyAnchoredValidatorParent(r ExperimentalAnchoredValidatorRecord, h Expe
 	return ErrExperimentalFencing
 }
 
-// Provision requires a fresh operator-authorized identity, exact record
-// and verified parent. Never called by open/sign/advance. Both formats
-// must be absent; no in-place conversion of an existing journal.
+// Ordinary provisioning is restricted to the authenticated genesis.
+// A validator entering later must use fresh pending-roster admission;
+// a retained identity must advance its existing journal. A trusted operator
+// must still ensure genesis provisioning occurs only once globally.
+// Both formats must be absent; no in-place conversion or recovery reset.
 func ProvisionExperimentalAnchoredValidator(dir string, r ExperimentalAnchoredValidatorRecord, h ExperimentalValidatorHistory) error {
 	return provisionAnchoredValidator(dir, r, h, false)
 }
@@ -303,7 +305,8 @@ func freshActivationKey(key []byte, h ExperimentalValidatorHistory) bool {
 
 func provisionAnchoredValidator(dir string, r ExperimentalAnchoredValidatorRecord, h ExperimentalValidatorHistory, pending bool) error {
 	return withLocalValidatorLock(dir, func() error {
-		if r.Journal.Revision != 1 || !absentValidatorRecord(dir, anchoredValidatorState) ||
+		if r.Journal.Revision != 1 || (!pending && r.Parent.Height != 0) ||
+			!absentValidatorRecord(dir, anchoredValidatorState) ||
 			!absentValidatorRecord(dir, localValidatorState) || verifyAnchoredValidatorParent(r, h, pending) != nil ||
 			(pending && !freshActivationKey(r.Journal.ValidatorPublicKey, h)) {
 			return ErrExperimentalFencing
