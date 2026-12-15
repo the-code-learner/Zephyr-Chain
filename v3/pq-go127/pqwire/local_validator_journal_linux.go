@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -27,12 +28,14 @@ const (
 type ExperimentalLocalValidatorJournal struct {
 	dir      string
 	expected ExperimentalSigningJournalEntry
+	consumed atomic.Bool
 }
 
 // OpenExperimentalLocalValidatorJournal checks the independently retained
 // exact record before allowing any operation. The handle is intentionally
-// one revision only: it can CAS once, then read the confirmed successor.
-// To continue signing, a trusted caller must open a new handle with the
+// one revision only: it returns the confirmed successor with the vote.
+// It is consumed before attempting a durable write, even on failure.
+// Never copy the handle by value. To continue signing, open a new handle with the
 // independently retained successor. A stale handle cannot follow a newer
 // record or silently adopt a restored revision. No signing key is stored.
 func OpenExperimentalLocalValidatorJournal(dir string, expected ExperimentalSigningJournalEntry) (*ExperimentalLocalValidatorJournal, error) {
@@ -144,13 +147,13 @@ func ProvisionExperimentalLocalValidatorJournal(dir string, initial Experimental
 	})
 }
 
-// Load allows exactly the opening record. The successor is returned only
-// by the atomic CAS helper below, not by accepting arbitrary disk bytes.
+// Load allows exactly the opening record before the handle is consumed.
+// A successor is returned by signing, not by accepting arbitrary disk bytes.
 func (j *ExperimentalLocalValidatorJournal) Load(ctx context.Context, key []byte) (ExperimentalSigningJournalEntry, error) {
 	fail := func() (ExperimentalSigningJournalEntry, error) {
 		return ExperimentalSigningJournalEntry{}, ErrExperimentalFencing
 	}
-	if j == nil || ctx == nil || ctx.Err() != nil || !bytes.Equal(key, j.expected.ValidatorPublicKey) {
+	if j == nil || j.consumed.Load() || ctx == nil || ctx.Err() != nil || !bytes.Equal(key, j.expected.ValidatorPublicKey) {
 		return fail()
 	}
 	var out ExperimentalSigningJournalEntry
@@ -180,7 +183,7 @@ func (j *ExperimentalLocalValidatorJournal) reserveLocalValidatorIntent(
 	fail := func() (ExperimentalSigningJournalEntry, Evidence, error) {
 		return ExperimentalSigningJournalEntry{}, Evidence{}, ErrExperimentalFencing
 	}
-	if j == nil || ctx == nil || ctx.Err() != nil || key == nil ||
+	if j == nil || j.consumed.Load() || ctx == nil || ctx.Err() != nil || key == nil ||
 		!bytes.Equal(key.PublicKey().Bytes(), j.expected.ValidatorPublicKey) || target == ([32]byte{}) {
 		return fail()
 	}
@@ -210,7 +213,8 @@ func (j *ExperimentalLocalValidatorJournal) reserveLocalValidatorIntent(
 			return ErrExperimentalFencing
 		}
 		next, err := experimentalNextJournal(current, state)
-		if err != nil || ctx.Err() != nil || writeLocalValidatorJournal(j.dir, next) != nil || ctx.Err() != nil {
+		if err != nil || ctx.Err() != nil || !j.consumed.CompareAndSwap(false, true) ||
+			writeLocalValidatorJournal(j.dir, next) != nil || ctx.Err() != nil {
 			return ErrExperimentalFencing
 		}
 		e, err := SignExperimental(key, phase, state.Network, state.Epoch, state.Height, round, target)

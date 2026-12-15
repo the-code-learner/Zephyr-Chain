@@ -136,6 +136,11 @@ func TestV3LocalValidatorJournalCASAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	precommitHandle := j
+	beforeCommit, err := floor.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
 	locked, e, err := j.SignPrecommit(ctx, key, polka, f.parent.ActiveRosterRoot, f.rosterA)
 	if err != nil || locked.Revision != 4 || e.VerifyCryptographic(f.network, 7, PurposePrecommit) != nil || !locked.State.Locked {
 		t.Fatal("precommit lock not durable")
@@ -166,6 +171,14 @@ func TestV3LocalValidatorJournalCASAndRestart(t *testing.T) {
 	}
 	if _, e, err := j.SignPrevote(ctx, other, 3, target); err == nil || len(e.Signature) != 0 {
 		t.Fatal("foreign key used journal")
+	}
+	// Even when its original bytes reappear, a consumed in-memory
+	// handle must never authorize a second write or vote.
+	if err := os.WriteFile(state, beforeCommit, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, e, err := precommitHandle.SignPrevote(ctx, key, 3, [32]byte{0xfa}); err == nil || len(e.Signature) != 0 {
+		t.Fatal("consumed handle reused after local restore")
 	}
 	if err := os.WriteFile(state, initial, 0o600); err != nil {
 		t.Fatal(err)

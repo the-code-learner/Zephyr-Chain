@@ -5,7 +5,7 @@ with an explicit independently retained exact floor. No mandatory provider,
 D1, network, external module or remote verifier. It deliberately does NOT
 implement the global monotonic journal interface or claim to meet its
 multi-host antirollback contract. One handle authorizes only one exact
-revision; no automatic adoption of a newer record from disk. Trusted
+revision; no automatic adoption of a newer record from disk. A handle is consumed before attempting any write, even an ambiguous failure, and cannot be reused after local bytes are restored in the same process. Trusted
 operator provisions a new identity once, and must independently retain
 the returned successor BEFORE publishing a vote or opening another handle.
 
