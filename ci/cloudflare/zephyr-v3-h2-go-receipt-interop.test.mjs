@@ -121,9 +121,9 @@ function fakeD1(){
         const key=values[5]+':'+values[6]+':'+values[7];
         if(rows.has(values[0])||[...rows.values()].some(v=>
           v[5]+':'+v[6]+':'+v[7]===key))
-          return {meta:{changes:0}};
+          return {success:true,meta:{changes:0}};
         rows.set(values[0],values);
-        return {meta:{changes:1}};
+        return {success:true,meta:{changes:1}};
       }};
     }};
   }};
