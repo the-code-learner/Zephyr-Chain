@@ -19,8 +19,8 @@ import (
 )
 
 const anchoredValidatorState = "validator.zsa3"
-const anchoredValidatorDomain = "zephyr/v3/research/anchored-validator-journal/1"
-const anchoredValidatorWireSize = 4 + ExperimentalSigningJournalWireSize + 6*32 + 3*32 + 16 + 32 + 32 + 32
+const anchoredValidatorDomain = "zephyr/v3/research/anchored-validator-journal/2"
+const anchoredValidatorWireSize = 4 + ExperimentalSigningJournalWireSize + 6*32 + 3*32 + 24 + 32 + 32 + 32
 
 // ExperimentalAnchoredValidatorRecord is a distinct, experimental local
 // format. It atomically binds the existing ZSJ3 lock and revision to the
@@ -30,6 +30,7 @@ type ExperimentalAnchoredValidatorRecord struct {
 	GenesisPin     ExperimentalGenesisPin
 	Parent         ExperimentalCheckpoint
 	ParentRoot     [32]byte
+	RoundFloor     uint64
 	PreviousDigest [32]byte
 	Digest         [32]byte
 }
@@ -39,7 +40,7 @@ func (r ExperimentalAnchoredValidatorRecord) payload() ([]byte, error) {
 	if err != nil {
 		return nil, ErrExperimentalFencing
 	}
-	out := append([]byte("ZSA3"), j...)
+	out := append([]byte("ZAR3"), j...)
 	p := r.GenesisPin
 	for _, v := range [][32]byte{p.ChainID, p.Network, p.ManifestCommitment, p.AuthorityCouncilRoot, p.ReleaseDigest, p.ProtocolPolicyDigest,
 		r.Parent.Network, r.Parent.BlockHash, r.Parent.ActiveRosterRoot, r.ParentRoot, r.PreviousDigest} {
@@ -49,6 +50,8 @@ func (r ExperimentalAnchoredValidatorRecord) payload() ([]byte, error) {
 	binary.BigEndian.PutUint64(n[:], r.Parent.Height)
 	out = append(out, n[:]...)
 	binary.BigEndian.PutUint64(n[:], r.Parent.ActiveEpoch)
+	out = append(out, n[:]...)
+	binary.BigEndian.PutUint64(n[:], r.RoundFloor)
 	return append(out, n[:]...), nil
 }
 
@@ -68,7 +71,8 @@ func (r ExperimentalAnchoredValidatorRecord) commitment() ([32]byte, error) {
 
 func (r ExperimentalAnchoredValidatorRecord) validate() error {
 	p, j := r.Parent, r.Journal
-	if j.Validate() != nil || p.Height == math.MaxUint64 || p.Height+1 != j.State.Height ||
+	if j.Validate() != nil || r.RoundFloor > MaxExperimentalCertifiedRound ||
+		(j.Revision == 1 && r.RoundFloor != 0) || p.Height == math.MaxUint64 || p.Height+1 != j.State.Height ||
 		p.ActiveEpoch != j.State.Epoch || p.Network != j.State.Network || p.Network != r.GenesisPin.Network ||
 		(j.Revision == 1) != (r.PreviousDigest == ([32]byte{})) {
 		return ErrExperimentalFencing
@@ -102,7 +106,7 @@ func ParseExperimentalAnchoredValidatorRecord(raw []byte) (ExperimentalAnchoredV
 	fail := func() (ExperimentalAnchoredValidatorRecord, error) {
 		return ExperimentalAnchoredValidatorRecord{}, ErrExperimentalFencing
 	}
-	if len(raw) != anchoredValidatorWireSize || !bytes.Equal(raw[:4], []byte("ZSA3")) {
+	if len(raw) != anchoredValidatorWireSize || !bytes.Equal(raw[:4], []byte("ZAR3")) {
 		return fail()
 	}
 	j, err := ParseExperimentalSigningJournal(raw[4 : 4+ExperimentalSigningJournalWireSize])
@@ -119,7 +123,8 @@ func ParseExperimentalAnchoredValidatorRecord(raw []byte) (ExperimentalAnchoredV
 	}
 	r.Parent.Height = binary.BigEndian.Uint64(raw[at : at+8])
 	r.Parent.ActiveEpoch = binary.BigEndian.Uint64(raw[at+8 : at+16])
-	copy(r.Digest[:], raw[at+16:])
+	r.RoundFloor = binary.BigEndian.Uint64(raw[at+16 : at+24])
+	copy(r.Digest[:], raw[at+24:])
 	if r.validate() != nil {
 		return fail()
 	}
@@ -128,7 +133,7 @@ func ParseExperimentalAnchoredValidatorRecord(raw []byte) (ExperimentalAnchoredV
 
 func equalAnchoredValidator(a, b ExperimentalAnchoredValidatorRecord) bool {
 	return a.GenesisPin == b.GenesisPin && a.Parent == b.Parent && a.ParentRoot == b.ParentRoot &&
-		a.PreviousDigest == b.PreviousDigest && a.Digest == b.Digest && equalLocalValidatorJournal(a.Journal, b.Journal)
+		a.RoundFloor == b.RoundFloor && a.PreviousDigest == b.PreviousDigest && a.Digest == b.Digest && equalLocalValidatorJournal(a.Journal, b.Journal)
 }
 
 func absentValidatorRecord(dir, name string) bool {
@@ -382,6 +387,9 @@ func (v *ExperimentalAnchoredValidator) signClassified(ctx context.Context, key 
 			return ErrExperimentalFencing
 		}
 		a := ExperimentalLocalValidatorProposalAnchor{JournalDigest: r.Journal.Digest, GenesisPin: r.GenesisPin, Parent: r.Parent, ParentStateRoot: r.ParentRoot}
+		if c.Proposal.Round < r.RoundFloor {
+			return errAnchoredVoteAdmission
+		}
 		target, roster, err := verifyLocalValidatorProposalMode(r.Journal, a, h.Genesis, h.Council, h.Validators, h.Accounts, h.Blocks, c, pending, handover)
 		if err != nil {
 			return errAnchoredVoteAdmission
@@ -505,7 +513,7 @@ func (v *ExperimentalAnchoredValidator) advance(ctx context.Context, h Experimen
 			// NEVER reserved any signing intent at this exact height.
 			// In particular, a proposer reservation is not pristine.
 			pristine, err := NewExperimentalConservativeLock(s.Network, s.Epoch, s.Height)
-			if pending || v.floor == nil || err != nil || s != pristine {
+			if pending || v.floor == nil || r.RoundFloor != 0 || err != nil || s != pristine {
 				return ErrExperimentalFencing
 			}
 		} else if !s.Locked || !s.HasPrecommit || tip.BlockHash != s.LockedTarget ||
@@ -553,6 +561,7 @@ func (v *ExperimentalAnchoredValidator) advance(ctx context.Context, h Experimen
 		}
 		next.Journal.Digest = experimentalJournalDigest(next.Journal)
 		next.Parent, next.ParentRoot, next.PreviousDigest = tip, root, r.Digest
+		next.RoundFloor = 0
 		next.Digest, err = next.commitment()
 		if err != nil || ctx.Err() != nil || !v.consumed.CompareAndSwap(false, true) ||
 			writeAnchoredValidator(v.dir, next) != nil || ctx.Err() != nil ||

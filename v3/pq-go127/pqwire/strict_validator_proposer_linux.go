@@ -31,7 +31,7 @@ func (v *ExperimentalAnchoredValidator) proposeReserved(ctx context.Context, key
 			return ErrExperimentalFencing
 		}
 		s := r.Journal.State
-		if s.HasPrevote && round <= s.LastPrevoteRound {
+		if round < r.RoundFloor || (s.HasPrevote && round <= s.LastPrevoteRound) {
 			return errAnchoredVoteAdmission
 		}
 		target, err := c.Header.Commitment()
