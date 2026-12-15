@@ -10,6 +10,7 @@ import (
 	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -94,6 +95,26 @@ func validRequest(req request) bool {
 	}
 }
 
+// Canonical public JSON avoids duplicate fields and conflicting encodings.
+// Both independent inputs and the signed packet are local files, never
+// obtained from stdin or a remote floor response.
+func readCanonicalJSON(path string, dst any) error {
+	raw, err := readFile(path, 64<<10, false)
+	if err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(dst) != nil {
+		return errors.New("invalid public enrollment JSON")
+	}
+	canonical, err := json.Marshal(dst)
+	if err != nil || !bytes.Equal(bytes.TrimSpace(raw), canonical) {
+		return errors.New("noncanonical public enrollment JSON")
+	}
+	return nil
+}
+
 func run() error {
 	dir := flag.String("journal-dir", "", "existing enrolled local signer directory (0700)")
 	expected := flag.String("expected", "", "independently retained exact public ZAR3 record")
@@ -103,7 +124,15 @@ func run() error {
 	addr := flag.String("floor-address", "", "operator-pinned floor TCP endpoint")
 	hostname := flag.String("floor-hostname", "", "verified TLS server hostname")
 	rootPath := flag.String("tls-root", "", "independently installed PEM trust roots")
+	wanScope := flag.String("wan-scope", "", "independently installed canonical original-run scope JSON")
+	wanOperator := flag.String("wan-operator-pin", "", "independently installed raw 32-byte operator fingerprint")
+	wanInitial := flag.String("wan-initial", "", "independently retained initial public ZAR3 record")
+	wanProof := flag.String("wan-proof", "", "canonical signed WAN floor pin JSON")
 	flag.Parse()
+	wan := *wanScope != "" || *wanOperator != "" || *wanInitial != "" || *wanProof != ""
+	if wan && (*wanScope == "" || *wanOperator == "" || *wanInitial == "" || *wanProof == "" || *hostname != "zephyr-floor.invalid") {
+		return errors.New("complete independent WAN enrollment required")
+	}
 	if flag.NArg() != 0 || *dir == "" || *expected == "" || *voterPath == "" || *clientPath == "" ||
 		*serverPath == "" || *addr == "" || *hostname == "" || *rootPath == "" {
 		return errors.New("explicit existing identity and floor configuration required")
@@ -143,19 +172,58 @@ func run() error {
 	if err != nil || len(server) != pqwire.PublicKeySize {
 		return errors.New("invalid pinned responder identity")
 	}
-	pem, err := readFile(*rootPath, 64<<10, false)
-	roots := x509.NewCertPool()
-	if err != nil || !roots.AppendCertsFromPEM(pem) {
+	certPEM, err := readFile(*rootPath, 64<<10, false)
+	if err != nil {
 		return errors.New("invalid trust roots")
 	}
-	store, err := pqwire.NewExperimentalHybridAnchoredFloorStore(*addr, *hostname, roots, record.GenesisPin,
-		record.Journal.ValidatorPublicKey, client, server)
-	if err != nil {
-		return errors.New("invalid floor configuration")
+	var store *pqwire.ExperimentalHybridAnchoredFloorStore
+	var expiry time.Time
+	if wan {
+		var scope pqwire.ExperimentalWANFloorScope
+		var proof pqwire.ExperimentalSignedWANFloorPin
+		if readCanonicalJSON(*wanScope, &scope) != nil || readCanonicalJSON(*wanProof, &proof) != nil || scope.Address != *addr {
+			return errors.New("invalid WAN scope or proof")
+		}
+		pin, err := readFile(*wanOperator, 32, false)
+		if err != nil || len(pin) != 32 {
+			return errors.New("invalid independent operator pin")
+		}
+		initial, err := readFile(*wanInitial, 64<<10, false)
+		if err != nil {
+			return errors.New("invalid independent initial record")
+		}
+		opening, err := pqwire.ParseExperimentalAnchoredValidatorRecord(initial)
+		if err != nil || opening.GenesisPin != record.GenesisPin ||
+			!bytes.Equal(opening.Journal.ValidatorPublicKey, record.Journal.ValidatorPublicKey) {
+			return errors.New("WAN initial and current signer namespace mismatch")
+		}
+		cert, rest := pem.Decode(certPEM)
+		if cert == nil || cert.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
+			return errors.New("exact WAN TLS leaf required")
+		}
+		store, err = pqwire.NewExperimentalOperatorPinnedWANFloorStore(scope, [32]byte(pin), initial, client, server, cert.Bytes, proof, time.Now())
+		if err != nil {
+			return errors.New("WAN enrollment refused")
+		}
+		expiry = time.Unix(proof.Values.NotAfterUnix, 0)
+	} else {
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(certPEM) {
+			return errors.New("invalid trust roots")
+		}
+		store, err = pqwire.NewExperimentalHybridAnchoredFloorStore(*addr, *hostname, roots, record.GenesisPin,
+			record.Journal.ValidatorPublicKey, client, server)
+		if err != nil {
+			return errors.New("invalid floor configuration")
+		}
 	}
 	sigctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(sigctx, 45*time.Second)
+	deadline := time.Now().Add(45 * time.Second)
+	if wan && expiry.Before(deadline) {
+		deadline = expiry
+	}
+	ctx, cancel := context.WithDeadline(sigctx, deadline)
 	defer cancel()
 	// No legacy or local-only constructor. Every invocation requires
 	// the exact independently retained record and a certified session.

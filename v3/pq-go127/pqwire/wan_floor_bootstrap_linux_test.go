@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 	if os.Mkdir(bin, 0o700) != nil {
 		t.Fatal("bin")
 	}
-	for _, name := range []string{"zephyr-v3-enroll-research", "zephyr-v3-floor-research"} {
+	for _, name := range []string{"zephyr-v3-enroll-research", "zephyr-v3-floor-research", "zephyr-v3-validator-research"} {
 		cmd := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", filepath.Join(bin, name), "../cmd/"+name)
 		cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -120,18 +121,59 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 		SourceSHA: strings.Repeat("a", 40), RunID: "701", RunAttempt: "1",
 		Nonce: strings.Repeat("b", 32), Address: addr,
 	}
-	now := time.Now()
-	values := ExperimentalWANFloorPin{
-		Scope: scope, RecordSHA256: sha256.Sum256(wire),
-		ClientSHA256: sha256.Sum256(client.PublicKey().Bytes()), ResponderSHA256: sha256.Sum256(pub),
-		CertificateSHA256: sha256.Sum256(cert.Bytes),
-		NotBeforeUnix:     now.Unix() - 1, NotAfterUnix: now.Unix() + 120,
+	write := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
-	signed, err := SignExperimentalWANFloorPin(operator, values)
-	if err != nil {
-		t.Fatal(err)
+	publicJSON := func(name string, value any) string {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return write(name, raw)
 	}
 	pin := sha256.Sum256(operator.PublicKey().Bytes())
+	scopePath := publicJSON("scope.json", scope)
+	operatorPath := write("operator.pin", pin[:])
+	initialPath := write("initial.zar3", wire)
+	clientPublicPath := write("client.pub", client.PublicKey().Bytes())
+	responderPath := write("responder.pub", pub)
+	certificatePath := write("cert.pem", certPEM)
+	operatorSeed := operator.Bytes()
+	operatorSeedPath := write("operator.seed", operatorSeed)
+	clear(operatorSeed)
+	expiry := time.Now().Add(120 * time.Second).Unix()
+	issuer := exec.CommandContext(ctx, filepath.Join(bin, "zephyr-v3-enroll-research"),
+		"-operation", "sign-wan-floor", "-seed", operatorSeedPath, "-expected", initialPath,
+		"-wan-scope", scopePath, "-wan-operator-pin", operatorPath, "-wan-client-public", clientPublicPath,
+		"-wan-responder-public", responderPath, "-wan-certificate", certificatePath,
+		"-wan-expiry-unix", strconv.FormatInt(expiry, 10))
+	issuer.Stderr = os.Stderr
+	proofWire, err := issuer.Output()
+	var signed ExperimentalSignedWANFloorPin
+	if err != nil || json.Unmarshal(proofWire, &signed) != nil {
+		t.Fatal("offline operator executable issuance", err)
+	}
+	// The signer receives the exact serialized proof from the issuer,
+	// not a test-generated or reconstructed packet.
+	proofPath := write("proof.json", proofWire)
+	if err := os.Remove(operatorSeedPath); err != nil {
+		t.Fatal("fixture operator seed isolation", err)
+	}
+	values := signed.Values
+	now := time.Now()
+	if values.Scope != scope || values.NotAfterUnix != expiry ||
+		values.RecordSHA256 != sha256.Sum256(wire) ||
+		values.ClientSHA256 != sha256.Sum256(client.PublicKey().Bytes()) ||
+		values.ResponderSHA256 != sha256.Sum256(pub) ||
+		values.CertificateSHA256 != sha256.Sum256(cert.Bytes) {
+		t.Fatal("issuer changed independent enrollment inputs")
+	}
 	reject := func(s ExperimentalWANFloorScope, p [32]byte, r, peer, der []byte, proof ExperimentalSignedWANFloorPin, when time.Time) {
 		t.Helper()
 		got, err := NewExperimentalOperatorPinnedWANFloorStore(s, p, r, client, peer, der, proof, when)
@@ -147,8 +189,8 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 	reject(wrong, pin, wire, pub, cert.Bytes, signed, now)
 	reject(scope, [32]byte{}, wire, pub, cert.Bytes, signed, now)
 	reject(scope, sha256.Sum256(pub), wire, pub, cert.Bytes, signed, now)
-	reject(scope, pin, wire, pub, cert.Bytes, signed, now.Add(121*time.Second))
-	reject(scope, pin, wire, pub, cert.Bytes, signed, now.Add(-2*time.Second))
+	reject(scope, pin, wire, pub, cert.Bytes, signed, time.Unix(values.NotAfterUnix, 0))
+	reject(scope, pin, wire, pub, cert.Bytes, signed, time.Unix(values.NotBeforeUnix-1, 0))
 	badRecord := bytes.Clone(wire)
 	badRecord[0] ^= 1
 	reject(scope, pin, badRecord, pub, cert.Bytes, signed, now)
@@ -176,16 +218,107 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 	if os.Mkdir(journal, 0o700) != nil || ProvisionExperimentalAnchoredValidator(journal, initial, history) != nil {
 		t.Fatal("local signer")
 	}
-	runtime, err := OpenExperimentalStrictValidatorRuntime(ctx, journal, voter, initial, store)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Exercise the real validator executable, not just its Go constructor.
+	// Retain independent scope, operator pin and initial record separately.
+	currentPath := write("current.zar3", wire)
+	voterSeed := voter.Bytes()
+	voterPath := write("voter.seed", voterSeed)
+	clear(voterSeed)
+	clientSeed := client.Bytes()
+	clientPath := write("client.seed", clientSeed)
+	clear(clientSeed)
+	args := []string{"-journal-dir", journal, "-expected", currentPath, "-voter-seed", voterPath,
+		"-client-seed", clientPath, "-server-public", responderPath,
+		"-floor-address", addr, "-floor-hostname", "zephyr-floor.invalid", "-tls-root", certificatePath}
+	wanArgs := []string{"-wan-scope", scopePath, "-wan-operator-pin", operatorPath, "-wan-initial", initialPath, "-wan-proof", proofPath}
 	block := f.proposed[0]
 	candidate := ExperimentalUncommittedV3Proposal{Header: block.Executed.Header, Transfers: block.Executed.Transfers, Transition: block.Executed.Transition, Proposal: block.Proposal}
-	next, vote, err := runtime.VoteAdmitted(ctx, history, candidate, PurposePrevote, nil, ExperimentalAnchoredHandover)
-	if err != nil || next.Journal.Revision != 2 || vote.VerifyCryptographic(g.network, 0, PurposePrevote) != nil ||
-		verifyAnchoredFloor(ctx, NewExperimentalLocalAnchoredFloorStore(filepath.Join(state, "floor")), next) != nil {
-		t.Fatal("guest bootstrap vote", err)
+	var prefix []ExperimentalRoundTimeoutCertificate
+	for round := uint64(0); round < candidate.Proposal.Round; round++ {
+		target, err := ExperimentalRoundTimeoutTarget(parent, root, round)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var votes []Evidence
+		for _, k := range f.validatorA[:3] {
+			e, err := SignExperimental(k, PurposeRoundTimeout, parent.Network, parent.ActiveEpoch, 1, round, target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			votes = append(votes, e)
+		}
+		q, err := BuildExperimentalRoundTimeoutCertificate(parent, root, round, f.rosterA, votes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefix = append(prefix, q)
+	}
+	invoke := func(phase Purpose, qc *ExperimentalPhaseCertificate, extra []string, wantOK bool) (ExperimentalAnchoredValidatorRecord, Evidence) {
+		t.Helper()
+		raw, err := json.Marshal(struct {
+			Operation string
+			Mode      ExperimentalAnchoredMode
+			History   ExperimentalValidatorHistory
+			Proposal  ExperimentalUncommittedV3Proposal
+			Phase     Purpose
+			QC        *ExperimentalPhaseCertificate
+			Timeouts  []ExperimentalRoundTimeoutCertificate
+		}{"vote", ExperimentalAnchoredHandover, history, candidate, phase, qc, prefix})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(ctx, filepath.Join(bin, "zephyr-v3-validator-research"), append(append([]string(nil), args...), extra...)...)
+		cmd.Stdin = bytes.NewReader(raw)
+		cmd.Stderr = os.Stderr
+		output, err := cmd.Output()
+		if !wantOK {
+			if err == nil || len(output) != 0 {
+				t.Fatal("invalid WAN CLI invocation emitted evidence")
+			}
+			return ExperimentalAnchoredValidatorRecord{}, Evidence{}
+		}
+		var reply struct {
+			Status string
+			Record []byte
+			Vote   []byte
+		}
+		if err != nil || json.Unmarshal(output, &reply) != nil || reply.Status != "ok" {
+			t.Fatal("WAN validator CLI", err, string(output))
+		}
+		record, err := ParseExperimentalAnchoredValidatorRecord(reply.Record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vote, err := ParseBinary(reply.Vote)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record, vote
+	}
+	invoke(PurposePrevote, nil, wanArgs[:2], false)
+	bad := append([]string(nil), wanArgs...)
+	bad[3] = write("wrong-operator.pin", make([]byte, 32))
+	invoke(PurposePrevote, nil, bad, false)
+	bad = append([]string(nil), wanArgs...)
+	bad[7] = publicJSON("forged.json", forged)
+	invoke(PurposePrevote, nil, bad, false)
+	if verifyAnchoredFloor(ctx, store, initial) != nil {
+		t.Fatal("rejected WAN enrollment changed floor")
+	}
+	next, vote := invoke(PurposePrevote, nil, wanArgs, true)
+	local := NewExperimentalLocalAnchoredFloorStore(filepath.Join(state, "floor"))
+	if next.Journal.Revision != 2 || vote.VerifyCryptographic(g.network, 0, PurposePrevote) != nil ||
+		verifyAnchoredFloor(ctx, local, next) != nil {
+		t.Fatal("guest bootstrap vote")
+	}
+	nextWire, err := next.MarshalBinary()
+	if err != nil || os.WriteFile(currentPath, nextWire, 0o600) != nil {
+		t.Fatal("retain exact successor")
+	}
+	final, precommit := invoke(PurposePrecommit, &block.Executed.Phases.PrevoteQC, wanArgs, true)
+	if final.Journal.Revision != 3 || final.PreviousDigest != next.Digest ||
+		precommit.VerifyCryptographic(g.network, 0, PurposePrecommit) != nil || verifyAnchoredFloor(ctx, local, final) != nil {
+		t.Fatal("WAN CLI original identity PRECOMMIT")
 	}
 	replay := exec.CommandContext(ctx, "/bin/sh", script, bin, state, "127.0.0.1:0")
 	replay.Env = env
@@ -196,5 +329,5 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
-	t.Log("ZAR3_WAN_GUEST_BOOTSTRAP_LOCAL_IDENTITY_AUTHENTICATED_PREVOTE_PASS")
+	t.Log("ZAR3_WAN_GUEST_BOOTSTRAP_LOCAL_IDENTITY_AUTHENTICATED_PREVOTE_PASS\nZAR3_WAN_PINNED_VALIDATOR_CLI_PREVOTE_PRECOMMIT_PASS\nZAR3_WAN_OFFLINE_ISSUER_TO_VALIDATOR_EXECUTABLE_PASS")
 }
