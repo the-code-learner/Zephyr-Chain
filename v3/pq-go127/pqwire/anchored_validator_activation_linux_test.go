@@ -148,7 +148,6 @@ func TestV3AnchoredNewRosterFirstVotesCompleteHandover(t *testing.T) {
 	t.Log("NEW_ROSTER_ZSA3_THREE_JOURNAL_HANDOVER_PASS")
 }
 
-
 func TestV3AnchoredActivationRejectsReprovisioningRetainedValidator(t *testing.T) {
 	f := testV3OnlyChain(t)
 	g := f.genesis
