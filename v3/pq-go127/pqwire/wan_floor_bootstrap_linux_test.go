@@ -138,8 +138,50 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 	if wrapper != "" && addr != listen {
 		t.Fatal("unexpected routed IPv6 endpoint")
 	}
-	// The fixture is a trusted local process pipe, NOT authenticated Fly
-	// provenance. A distinct fixture operator signs the observed public keys.
+	// Read the actual fixed public snapshot using the same argv shape as
+	// the operator provider exec. In the routed lab it runs inside the
+	// floor namespace, not through the validator's network connection.
+	// This fixture has a shared filesystem; it does not prove remote custody.
+	snapshotPath := filepath.Join(state, "public-enrollment.json")
+	var snapshotCmd *exec.Cmd
+	if wrapper != "" {
+		snapshotCmd = exec.CommandContext(ctx, wrapper, "/bin/cat", snapshotPath)
+	} else {
+		snapshotCmd = exec.CommandContext(ctx, "/bin/cat", snapshotPath)
+	}
+	snapshot, err := snapshotCmd.Output()
+	var observed struct {
+		Address            string `json:"address"`
+		ResponderPublicB64 string `json:"responderPublicB64"`
+		CertificatePEMB64  string `json:"certificatePEMB64"`
+	}
+	if err != nil || len(snapshot) > 12000 || json.Unmarshal(snapshot, &observed) != nil {
+		t.Fatal("public snapshot readback", err)
+	}
+	canonicalSnapshot, err := json.Marshal(observed)
+	if err != nil || !bytes.Equal(snapshot, append(canonicalSnapshot, '\n')) ||
+		observed.Address != listen || observed.ResponderPublicB64 != fields[1] ||
+		observed.CertificatePEMB64 != fields[2] {
+		t.Fatal("exact public-only snapshot does not match guest")
+	}
+	if st, err := os.Lstat(snapshotPath); err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0o600 {
+		t.Fatal("snapshot permissions")
+	}
+	if _, err := os.Lstat(filepath.Join(state, "public-enrollment.tmp")); !os.IsNotExist(err) {
+		t.Fatal("temporary snapshot was not atomically published")
+	}
+	pub, err = base64.StdEncoding.DecodeString(observed.ResponderPublicB64)
+	if err != nil || len(pub) != PublicKeySize {
+		t.Fatal("public snapshot responder")
+	}
+	certPEM, err = base64.StdEncoding.DecodeString(observed.CertificatePEMB64)
+	if err != nil {
+		t.Fatal("public snapshot certificate")
+	}
+	// The distinct fixture operator signs the actual snapshot bytes.
+	// In the local dynamic-port case only, the trusted test pipe supplies
+	// the assigned port; the real WAN path requires the exact fixed IPv6.
+	t.Log("ZAR3_WAN_FIXED_PUBLIC_SNAPSHOT_READBACK_PASS")
 	cert, rest := pem.Decode(certPEM)
 	if cert == nil || cert.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
 		t.Fatal("certificate PEM")

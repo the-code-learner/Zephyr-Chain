@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {exactPrivate6PNPlan,FIXED_6PN_PEER_MUTATION,FIXED_6PN_PEER_REMOVE_MUTATION} from './zephyr-v3-fly-6pn-private-contract.mjs';
-import {executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove,createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,createResearchOnlyPrivateWanFloorOperatorRecovery,handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
+import {executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove,createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,createResearchOnlyPrivateWanFloorOperatorRecovery,createResearchOnlyPrivateWanFloorOperatorIdentity,handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
 import {reserveOriginalRunPeerLease,createOriginalRunPeerLeaseAuthority} from './zephyr-v3-fly-wg-lease-adapter.mjs';
 import {wanFloorMaterialDigest,exactWanFloorMachinePayload} from './zephyr-v3-wan-floor-machine-contract.mjs';
 const here=fileURLToPath(new URL('.',import.meta.url));
@@ -528,5 +528,63 @@ test('operator recovery is pinned to one expired run; only prior positive cleanu
   const cleaned=['pending','lost-cas','changed-state'].includes(mode);
   assert.deepEqual(f.call({sql:'SELECT state FROM zephyr_v3_fly_jobs',args:[],read:true}),[[cleaned?'CLEANED':initial]],mode);
   if(['pending','lost-cas'].includes(mode))assert.equal((await recover()).state,'WAN_OPERATOR_REFUSED');
+ }
+});
+
+test('operator public identity exact machine, fixed public exec and fail-closed readback',async t=>{
+ if(!globalThis.crypto)globalThis.crypto=webcrypto;
+ const org='Organization_PrivateFixture',mid='1234567890abcdef',ip='fdaa:1:2::3';
+ for(const fault of ['none','wrong-ip','extra-field','duplicate-field','bad-exit','wrong-instance','wrong-config','foreign-machine','expired','peer','extra-arg','lost-exec']){
+  const f=fixture(t);
+  const context={sourceSHA:f.i.sourceSHA,runID:f.i.runID,runAttempt:f.i.runAttempt,nonce:f.i.nonce};
+  const material={initialB64:'YQ==',historyB64:'e30=',clientPublicB64:Buffer.alloc(1952,7).toString('base64')};
+  const digest=await wanFloorMaterialDigest(context,material);
+  const expected=await exactWanFloorMachinePayload(context,material,{sourceSHA:context.sourceSHA,materialDigest:digest});
+  const token='FlyV1 fm2_'+'a'.repeat(60),base='https://api.machines.dev/v1/apps/'+f.i.appName+'/machines';
+  const pem='-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----\n';
+  const identity={address:'['+ip+']:19473',responderPublicB64:Buffer.alloc(1952,9).toString('base64'),certificatePEMB64:Buffer.from(pem).toString('base64')};
+  let execs=0,gets=0;
+  if(fault==='expired')f.advance(1600000);
+  if(fault==='peer')assert.equal(await f.reserve(),true);
+  const reply=(obj,status=200)=>new Response(JSON.stringify(obj),{status});
+  const fetcher=async(url,opt)=>{
+   assert.equal(opt.headers.Authorization,token);
+   if(url==='https://api.machines.dev/v1/apps?org_slug=personal')return reply({total_apps:1,apps:[{name:f.i.appName,network:f.i.network}]});
+   if(url==='https://api.fly.io/graphql'){
+    const q=JSON.parse(opt.body).query;
+    if(q==='query { organization(slug: "personal") { id slug paidPlan } }')return reply({data:{organization:{id:org,slug:'personal',paidPlan:false}}});
+    return reply({data:{organization:{id:org,slug:'personal',wireGuardPeers:{totalCount:0,nodes:[]}}}});
+   }
+   if(url===base&&opt.method==='GET')return reply(fault==='foreign-machine'?[{id:mid},{id:'deadbeef12345678'}]:[{id:mid}]);
+   if(url===base+'/'+mid&&opt.method==='GET'){
+    gets++;
+    const config=structuredClone(expected.config);
+    if(fault==='wrong-config')config.services=[{protocol:'tcp'}];
+    return reply({id:mid,name:expected.name,region:expected.region,state:'started',config,private_ip:ip,
+     instance_id:fault==='wrong-instance'&&gets===2?'B'.repeat(26):'A'.repeat(26)});
+   }
+   assert.equal(url,base+'/'+mid+'/exec');assert.equal(opt.method,'POST');execs++;
+   assert.deepEqual(JSON.parse(opt.body),{command:['/bin/cat','/tmp/zephyr-floor-state/public-enrollment.json'],timeout:6});
+   if(fault==='lost-exec')throw Error('lost exec response');
+   const data={...identity};
+   if(fault==='wrong-ip')data.address='[fdaa:1:2::4]:19473';
+   if(fault==='extra-field')data.seed='must not escape';
+   const canonical=JSON.stringify(data);
+   const stdout=(fault==='duplicate-field'?'{"address":"bad",'+canonical.slice(1):canonical)+'\n';
+   return reply({stdout,stderr:'',exit_code:fault==='bad-exit'?1:0,exit_signal:0});
+  };
+  const observe=createResearchOnlyPrivateWanFloorOperatorIdentity({db:f.db,token,independentlyPinnedContext:context,
+   independentlyReviewedMaterialDigest:digest,fetcher,clock:f.opts.clock});
+  const result=await observe(...(fault==='extra-arg'?[{path:'/etc/passwd'}]:[]));
+  if(fault==='none'){
+   assert.equal(result.state,'WAN_OPERATOR_PUBLIC_IDENTITY_OBSERVED');
+   assert.equal(result.scope.Address,identity.address);assert.equal(result.responderPublicB64,identity.responderPublicB64);
+   assert.equal(result.certificatePEMB64,identity.certificatePEMB64);assert.equal(result.guestReadyVerified,false);
+  }else{
+   assert.notEqual(result.state,'WAN_OPERATOR_PUBLIC_IDENTITY_OBSERVED');
+   assert.equal(result.responderPublicB64,undefined);assert.equal(result.scope,undefined);
+  }
+  assert.equal(execs,['expired','peer','extra-arg','wrong-config','foreign-machine'].includes(fault)?0:1,fault);
+  assert.equal(result.mainnetAuthorized,false);
  }
 });
