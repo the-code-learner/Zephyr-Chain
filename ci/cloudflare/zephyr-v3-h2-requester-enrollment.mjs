@@ -91,11 +91,8 @@ function claimsAllowed(c,e,aud,now,lab){
     [c.iat,c.nbf,c.exp].every(unix)&&now-c.iat>=-30&&now-c.iat<=300&&
     c.nbf<=now+30&&c.exp>now&&c.exp>c.iat&&c.exp<=now+900;
 }
-async function verify(input,expected,fetcher,clock,lab,diagnostic){
-  // Fixed stage names only, never JWTs, keys, claims or exception messages.
-  const stage=name=>{if(lab&&typeof diagnostic==='function')diagnostic(name);};
+async function verify(input,expected,fetcher,clock,lab){
   try{
-    stage('INPUT');
     if(!plain(input)||Object.keys(input).sort().join(',')!=='authorization,proof'||
       !scopeAllowed(expected,lab)||typeof fetcher!=='function'||typeof clock!=='function')return null;
     const e=Object.freeze({...expected});
@@ -103,60 +100,47 @@ async function verify(input,expected,fetcher,clock,lab,diagnostic){
     if(!plain(p)||Object.keys(p).sort().join(',')!==KEYS||
       p.protocol!==PROTOCOL||p.sha!==e.sha||p.run!==e.run||
       p.attempt!==e.attempt||p.challenge!==e.challenge)return null;
-    stage('PROOF_ENCODING');
     const pub=strictBase64(p.publicKeyB64,1952),sig=strictBase64(p.signatureB64,3309);
     const authorization=input.authorization;
     if(!pub||!sig||typeof authorization!=='string'||
       !/^Bearer [A-Za-z0-9._-]{300,14000}$/.test(authorization))return null;
     const now=clockValue(clock);
     if(now===null)return null;
-    stage('JWT_DECODE');
     const token=authorization.slice(7),parts=token.split('.');
     if(parts.length!==3)return null;
     const decode=v=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(jwtBytes(v)));
     const header=decode(parts[0]),claims=decode(parts[1]);
     const pin=await requesterSHA256(pub);
     const aud=audience(pin,e.challenge,lab);
-    stage('JWT_CLAIMS');
     if(!plain(header)||header.alg!=='RS256'||typeof header.kid!=='string'||
       !/^[A-Za-z0-9._-]{1,120}$/.test(header.kid)||
       !claimsAllowed(claims,e,aud,now,lab))return null;
-    stage('JWKS_FETCH');
     // Workerd supports manual redirects without the new fetch_redirect_error
     // flag; never follow a redirect, and accept only direct HTTP 200.
     const response=await fetcher(JWKS,{method:'GET',redirect:'manual',
       signal:AbortSignal.timeout(6000),headers:{Accept:'application/json'}});
-    stage('JWKS_RESPONSE');
     if(response.status!==200||response.redirected)return null;
-    stage('JWKS_DECODE');
     const keys=(await boundedJSON(response)).keys;
     if(!Array.isArray(keys)||keys.length>30)return null;
     const matches=keys.filter(k=>plain(k)&&k.kid===header.kid&&k.kty==='RSA'&&
       (!k.alg||k.alg==='RS256')&&k.use==='sig'&&typeof k.n==='string'&&typeof k.e==='string');
     if(matches.length!==1)return null;
-    stage('RSA_IMPORT');
     const rsa=await crypto.subtle.importKey('jwk',matches[0],
       {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
-    stage('RSA_VERIFY');
     if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',rsa,jwtBytes(parts[2]),
       bytes(parts[0]+'.'+parts[1])))return null;
-    stage('OIDC_CLOCK');
     const afterOIDC=clockValue(clock);
     if(afterOIDC===null||afterOIDC<now||afterOIDC-now>MAX_SECONDS||
       !claimsAllowed(claims,e,aud,afterOIDC,lab))return null;
     const tokenDigest=await requesterSHA256(bytes(token));
-    stage('MLDSA_IMPORT');
     const key=await crypto.subtle.importKey('raw-public',pub,{name:'ML-DSA-65'},false,['verify']);
-    stage('MLDSA_VERIFY');
     if(!await crypto.subtle.verify({name:'ML-DSA-65'},key,sig,
       bRequesterProofMessage(e,pin,tokenDigest)))return null;
-    stage('FINAL_CLOCK');
     const end=clockValue(clock);
     if(end===null||end<afterOIDC||end-now>MAX_SECONDS||
       !claimsAllowed(claims,e,aud,end,lab))return null;
     // Not a reservation. The challenge must still be consumed atomically
     // and the key approved by the independent operator/provider.
-    stage('VERIFIED');
     return Object.freeze({sha:e.sha,run:e.run,attempt:e.attempt,
       challenge:e.challenge,requesterSHA256:pin,expiresAtUnix:claims.exp,
       labOnly:lab,fly_launch_authorized:false,mainnet_authorized:false});
@@ -170,7 +154,7 @@ export function verifyBRequesterEnrollment(input,expected,{
 // Distinct audience + workflow + subject. Cannot authenticate to the
 // existing production Fly controller or the protected-main B verifier.
 export function verifyLabBRequesterEnrollment(input,expected,{
-  fetcher=fetch,clock=()=>Math.floor(Date.now()/1000),diagnostic
+  fetcher=fetch,clock=()=>Math.floor(Date.now()/1000)
 }={}){
-  return verify(input,expected,fetcher,clock,true,diagnostic);
+  return verify(input,expected,fetcher,clock,true);
 }

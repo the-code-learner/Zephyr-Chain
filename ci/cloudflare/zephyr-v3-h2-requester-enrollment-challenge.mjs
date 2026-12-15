@@ -43,7 +43,7 @@ export function createResearchOnlyLabBChallengeLedger(options={}){
  return createLedger(options,true);
 }
 function createLedger({db,expectedScope,fetcher=fetch,
- clock=()=>Math.floor(Date.now()/1000),diagnostic}={},lab){
+ clock=()=>Math.floor(Date.now()/1000)}={},lab){
  const validLab=lab&&plain(expectedScope)&&
   Object.keys(expectedScope).sort().join(',')==='attempt,ref,run,sha,workflowSHA'&&
   typeof expectedScope.ref==='string'&&/^refs\/pull\/[1-9][0-9]*\/merge$/.test(expectedScope.ref)&&
@@ -82,7 +82,7 @@ function createLedger({db,expectedScope,fetcher=fetch,
       return result('NO_GO_NO_FRESH_PROVIDER_CHALLENGE');
     const expected=Object.freeze({...scope,...labIdentity,challenge:row.challenge});
     // Real verifier, no caller-supplied crypto callback or claimed pin.
-    const verified=await (lab?verifyLabBRequesterEnrollment:verifyBRequesterEnrollment)(input,expected,{fetcher,clock:sample,...(lab?{diagnostic}:{})});
+    const verified=await (lab?verifyLabBRequesterEnrollment:verifyBRequesterEnrollment)(input,expected,{fetcher,clock:sample});
     const end=sample();
     if(!verified||verified.labOnly!==lab||!hash(verified.requesterSHA256)||
       end>=row.expires_unix||end>=verified.expiresAtUnix)
