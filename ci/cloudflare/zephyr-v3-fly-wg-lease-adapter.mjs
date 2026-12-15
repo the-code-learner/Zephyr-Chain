@@ -24,7 +24,7 @@ function nowOf(clock){
   return n;
 }
 const where='lease_id=? AND app_job_id=? AND source_sha=? AND run_id=? AND run_attempt=? AND nonce=? AND client_pubkey=? AND network=? AND peer_name=?';
-const parent='EXISTS (SELECT 1 FROM '+PARENT+' p WHERE p.id='+TABLE+'.app_job_id AND p.source_sha='+TABLE+'.source_sha AND p.run_id='+TABLE+'.run_id AND p.attempt='+TABLE+'.run_attempt AND p.nonce='+TABLE+'.nonce AND p.app_name=? AND p.state=\'RUNNING\')';
+const parent='EXISTS (SELECT 1 FROM '+PARENT+' p WHERE p.id='+TABLE+'.app_job_id AND p.source_sha='+TABLE+'.source_sha AND p.run_id='+TABLE+'.run_id AND p.attempt='+TABLE+'.run_attempt AND p.nonce='+TABLE+'.nonce AND p.app_name=? AND p.state=\'RUNNING\' AND p.lab_role=\'wan-floor\' AND p.create_app_http=201 AND p.create_machine_http IN (200,201) AND length(p.machine_id) BETWEEN 10 AND 36 AND p.machine_id NOT GLOB \'*[^0-9a-f]*\')';
 const args=i=>[i.id,i.id,i.sourceSHA,i.runID,i.runAttempt,i.nonce,i.clientPublicKey,i.network,i.peerName];
 async function changed(db,sql,params){
   const r=await db.prepare(sql).bind(...params).run();
@@ -40,7 +40,8 @@ export async function reserveOriginalRunPeerLease(db,input,{clock=Date.now}={}){
     (lease_id,app_job_id,source_sha,run_id,run_attempt,nonce,client_pubkey,network,peer_name,state,revision,created_ms,deadline_ms,last_phase_ms)
     SELECT ?,?,?,?,?,?,?,?,?,'RESERVED',1,?,MIN(p.deadline_ms,?+720000),?
     FROM ${PARENT} p WHERE p.id=? AND p.source_sha=? AND p.run_id=? AND p.attempt=? AND p.nonce=? AND p.app_name=?
-    AND p.state='RUNNING' AND p.created_ms<=? AND p.deadline_ms>?`,
+    AND p.state='RUNNING' AND p.lab_role='wan-floor' AND p.create_app_http=201 AND p.create_machine_http IN (200,201)
+    AND length(p.machine_id) BETWEEN 10 AND 36 AND p.machine_id NOT GLOB '*[^0-9a-f]*' AND p.created_ms<=? AND p.deadline_ms>?`,
     [...args(i),n,n,n,i.id,i.sourceSHA,i.runID,i.runAttempt,i.nonce,i.appName,n,n]);
 }
 // Per-operation authority: confirmation requires a positive claim by
@@ -48,7 +49,7 @@ export async function reserveOriginalRunPeerLease(db,input,{clock=Date.now}={}){
 // ACTIVE, never resume an uncertain mutation. No generic SQL surface.
 export function createOriginalRunPeerLeaseAuthority(db,input,{clock=Date.now}={}){
   const i=identityOf(input);
-  let add=false,remove=false,addStarted=false,removeStarted=false;
+  let add=false,remove=false,reconcile=false,addStarted=false,removeStarted=false;
   function same(x){const j=identityOf(x);return Object.keys(i).every(k=>i[k]===j[k]);}
   async function move(from,revision,to,extra='',values=[],admission=false){
     const n=nowOf(clock);
@@ -77,6 +78,27 @@ export function createOriginalRunPeerLeaseAuthority(db,input,{clock=Date.now}={}
     async confirmRevoked(x){
       if(!same(x)||!remove)return false;
       remove=false;
+      return move('REVOKE_PENDING',4,'REVOKED',',removed_readback_ms=?',[null]);
+    },
+    // An ACTIVE-origin pending removal has revision 4 and immutable
+    // positive add readback evidence. Ambiguous ADD (or RESERVED) is
+    // deliberately NOT eligible, even if a provider list looks empty.
+    async inspectActiveRevocation(x){
+      reconcile=false;
+      if(!same(x))return false;
+      const row=await db.prepare(`SELECT 'wan-floor' AS lab_role,state FROM ${TABLE}
+        WHERE ${where} AND state='REVOKE_PENDING' AND revision=4
+        AND gateway_pubkey IS NOT NULL AND active_readback_ms IS NOT NULL
+        AND removed_readback_ms IS NULL AND ${parent}`)
+        .bind(...args(i),i.appName).first();
+      reconcile=row?.lab_role==='wan-floor'&&row?.state==='REVOKE_PENDING';
+      return reconcile;
+    },
+    async confirmReconciledActiveRevocation(x){
+      if(!same(x)||!reconcile)return false;
+      reconcile=false;
+      // State/revision and immutable active evidence cannot change
+      // between the prior inspection and this conditional update.
       return move('REVOKE_PENDING',4,'REVOKED',',removed_readback_ms=?',[null]);
     }
   });
