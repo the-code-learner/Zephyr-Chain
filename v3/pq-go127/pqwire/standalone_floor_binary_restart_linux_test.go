@@ -1,0 +1,251 @@
+//go:build linux
+
+package pqwire
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/mldsa"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// Exercise the actual standalone binary, not a duplicate test handler.
+// All identities and certificates are disposable lab fixtures.
+func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	f := testV3OnlyChain(t)
+	g := f.genesis
+	parent, root, err := VerifyPinnedExperimentalGenesis(g.cert, g.pin, g.council, f.rosterA, f.accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := ExperimentalValidatorHistory{Genesis: g.cert, Council: g.council, Validators: f.rosterA, Accounts: f.accounts}
+	voter := f.validatorA[0]
+	initial, err := NewExperimentalAnchoredValidatorRecord(voter.PublicKey().Bytes(), g.pin, parent, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	floorDir, journalDir, replayDir := filepath.Join(dir, "floor"), filepath.Join(dir, "signer"), filepath.Join(dir, "replay")
+	for _, path := range []string{floorDir, journalDir, replayDir} {
+		if os.Mkdir(path, 0o700) != nil {
+			t.Fatal("private directory")
+		}
+	}
+	if ProvisionLocalExperimentalAnchoredFloor(ctx, floorDir, initial, history, false) != nil ||
+		ProvisionExperimentalAnchoredValidator(journalDir, initial, history) != nil {
+		t.Fatal("explicit floor/signer enrollment")
+	}
+	binary := filepath.Join(dir, "floor-research")
+	build := exec.CommandContext(ctx, "go", "build", "-o", binary, "../cmd/zephyr-v3-floor-research")
+	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatal("build standalone floor", err, string(output))
+	}
+	client, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, roots := v3HybridTLSLabCert(t)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, raw []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if os.WriteFile(path, raw, 0o600) != nil {
+			t.Fatal("fixture file", name)
+		}
+		return path
+	}
+	initialWire, err := initial.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := write("expected.zar3", initialWire)
+	seed := server.Bytes()
+	seedPath := write("responder.seed", seed)
+	clear(seed)
+	certPath := write("tls.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}))
+	keyPath := write("tls.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
+	clear(keyDER)
+	args := []string{"-floor-dir", floorDir, "-expected", expected, "-client-public", write("client.pub", client.PublicKey().Bytes()),
+		"-responder-seed", seedPath, "-replay-dir", replayDir, "-tls-cert", certPath, "-tls-key", keyPath}
+	command := func(extra ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, binary, append(append([]string(nil), args...), extra...)...)
+	}
+	if output, err := command("-provision-replay").CombinedOutput(); err != nil {
+		t.Fatal("explicit replay provisioning", err, string(output))
+	}
+	if err := command("-provision-replay").Run(); err == nil {
+		t.Fatal("reprovision accepted")
+	}
+	var child *exec.Cmd
+	defer func() {
+		if child != nil && child.ProcessState == nil {
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		}
+	}()
+	launch := func(addr string) string {
+		t.Helper()
+		child = command("-listen", addr)
+		out, err := child.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		child.Stderr = os.Stderr
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		line, err := bufio.NewReader(out).ReadString('\n')
+		if err != nil || !strings.HasPrefix(line, "ZEPHYR_RESEARCH_FLOOR_READY ") {
+			t.Fatal("binary readiness", err, line)
+		}
+		return strings.TrimSpace(strings.TrimPrefix(line, "ZEPHYR_RESEARCH_FLOOR_READY "))
+	}
+	addr := launch("127.0.0.1:0")
+	pid := child.Process.Pid
+	newClient := func(key *mldsa.PrivateKey) *ExperimentalHybridAnchoredFloorStore {
+		t.Helper()
+		store, err := NewExperimentalHybridAnchoredFloorStore(addr, "localhost", roots, g.pin, voter.PublicKey().Bytes(), key, server.PublicKey().Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	store := newClient(client)
+	if _, err := newClient(wrong).Load(ctx, g.pin, voter.PublicKey().Bytes()); err == nil {
+		t.Fatal("wrong client admitted")
+	}
+	runtime, err := OpenExperimentalStrictValidatorRuntime(ctx, journalDir, voter, initial, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := f.proposed[0]
+	candidate := ExperimentalUncommittedV3Proposal{Header: block.Executed.Header, Transfers: block.Executed.Transfers,
+		Transition: block.Executed.Transition, Proposal: block.Proposal}
+	next, vote, err := runtime.VoteAdmitted(ctx, history, candidate, PurposePrevote, nil, ExperimentalAnchoredHandover)
+	local := NewExperimentalLocalAnchoredFloorStore(floorDir)
+	if err != nil || next.Journal.Revision != 2 || vote.VerifyCryptographic(g.network, 0, PurposePrevote) != nil ||
+		verifyAnchoredFloor(ctx, local, next) != nil {
+		t.Fatal("binary-backed vote", err)
+	}
+
+	// Capture one authentic signed challenge whose reservation is
+	// committed before the responder emits its answer. Deliberately
+	// leave admission incomplete; replay must fail after restart.
+	channel, err := newExperimentalFloorChannel(g.pin, voter.PublicKey().Bytes(), client.PublicKey().Bytes(), server.PublicKey().Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := NewExperimentalPeerSessionCache()
+	request, err := cache.IssueExperimentalPeerChallenge(client, channel.network, 0, channel.root, channel.roster, channel.server, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := request.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := func(replay bool) {
+		t.Helper()
+		cfg, err := NewExperimentalV3HybridTLSClientConfig("localhost", roots)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dialer := tls.Dialer{Config: cfg}
+		conn, err := dialer.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := conn.(*tls.Conn)
+		defer c.Close()
+		if c.SetDeadline(time.Now().Add(5*time.Second)) != nil || floorTLSWrite(c, wire) != nil {
+			t.Fatal("challenge transmission")
+		}
+		reply := make([]byte, ExperimentalPeerAnswerSize+SignatureSize)
+		n, err := io.ReadFull(c, reply)
+		if replay {
+			if n != 0 || err == nil {
+				t.Fatal("persisted request replay emitted answer")
+			}
+			return
+		}
+		if err != nil || n != len(reply) {
+			t.Fatal("first challenge did not reserve and answer", err)
+		}
+		answer, err := ParseExperimentalPeerAnswer(reply[:ExperimentalPeerAnswerSize])
+		if err != nil || cache.VerifyAndConsumeExperimentalPeerAnswer(answer, channel.network, 0, channel.root, channel.roster, channel.server) != nil {
+			t.Fatal("invalid original answer")
+		}
+	}
+	probe(false)
+	if child.Process.Kill() != nil {
+		t.Fatal("kill binary")
+	}
+	err = child.Wait()
+	status, ok := child.ProcessState.Sys().(syscall.WaitStatus)
+	if err == nil || !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
+		t.Fatal("binary did not terminate by SIGKILL", err)
+	}
+	child = nil
+	// The initial opening pin is stale. No listener may start.
+	staleCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+	stale := exec.CommandContext(staleCtx, binary, append(append([]string(nil), args...), "-listen", addr)...)
+	output, err := stale.CombinedOutput()
+	stop()
+	if err == nil || !bytes.Contains(output, []byte("exact independently retained floor required")) {
+		t.Fatal("stale opening record not refused", err, string(output))
+	}
+	nextWire, err := next.MarshalBinary()
+	if err != nil || os.WriteFile(expected, nextWire, 0o600) != nil {
+		t.Fatal("retain independently confirmed successor")
+	}
+	if launch(addr) != addr || child.Process.Pid == pid {
+		t.Fatal("same endpoint / fresh process required")
+	}
+	probe(true)
+	store = newClient(client)
+	if _, err := OpenExperimentalStrictValidatorRuntime(ctx, journalDir, voter, initial, store); err == nil {
+		t.Fatal("stale signer opening accepted")
+	}
+	runtime, err = OpenExperimentalStrictValidatorRuntime(ctx, journalDir, voter, next, store)
+	if err != nil {
+		t.Fatal("exact signer reopen", err)
+	}
+	// The fixture QC is a genuine ML-DSA quorum for this target.
+	qc := block.Executed.Phases.PrevoteQC
+	final, precommit, err := runtime.VoteAdmitted(ctx, history, candidate, PurposePrecommit, &qc, ExperimentalAnchoredHandover)
+	if err != nil || final.Journal.Revision != 3 || final.PreviousDigest != next.Digest ||
+		final.Journal.PreviousDigest != next.Journal.Digest ||
+		precommit.VerifyCryptographic(g.network, 0, PurposePrecommit) != nil || verifyAnchoredFloor(ctx, local, final) != nil {
+		t.Fatal("original identity precommit after floor restart", err)
+	}
+	if child.Process.Signal(syscall.SIGTERM) != nil || child.Wait() != nil {
+		t.Fatal("graceful floor shutdown")
+	}
+	child = nil
+	t.Log("ZFR3_STANDALONE_BINARY_SAME_ENDPOINT_IDENTITY_SIGKILL_REPLAY_REFUSAL_PASS")
+}
