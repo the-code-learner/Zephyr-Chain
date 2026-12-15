@@ -25,13 +25,13 @@ type testStrictProcessInit struct {
 }
 
 type testStrictProcessRequest struct {
-	History   ExperimentalValidatorHistory
-	Proposal  ExperimentalUncommittedV3Proposal
-	Phase     Purpose
-	QC        *ExperimentalPhaseCertificate
-	Advance   bool
-	Tip       ExperimentalCheckpoint
-	Root      [32]byte
+	History  ExperimentalValidatorHistory
+	Proposal ExperimentalUncommittedV3Proposal
+	Phase    Purpose
+	QC       *ExperimentalPhaseCertificate
+	Advance  bool
+	Tip      ExperimentalCheckpoint
+	Root     [32]byte
 }
 
 type testStrictProcessResponse struct {
