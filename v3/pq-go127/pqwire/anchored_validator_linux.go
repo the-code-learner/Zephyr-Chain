@@ -8,6 +8,7 @@ import (
 	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"io"
 	"math"
 	"os"
@@ -352,7 +353,19 @@ func OpenExperimentalAnchoredValidator(dir string, expected ExperimentalAnchored
 	return v, nil
 }
 
+// Only deterministic public-evidence refusal BEFORE any reservation can
+// produce this internal error. All other failures remain fencing errors.
+var errAnchoredVoteAdmission = errors.New("unverified experimental vote request")
+
 func (v *ExperimentalAnchoredValidator) sign(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, phase Purpose, qc *ExperimentalPhaseCertificate, pending, handover bool) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
+	next, e, err := v.signClassified(ctx, key, h, c, phase, qc, pending, handover)
+	if err != nil {
+		return ExperimentalAnchoredValidatorRecord{}, Evidence{}, ErrExperimentalFencing
+	}
+	return next, e, nil
+}
+
+func (v *ExperimentalAnchoredValidator) signClassified(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, phase Purpose, qc *ExperimentalPhaseCertificate, pending, handover bool) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
 	fail := func() (ExperimentalAnchoredValidatorRecord, Evidence, error) {
 		return ExperimentalAnchoredValidatorRecord{}, Evidence{}, ErrExperimentalFencing
 	}
@@ -370,25 +383,25 @@ func (v *ExperimentalAnchoredValidator) sign(ctx context.Context, key *mldsa.Pri
 		a := ExperimentalLocalValidatorProposalAnchor{JournalDigest: r.Journal.Digest, GenesisPin: r.GenesisPin, Parent: r.Parent, ParentStateRoot: r.ParentRoot}
 		target, roster, err := verifyLocalValidatorProposalMode(r.Journal, a, h.Genesis, h.Council, h.Validators, h.Accounts, h.Blocks, c, pending, handover)
 		if err != nil {
-			return ErrExperimentalFencing
+			return errAnchoredVoteAdmission
 		}
 		var state ExperimentalConservativeLock
 		switch phase {
 		case PurposePrevote:
 			if qc != nil {
-				return ErrExperimentalFencing
+				return errAnchoredVoteAdmission
 			}
 			state, err = AuthorizeExperimentalPrevoteIntent(r.Journal.State, c.Proposal.Round, target)
 		case PurposePrecommit:
 			if qc == nil || qc.Phase != PurposePrevote || qc.Target != target || qc.Round != c.Proposal.Round {
-				return ErrExperimentalFencing
+				return errAnchoredVoteAdmission
 			}
 			state, err = AuthorizeExperimentalPrecommitIntent(r.Journal.State, *qc, r.Parent.ActiveRosterRoot, roster)
 		default:
-			return ErrExperimentalFencing
+			return errAnchoredVoteAdmission
 		}
 		if err != nil {
-			return ErrExperimentalFencing
+			return errAnchoredVoteAdmission
 		}
 		next := r
 		next.Journal, err = experimentalNextJournal(r.Journal, state)
@@ -410,6 +423,9 @@ func (v *ExperimentalAnchoredValidator) sign(ctx context.Context, key *mldsa.Pri
 		out, vote = next, e
 		return nil
 	})
+	if err == errAnchoredVoteAdmission && ctx.Err() == nil {
+		return ExperimentalAnchoredValidatorRecord{}, Evidence{}, errAnchoredVoteAdmission
+	}
 	if err != nil {
 		return fail()
 	}
