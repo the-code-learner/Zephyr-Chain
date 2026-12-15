@@ -1,0 +1,50 @@
+# One-shot synthetic review dispatch. Never enables review or Fly operations.
+name: V3 dispatch original WAN synthetic review once (NO Fly)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v3-wan-review-probe-once.yml'
+permissions:
+  contents: read
+concurrency:
+  group: v3-wan-review-probe-once
+  cancel-in-progress: false
+jobs:
+  dispatch:
+    if: github.repository == 'the-code-learner/Zephyr-Chain' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require exact reviewed workflow and first introduction; dispatch review only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$(jq -er .before "$GITHUB_EVENT_PATH")"
+          if git cat-file -e HEAD^:.github/workflows/v3-wan-review-probe-once.yml 2>/dev/null; then
+            echo 'Refuse repeat dispatch: one-shot file already existed'
+            exit 1
+          fi
+          test "$(git rev-parse HEAD:.github/workflows/v3-fly-floor-wan.yml)" = '4f47e1d45822268477955e93d404457b0efc4918'
+          test "$(git rev-parse HEAD:scripts/v3-wan-original-run-review-probe.mjs)" = 'd98401d7a8862b091ed33eb693a441f52ced9763'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-wan-floor-review-https.mjs)" = 'e873cdfa193a115516f224381f3cc675095b1804'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-wan-floor-review-poll.mjs)" = 'fdd15d1c4f3719941678d41467a17b15c47400a1'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-wan-floor-runner-contract.mjs)" = 'b864e71225a56d44e1f04d1c998cadf45846e5dd'
+          test "$(gh api repos/the-code-learner/Zephyr-Chain/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          # Enabled read-only endpoint refuses unauthenticated calls before
+          # consulting the review pin; disabled endpoint returns 404.
+          status="$(curl --proto '=https' --max-time 10 --max-filesize 16384 -sS -X POST -H 'Content-Type: application/json' --data '{}' -o "$RUNNER_TEMP/wan-review-denied.json" -w '%{http_code}' 'https://zephyr-v3-fly-controller.partnerships-536.workers.dev/_zephyr/v3/fly/v1/wan-review')"
+          test "$status" = 401
+          jq -e '.state=="ZEPHYR_V3_FLY_GITHUB_OIDC_REQUIRED" and .source_only==true and .mainnet_authorized==false and .executed_bft_finality_verified==false' "$RUNNER_TEMP/wan-review-denied.json" >/dev/null
+          gh api -X POST repos/the-code-learner/Zephyr-Chain/actions/workflows/v3-fly-floor-wan.yml/dispatches -f ref=main -f 'inputs[run_preflight]=false' -f 'inputs[run_review_probe]=true' >/dev/null
+          echo 'DISPATCHED: original GH synthetic review probe only; no Fly or private RPC calls.'
