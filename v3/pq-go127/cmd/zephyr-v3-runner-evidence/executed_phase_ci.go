@@ -408,6 +408,19 @@ func runExecutedLive(args []string, out, stderr io.Writer) int {
 		return 2
 	}
 	switch mode {
+	case "exec-h2-wallet-readback":
+		workspace := os.Getenv("GITHUB_WORKSPACE")
+		if workspace == "" || *slot != -1 || *qcPath != "" || *witness != "" ||
+			*candidate != filepath.Join(workspace, "public", "original-gh-fly-executed-h1-h2-public-bundle.json") ||
+			*dir != filepath.Join(workspace, "wallet-source-pins") ||
+			*output != filepath.Join(workspace, "report", "seventh-original-h1-h2-wallet-readback.json") {
+			return refuse("seventh GH wallet readback requires separate exact source candidate artifacts")
+		}
+		if verifySeventhWalletReadback(c, *candidate, *dir, *output) != nil {
+			return refuse("wallet transfer, separate source pins or original phase evidence mismatch")
+		}
+		fmt.Fprintln(out, "PASS: original H1 wallet receipt and H2 balances/nonce verified; SOURCE-ONLY, NO Fly or independent genesis")
+		return 0
 	case "exec-h2-verify-gh-fly-public":
 		// The seventh separate GH VM sees only the sixth verifier's
 		// public artifact. Never treat its self-contained source H0 state

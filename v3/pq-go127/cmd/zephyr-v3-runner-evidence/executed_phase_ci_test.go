@@ -381,6 +381,67 @@ func TestExecutedLiveFourOriginalKeysReexecuteBeforeBlockPREVOTEAndConditionalPR
 	if err := os.Remove(verificationOutput); err != nil {
 		t.Fatal(err)
 	}
+	pins := filepath.Join(workspace, "wallet-source-pins")
+	if err := os.Mkdir(pins, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{{unsigned, "unsigned-candidate.json"}, {h2Unsigned, "h2-unsigned-candidate.json"}} {
+		raw, err := os.ReadFile(pair[0])
+		if err != nil || os.WriteFile(filepath.Join(pins, pair[1]), raw, 0600) != nil {
+			t.Fatal("separate source candidate fixture unavailable")
+		}
+	}
+	walletReportPath := filepath.Join(exportReport, "seventh-original-h1-h2-wallet-readback.json")
+	walletArgs := []string{"-candidate", publicPacket, "-dir", pins, "-out", walletReportPath}
+	executedMustRun(t, c, "exec-h2-wallet-readback", walletArgs...)
+	var wallet seventhWalletReadback
+	if readExecutedJSON(walletReportPath, maxReceiptSize, &wallet) != nil ||
+		wallet.Commit != c.Commit || wallet.RunID != c.RunID || wallet.Attempt != c.Attempt ||
+		wallet.Amount != "7" || wallet.TransferNonce != "1" ||
+		wallet.SenderBalance != "16" || wallet.SenderNonce != "1" ||
+		wallet.RecipientBalance != "7" || wallet.RecipientNonce != "0" ||
+		!wallet.SeparateSourceCandidates || !wallet.OriginalPhaseQuorums || !wallet.GitHubArtifactRelayOnly ||
+		wallet.IndependentGenesisTrust || wallet.IndependentOperatorCustody || wallet.PhysicalCrossProviderVerified ||
+		wallet.ExecutedBFTFinality || wallet.MainnetAuthorized {
+		t.Fatal("wallet readback misrepresented verified state or trust")
+	}
+	if err := os.Remove(walletReportPath); err != nil {
+		t.Fatal(err)
+	}
+	// Separate candidate artifacts cannot be omitted, aliased or altered.
+	executedMustRefuse(t, c, "exec-h2-wallet-readback", "-candidate", publicPacket, "-dir", dir, "-out", walletReportPath)
+	pinPath := filepath.Join(pins, "unsigned-candidate.json")
+	pinRaw, err := os.ReadFile(pinPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badPin := manifest
+	badPin.Candidate.Header.StateRoot[0] ^= 1
+	badPinRaw, err := json.Marshal(badPin)
+	if err != nil || os.WriteFile(pinPath, badPinRaw, 0600) != nil {
+		t.Fatal("cannot create hostile separate pin")
+	}
+	executedMustRefuse(t, c, "exec-h2-wallet-readback", walletArgs...)
+	if _, err := os.Stat(walletReportPath); !os.IsNotExist(err) {
+		t.Fatal("invalid source pin emitted a wallet report")
+	}
+	if err := os.WriteFile(pinPath, pinRaw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Independently selected transfer commitment cannot be substituted.
+	digest, err := manifest.Candidate.Transfers[0].Commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest[0] ^= 1
+	if got, err := pqwire.VerifyPinnedOriginalGHRunnerWalletReceipt(
+		exported, manifest.Candidate.Parent, manifest.Candidate.ParentStateRoot,
+		exported.H1.Candidate.Proposal.Target, manifest.Candidate.Header.StateRoot,
+		exported.H2.Proposal.Target, exported.H2.Header.StateRoot, digest,
+		c.Commit, c.RunID, c.Attempt,
+	); err == nil || got != (pqwire.GHRunnerVerifiedWalletReceipt{}) {
+		t.Fatal("wrong independently supplied transfer commitment produced a receipt")
+	}
 	seventhRefuse := func(name string, edit func(*pqwire.GHRunnerExecutedTwoHeightBundle)) {
 		t.Helper()
 		t.Run("seventh GH cryptographic refusal "+name, func(t *testing.T) {
@@ -397,6 +458,10 @@ func TestExecutedLiveFourOriginalKeysReexecuteBeforeBlockPREVOTEAndConditionalPR
 				"-candidate", publicPacket, "-out", verificationOutput)
 			if _, err := os.Stat(verificationOutput); !os.IsNotExist(err) {
 				t.Fatal("forged public H1/H2 evidence created a seventh-GH success artifact")
+			}
+			executedMustRefuse(t, c, "exec-h2-wallet-readback", walletArgs...)
+			if _, err := os.Stat(walletReportPath); !os.IsNotExist(err) {
+				t.Fatal("forged public H1/H2 evidence created a wallet receipt")
 			}
 		})
 	}

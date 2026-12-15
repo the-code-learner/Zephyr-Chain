@@ -8,6 +8,7 @@ on:
       - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
       - 'v3/pq-go127/pqwire/gh_runner_executed_phase.go'
       - 'v3/pq-go127/pqwire/gh_runner_executed_two_height.go'
+      - 'v3/pq-go127/pqwire/gh_runner_wallet_receipt.go'
   push:
     branches: [main]
     paths:
@@ -16,6 +17,7 @@ on:
       - 'v3/pq-go127/cmd/zephyr-v3-runner-evidence/**'
       - 'v3/pq-go127/pqwire/gh_runner_executed_phase.go'
       - 'v3/pq-go127/pqwire/gh_runner_executed_two_height.go'
+      - 'v3/pq-go127/pqwire/gh_runner_wallet_receipt.go'
   workflow_dispatch:
 
 permissions:
@@ -110,9 +112,47 @@ jobs:
             ' "$GITHUB_WORKSPACE/report/seventh-original-h1-h2-public-source-proof.json" >/dev/null
           echo 'PASS: source-lab original GH H1/H2 re-executed with real ML-DSA signatures.'
           echo 'NO direct consensus peers, independent public genesis, antirollback signer custody, Fly spending or mainnet GO.'
+      - name: Fetch earlier H1 source candidate separately from final proof
+        uses: actions/download-artifact@v6
+        with:
+          name: v3-gh-exec-unsigned-candidate
+          path: wallet-source-pins
+      - name: Fetch earlier H2 source candidate separately from final proof
+        uses: actions/download-artifact@v6
+        with:
+          name: v3-gh-h2-unsigned-candidate
+          path: wallet-source-pins
+      - name: Seventh GH wallet reads actual signed transfer receipt and historical balances against earlier source candidates
+        working-directory: v3/pq-go127
+        shell: bash
+        run: |
+          set -euo pipefail
+          go run ./cmd/zephyr-v3-runner-evidence exec-h2-wallet-readback \
+            -sha "$GITHUB_SHA" -run "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT" \
+            -candidate "$GITHUB_WORKSPACE/public/original-gh-fly-executed-h1-h2-public-bundle.json" \
+            -dir "$GITHUB_WORKSPACE/wallet-source-pins" \
+            -out "$GITHUB_WORKSPACE/report/seventh-original-h1-h2-wallet-readback.json"
+          jq -e --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '
+            .commit_sha == $sha and .github_run_id == $run and .github_attempt == $attempt and
+            .amount_atomic_units == "7" and .transfer_nonce == "1" and
+            .sender_balance_atomic_units == "16" and .sender_nonce == "1" and
+            .recipient_balance_atomic_units == "7" and .recipient_nonce == "0" and
+            (.transfer_commitment_hex | test("^[0-9a-f]{64}$")) and
+            (.sender_key_sha256 | test("^[0-9a-f]{64}$")) and
+            (.recipient_key_sha256 | test("^[0-9a-f]{64}$")) and
+            .sender_key_sha256 != .recipient_key_sha256 and
+            .separate_source_candidate_pins_verified == true and
+            .original_two_height_phase_quorums_verified == true and .github_artifact_relay_only == true and
+            .independent_genesis_trust_verified == false and .independent_operator_custody_verified == false and
+            .physical_cross_provider_transport_verified == false and
+            .executed_bft_finality_verified == false and .mainnet_authorized == false
+          ' "$GITHUB_WORKSPACE/report/seventh-original-h1-h2-wallet-readback.json" >/dev/null
+          echo 'ORIGINAL_GH_SEVEN_VM_WALLET_READBACK_PASS: H1 amount 7; H2 sender 16 nonce 1; recipient 7 nonce 0; source lab only'
       - uses: actions/upload-artifact@v6
         with:
           name: v3-original-gh-seven-vm-cryptographic-source-only-result
-          path: report/seventh-original-h1-h2-public-source-proof.json
+          path: |
+            report/seventh-original-h1-h2-public-source-proof.json
+            report/seventh-original-h1-h2-wallet-readback.json
           retention-days: 7
           if-no-files-found: error
