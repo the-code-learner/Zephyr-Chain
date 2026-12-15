@@ -28,7 +28,8 @@ const INSERT='INSERT INTO zephyr_v3_h2_deployment_permit_claims ('+
 // possession proof is bounded to 20 minutes, not a renewable approval.
 const ENROLLED_INSERT='INSERT INTO zephyr_v3_h2_deployment_permit_claims ('+
   COLUMNS.join(',')+') SELECT '+COLUMNS.slice(0,-1).map(()=>'?').join(',')+
-  ',unixepoch() WHERE unixepoch()>=? AND unixepoch()<=? AND unixepoch()<? AND unixepoch()<?'+
+  ',unixepoch() WHERE unixepoch()>=CAST(? AS INTEGER) AND unixepoch()<=CAST(? AS INTEGER)'+
+  ' AND unixepoch()<CAST(? AS INTEGER) AND unixepoch()<CAST(? AS INTEGER)'+
   ' AND EXISTS (SELECT 1 FROM zephyr_v3_b_challenges AS b'+
   ' JOIN zephyr_v3_b_challenge_consumptions AS c ON c.challenge=b.challenge'+
   ' WHERE b.sha=? AND b.run=? AND b.attempt=? AND c.requester_sha256=?'+
