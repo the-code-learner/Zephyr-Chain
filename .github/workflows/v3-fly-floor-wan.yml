@@ -7,6 +7,11 @@ on:
         required: true
         type: boolean
         default: false
+      run_review_probe:
+        description: Explicitly request synthetic review-only rendezvous (no Fly access)
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -14,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   original-run-identity:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == true && inputs.run_review_probe == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -26,3 +31,17 @@ jobs:
           persist-credentials: false
       - name: Exact original GH identity against deployed controller (no provider or RPC access)
         run: bash scripts/v3-wan-original-run-preflight.sh
+
+  original-run-review:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == false && inputs.run_review_probe == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exact synthetic candidate and bounded live review only (no provider or RPC)
+        run: node scripts/v3-wan-original-run-review-probe.mjs
