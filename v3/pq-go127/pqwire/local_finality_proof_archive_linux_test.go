@@ -119,6 +119,9 @@ func TestV3FinalityArchiveSurvivesProcessDeath(t *testing.T) {
 		parent, accounts = tip, nextAccounts
 	}
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	writer := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestV3FinalityArchiveWriterChild$")
@@ -141,7 +144,8 @@ func TestV3FinalityArchiveSurvivesProcessDeath(t *testing.T) {
 	}
 	var pid int
 	if err := json.NewDecoder(out).Decode(&pid); err != nil || pid != writer.Process.Pid || pid == os.Getpid() {
-		t.Fatal("writer readiness", err)
+		remaining, _ := io.ReadAll(out)
+		t.Fatal("writer readiness", err, string(remaining))
 	}
 	if writer.Process.Kill() != nil {
 		t.Fatal("kill writer")
