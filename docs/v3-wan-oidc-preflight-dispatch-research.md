@@ -1,0 +1,3 @@
+# Research: one-shot original WAN OIDC preflight dispatch
+
+Controller v28, deployment 77c696f5-0fca-4bbb-91bf-c36f72536f0d, active version 5a6343a4-485a-462c-b56e-eff699e94e70, exact merged #522 source 19a6b8cd. All three original controller binding metadata preserved and no WAN mutation switches. The GitHub connector cannot directly dispatch Actions; this first-introduction-only push workflow dispatches the already reviewed, manual-only, zero-provider identity preflight. It refuses repeat attempts and checks the target workflow blob against the reviewed commit. The GitHub token stays in GitHub; no Fly access, no private RPC invocation, no finality claim. Actual target workflow success and exact source evidence are still required. Mainnet NO-GO.
