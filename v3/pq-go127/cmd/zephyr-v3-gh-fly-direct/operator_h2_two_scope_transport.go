@@ -114,8 +114,15 @@ func signTwoScopeTransport(key *mldsa.PrivateKey, g verifiedTwoScopeH2Research, 
 	return e.MarshalBinary()
 }
 
-func twoScopeTransportTimeOK(g verifiedTwoScopeH2Research, start, now time.Time) bool {
-	return !start.IsZero() && !now.IsZero() && !now.Before(start) && now.Unix() < g.ValidUntilUnix
+// Check every observed instant against the PREVIOUS observation, not
+// merely the initial time. A clock moving back within the valid interval
+// is still a failure. The clock itself must be independently trusted.
+func twoScopeTransportTimeOK(g verifiedTwoScopeH2Research, last *time.Time, now time.Time) bool {
+	if last == nil || last.IsZero() || now.IsZero() || now.Before(*last) || now.Unix() >= g.ValidUntilUnix {
+		return false
+	}
+	*last = now
+	return true
 }
 
 // serveTwoScopeH2Research receives the complete A packet and operator
@@ -141,12 +148,12 @@ func serveTwoScopeH2Research(conn *tls.Conn, trust twoScopeTransportTrust, respo
 	}
 	start := clock()
 	g, err := verifyTwoScopeTransportEvidence(trust, req, start)
-	if err != nil || !twoScopeTransportTimeOK(g, start, clock()) {
+	if err != nil || !twoScopeTransportTimeOK(g, &start, clock()) {
 		return rejected
 	}
 	want := twoScopeTransportTarget("request", g, trust.ResponderSHA256, req.Nonce, exporter, [32]byte{})
 	if verifyTwoScopeTransportSignature(req.Signature, g, trust.Deployment.PinnedGHKeyHash, want) != nil ||
-		!twoScopeTransportTimeOK(g, start, clock()) {
+		!twoScopeTransportTimeOK(g, &start, clock()) {
 		return rejected
 	}
 	response := twoScopeTransportResponse{
@@ -157,10 +164,13 @@ func serveTwoScopeH2Research(conn *tls.Conn, trust twoScopeTransportTrust, respo
 	}
 	response.Signature, err = signTwoScopeTransport(responder, g, trust.ResponderSHA256,
 		twoScopeTransportTarget("response", g, trust.ResponderSHA256, req.Nonce, exporter, sha256.Sum256(req.Signature)))
-	if err != nil || !twoScopeTransportTimeOK(g, start, clock()) {
+	if err != nil || !twoScopeTransportTimeOK(g, &start, clock()) {
 		return rejected
 	}
-	return json.NewEncoder(conn).Encode(response)
+	if json.NewEncoder(conn).Encode(response) != nil || !twoScopeTransportTimeOK(g, &start, clock()) {
+		return rejected
+	}
+	return nil
 }
 
 // probeTwoScopeH2Research independently verifies A and B before signing
@@ -179,15 +189,15 @@ func probeTwoScopeH2Research(conn *tls.Conn, trust twoScopeTransportTrust, reque
 	}
 	start := clock()
 	g, err := verifyTwoScopeTransportEvidence(trust, req, start)
-	if err != nil || !twoScopeTransportTimeOK(g, start, clock()) {
+	if err != nil || !twoScopeTransportTimeOK(g, &start, clock()) {
 		return fail()
 	}
-	if _, err := rand.Read(req.Nonce[:]); err != nil {
+	if _, err := rand.Read(req.Nonce[:]); err != nil || req.Nonce == ([32]byte{}) {
 		return fail()
 	}
 	req.Signature, err = signTwoScopeTransport(requester, g, trust.Deployment.PinnedGHKeyHash,
 		twoScopeTransportTarget("request", g, trust.ResponderSHA256, req.Nonce, exporter, [32]byte{}))
-	if err != nil || !twoScopeTransportTimeOK(g, start, clock()) || json.NewEncoder(conn).Encode(req) != nil {
+	if err != nil || !twoScopeTransportTimeOK(g, &start, clock()) || json.NewEncoder(conn).Encode(req) != nil {
 		return fail()
 	}
 	var response twoScopeTransportResponse
@@ -197,7 +207,7 @@ func probeTwoScopeH2Research(conn *tls.Conn, trust twoScopeTransportTrust, reque
 		response.H2PrevoteQC != g.Original.h2PrevoteSHA || response.H2PrecommitQC != g.Original.h2PrecommitSHA ||
 		verifyTwoScopeTransportSignature(response.Signature, g, trust.ResponderSHA256,
 			twoScopeTransportTarget("response", g, trust.ResponderSHA256, req.Nonce, exporter, sha256.Sum256(req.Signature))) != nil ||
-		!twoScopeTransportTimeOK(g, start, clock()) {
+		!twoScopeTransportTimeOK(g, &start, clock()) {
 		return fail()
 	}
 	return response, nil
