@@ -1,0 +1,48 @@
+# One-time zero-provider dispatch after the reviewed controller deployment.
+name: V3 dispatch original WAN OIDC preflight once (NO Fly)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v3-wan-oidc-preflight-once.yml'
+permissions:
+  contents: read
+concurrency:
+  group: v3-wan-oidc-preflight-once
+  cancel-in-progress: false
+jobs:
+  dispatch:
+    if: github.repository == 'the-code-learner/Zephyr-Chain' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require first introduction and exact current source; dispatch only identity preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$(jq -er .before "$GITHUB_EVENT_PATH")"
+          if git cat-file -e HEAD^:.github/workflows/v3-wan-oidc-preflight-once.yml 2>/dev/null; then
+            echo 'Refuse repeat dispatch: one-shot file already existed'
+            exit 1
+          fi
+          target=.github/workflows/v3-fly-floor-wan.yml
+          test "$(git rev-parse HEAD:"$target")" = "$(git rev-parse 19a6b8cd2b2cfd7da29d7707426b57d0810f1d3a:"$target" 2>/dev/null || true)" || {
+            # Shallow checkout may omit the reviewed commit: compare its
+            # immutable blob with the current file instead.
+            expected="$(gh api repos/the-code-learner/Zephyr-Chain/contents/.github/workflows/v3-fly-floor-wan.yml?ref=19a6b8cd2b2cfd7da29d7707426b57d0810f1d3a --jq .sha)"
+            test "$(git rev-parse HEAD:"$target")" = "$expected"
+          }
+          test "$(gh api repos/the-code-learner/Zephyr-Chain/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          gh api -X POST repos/the-code-learner/Zephyr-Chain/actions/workflows/v3-fly-floor-wan.yml/dispatches \
+            -f ref=main -f 'inputs[run_preflight]=true' >/dev/null
+          echo 'DISPATCHED: original GH OIDC identity preflight only; no Fly or private RPC calls.'
