@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createResearchOnlyBChallengeLedger,createResearchOnlyLabBChallengeLedger,ISSUE_SQL,CONSUME_SQL}
   from './zephyr-v3-h2-requester-enrollment-challenge.mjs';
 import assert from 'node:assert/strict';
+import {createResearchOnlyH2EnrolledAttestedClaimGate} from './zephyr-v3-h2-attested-claim-source.mjs';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {bEnrollmentAudience,labBEnrollmentAudience,bRequesterProofMessage,
   requesterSHA256,verifyBRequesterEnrollment,verifyLabBRequesterEnrollment}
@@ -104,10 +105,13 @@ test('lab-only audience and PR identity cannot authenticate as protected-main de
 });
 
 const schema=readFileSync(new URL('./zephyr-v3-h2-requester-enrollment-challenges.sql',import.meta.url),'utf8');
+const labSchema=readFileSync(new URL('./zephyr-v3-h2-requester-enrollment-lab-challenges.sql',import.meta.url),'utf8');
 function actualSQLite(t){
  const sql=new DatabaseSync(':memory:');
  t.after(()=>sql.close());
  sql.exec(schema);
+ sql.exec(labSchema);
+ sql.exec(readFileSync(new URL('./zephyr-v3-h2-deployment-permit-claims.sql',import.meta.url),'utf8'));
  return {sql,db:{prepare(query){
   const stmt=sql.prepare(query);
   return {bind(...args){return {
@@ -207,11 +211,17 @@ test('lab-only ledger uses same database CAS but never produces a production can
   sub:'repo:the-code-learner/Zephyr-Chain:pull_request',iat:n-1,nbf:n-1,exp:n+240});
  const input={authorization:'Bearer '+jwt,proof:await proof(jwt,e)};
  const prod=createResearchOnlyBChallengeLedger({db,expectedScope:scopeOf(),fetcher,clock:liveClock});
+ assert.equal((await prod.consume(input)).state,'NO_GO_NO_FRESH_PROVIDER_CHALLENGE');
+ // Identical scope/challenge in a separate table still cannot turn a lab JWT
+ // into a protected-main candidate; independent identity checks remain.
+ assert.equal(Number(sql.prepare(ISSUE_SQL).run(issued.challenge,scope.sha,scope.run,scope.attempt).changes),1);
  assert.equal((await prod.consume(input)).state,'NO_GO_REQUESTER_PROOF');
  const responses=await Promise.all(Array.from({length:8},()=>ledger.consume(input)));
  assert.equal(responses.filter(r=>r.state==='LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL').length,1);
  assert.ok(responses.every(r=>!r.trust_pin_approved&&!r.fly_launch_authorized&&!r.mainnet_authorized));
- assert.equal(sql.prepare('SELECT count(*) n FROM zephyr_v3_b_challenge_consumptions').get().n,1);
+ assert.equal(sql.prepare('SELECT count(*) n FROM zephyr_v3_b_challenge_consumptions').get().n,0);
+ assert.equal(sql.prepare('SELECT count(*) n FROM zephyr_v3_b_lab_challenge_consumptions').get().n,1);
+ assert.equal((await prod.consume(input)).state,'NO_GO_REQUESTER_PROOF');
 });
 
 
@@ -233,4 +243,79 @@ test('JWKS fetch is workerd-compatible and never follows or accepts redirect res
  }
  assert.equal(await verify(jwt,p,expected,{...opts,fetcher:async()=>({status:200,redirected:true})}),null);
  assert.equal(await verify(jwt,p,expected,{...opts,fetcher:async()=>{throw Error('network unavailable');}}),null);
+});
+
+
+// Native signatures (test-owned independent keys), real RSA JWTs and real
+// SQLite. This is not a real external operator or a live D1 deployment.
+const attestationFields=['permitSHA256','sourceSHA','sourceRun','sourceAttempt',
+ 'sourceRequesterSHA256','deploymentSHA','deploymentRun','deploymentAttempt',
+ 'deploymentRequesterSHA256','operatorAuthoritySHA256','sourceEnrollmentSHA256',
+ 'sourceOriginalPacketSHA256','validFromUnix','validUntilUnix'];
+const attestor=await crypto.subtle.generateKey({name:'ML-DSA-65'},true,['sign','verify']);
+const attestorRaw=await crypto.subtle.exportKey('raw-public',attestor.publicKey);
+const attestorPin=await requesterSHA256(attestorRaw);
+const sourcePin={sourceSHA:expected.sha,sourceRun:'12345',sourceAttempt:'1',
+ sourceRequesterSHA256:'2'.repeat(64),operatorAuthoritySHA256:'4'.repeat(64)};
+async function attested(n,changes={}){
+ const receipt={permitSHA256:'1'.repeat(64),...sourcePin,
+  deploymentSHA:expected.sha,deploymentRun:expected.run,deploymentAttempt:expected.attempt,
+  deploymentRequesterSHA256:pin,sourceEnrollmentSHA256:'5'.repeat(64),
+  sourceOriginalPacketSHA256:'6'.repeat(64),validFromUnix:n-3,validUntilUnix:n+240,...changes};
+ const protocol='zephyr/v3/gh-fly/go-verified-d1-attestation/1';
+ const message=new TextEncoder().encode(JSON.stringify([protocol,n,attestorPin,...attestationFields.map(k=>receipt[k])]));
+ const signature=await crypto.subtle.sign({name:'ML-DSA-65'},attestor.privateKey,message);
+ return {protocol,issuedUnix:n,receipt,signatureB64:Buffer.from(signature).toString('base64'),
+  verifierPublicKeyB64:Buffer.from(attestorRaw).toString('base64')};
+}
+function enrolledGate(db,clock=liveClock,extra={}){
+ return createResearchOnlyH2EnrolledAttestedClaimGate({db,independentlyPinnedSource:sourcePin,
+  independentlyPinnedDeploymentRequesterSHA256:pin,independentlyPinnedVerifierSHA256:attestorPin,
+  independentlyEnrolledDeploymentScope:scopeOf(),oidcFetcher:fetcher,trustedClockUnix:clock,...extra});
+}
+const claimCount=sql=>sql.prepare('SELECT count(*) n FROM zephyr_v3_h2_deployment_permit_claims').get().n;
+function claimBearer(n,changes={}){return 'Bearer '+token({aud:'zephyr-v3-fly-source-smoke-v1',iat:n-1,nbf:n-1,exp:n+240,...changes});}
+test('real crypto and SQL: candidate + independently reviewed B scope/key + attestation atomically fence one permit',async t=>{
+ const {db,sql}=actualSQLite(t),n=liveClock();
+ const evidence=await attested(n),request={authorization:claimBearer(n),publicEvidence:evidence};
+ // The controller uses manual redirects; fetcher enforces it for both paths.
+ const claim=enrolledGate(db);
+ const denied='ZEPHYR_V3_H2_NO_GO_ENROLLMENT_OR_PERMIT_NOT_CLAIMED';
+ assert.equal((await claim(request)).state,denied);
+ assert.equal(claimCount(sql),0);
+ const lab=createResearchOnlyLabBChallengeLedger({db,expectedScope:{...scopeOf(),ref:'refs/pull/440/merge',workflowSHA:expected.sha},fetcher,clock:liveClock});
+ const labIssued=await lab.issue(),e={...scopeOf(),challenge:labIssued.challenge};
+ const ref='refs/pull/440/merge';
+ const labJWT=token({aud:labBEnrollmentAudience(pin,e.challenge),ref,event_name:'pull_request',
+  workflow_ref:'the-code-learner/Zephyr-Chain/.github/workflows/v3-h2-requester-enrollment.yml@'+ref,
+  sub:'repo:the-code-learner/Zephyr-Chain:pull_request',iat:n-1,nbf:n-1,exp:n+240});
+ assert.equal((await lab.consume({authorization:'Bearer '+labJWT,proof:await proof(labJWT,e)})).state,'LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL');
+ assert.equal((await claim(request)).state,denied);
+ const prod=createResearchOnlyBChallengeLedger({db,expectedScope:scopeOf(),fetcher,clock:liveClock});
+ const issued=await prod.issue();
+ assert.equal((await claim(request)).state,denied);
+ assert.equal((await prod.consume(await enrolledInput(issued))).state,'CANDIDATE_RECORDED_NO_TRUST_APPROVAL');
+ assert.equal(claimCount(sql),0);
+ assert.throws(()=>enrolledGate(db,liveClock,{independentlyEnrolledDeploymentScope:undefined}),/NO_INDEPENDENT_ENROLLED_SCOPE/);
+ assert.equal((await claim({...request,authorization:claimBearer(n,{run_attempt:'2'})})).state,'ZEPHYR_V3_H2_NO_GO_GITHUB_B_OIDC');
+ const forged={...evidence,receipt:{...evidence.receipt,sourcePacketSHA256:'7'.repeat(64)}};
+ assert.equal((await claim({...request,publicEvidence:forged})).state,'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
+ const wrong=await attested(n,{deploymentRequesterSHA256:'f'.repeat(64)});
+ assert.equal((await enrolledGate(db,liveClock,{independentlyPinnedDeploymentRequesterSHA256:'f'.repeat(64)})({...request,publicEvidence:wrong})).state,denied);
+ const outcomes=await Promise.all(Array.from({length:8},()=>claim(request)));
+ assert.equal(outcomes.filter(x=>x.state==='ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH').length,1);
+ assert.equal(outcomes.filter(x=>x.state===denied).length,7);
+ assert.ok(outcomes.every(x=>x.fly_launch_authorized===false&&x.mainnet_authorized===false));
+ assert.equal(claimCount(sql),1);
+ assert.equal((await claim(request)).state,denied);
+});
+test('database clock independently rejects an expired signed permit despite a lagging provider clock',async t=>{
+ const {db,sql}=actualSQLite(t),n=liveClock();
+ const prod=createResearchOnlyBChallengeLedger({db,expectedScope:scopeOf(),fetcher,clock:liveClock});
+ const issued=await prod.issue();
+ assert.equal((await prod.consume(await enrolledInput(issued))).state,'CANDIDATE_RECORDED_NO_TRUST_APPROVAL');
+ const lag=n-20,evidence=await attested(lag,{validUntilUnix:n-1});
+ const result=await enrolledGate(db,()=>lag)({authorization:claimBearer(lag),publicEvidence:evidence});
+ assert.equal(result.state,'ZEPHYR_V3_H2_NO_GO_ENROLLMENT_OR_PERMIT_NOT_CLAIMED');
+ assert.equal(claimCount(sql),0);
 });

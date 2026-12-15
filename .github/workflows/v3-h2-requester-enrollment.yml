@@ -4,14 +4,20 @@ on:
   pull_request:
     paths:
       - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*.mjs'
-      - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment-challenges.sql'
+      - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*-challenges.sql'
+      - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-attest*-*.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-deployment-permit-claims.sql'
       - 'v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/**'
       - '.github/workflows/v3-h2-requester-enrollment.yml'
   push:
     branches: [main]
     paths:
       - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*.mjs'
-      - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment-challenges.sql'
+      - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*-challenges.sql'
+      - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-attest*-*.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-deployment-permit-claims.sql'
       - 'v3/pq-go127/cmd/zephyr-v3-gh-fly-direct/**'
       - '.github/workflows/v3-h2-requester-enrollment.yml'
 
