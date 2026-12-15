@@ -59,7 +59,10 @@ jobs:
               # downloading modules. Inspect the cache, then refuse any
               # actual downloaded module archive, metadata or source.
               find "$GOMODCACHE" -type f -printf "%P\n"
-              test -z "$(find "$GOMODCACHE" -type f \( -name "*.zip" -o -name "*.mod" -o -name "*.info" -o -name "*.ziphash" -o -name "*.go" \) -print -quit)"
+              # The only observed metadata is Go's self-module VCS
+              # pseudo-version .info, generated from the local checkout.
+              # Permit ONLY that exact path class, not external metadata.
+              python3 -c "import os,pathlib,re; p=pathlib.Path(os.environ[\"GOMODCACHE\"]); files=[str(x.relative_to(p)) for x in p.rglob(\"*\") if x.is_file()]; assert all(re.fullmatch(r\"cache/download/github\\.com/zephyr-chain/zephyr-chain/v3/pq-go127/@v/v[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]{14}-[a-f0-9]{12}\\.info\", x) for x in files), files"
               test -z "$(find "$GOMODCACHE" -type d -name "*@*" -print -quit)"
               echo V3_PROVIDER_INDEPENDENT_OFFLINE_LAB_PASS
             '
