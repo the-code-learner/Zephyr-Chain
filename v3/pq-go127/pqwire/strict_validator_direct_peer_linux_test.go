@@ -171,7 +171,7 @@ func (p *testStrictPeer) serve(ctx context.Context, execute func(testStrictProce
 			// Only the authenticated originator of the proposal may
 			// request a phase vote. Runtime independently verifies the
 			// actual scheduled proposer, history, execution and QC.
-			if req.Propose || req.Advance || req.Collect || len(req.Relay) != 0 ||
+			if req.Propose || req.Advance || req.Collect || req.Timeout || len(req.Relay) != 0 ||
 				(req.Phase != PurposePrevote && req.Phase != PurposePrecommit) ||
 				!bytes.Equal(from.Key, req.Proposal.Proposal.PublicKey) {
 				_ = testStrictPeerWrite(c, testStrictProcessResponse{Status: "rejected"})
