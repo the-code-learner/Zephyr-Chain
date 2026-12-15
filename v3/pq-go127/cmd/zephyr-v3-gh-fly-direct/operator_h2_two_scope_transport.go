@@ -15,13 +15,14 @@ import (
 // CLI and controller. A is the original consensus domain; B is the
 // later transport requester. Neither can supply the other domain's
 // expected trust configuration. All pins below are off-path inputs.
-const twoScopeTransportProtocol = "zephyr/v3/gh-fly/distinct-a-b-inner-hybrid/1"
+const twoScopeTransportProtocol = "zephyr/v3/gh-fly/distinct-a-b-inner-hybrid/2"
 
 type twoScopeTransportTrust struct {
-	Source, Deployment scope
-	OperatorSHA256     [32]byte
-	PermitSHA256       [32]byte
-	ResponderSHA256    [32]byte
+	Source, Deployment   scope
+	OperatorSHA256       [32]byte
+	PermitSHA256         [32]byte
+	ResponderSHA256      [32]byte
+	ResponderGrantSHA256 [32]byte
 }
 
 type twoScopeTransportRequest struct {
@@ -30,6 +31,7 @@ type twoScopeTransportRequest struct {
 	SourceEnvelope []byte
 	Original       *pqwire.GHRunnerExecutedTwoHeightBundle
 	Permit         []byte
+	ResponderGrant []byte
 	Signature      []byte
 }
 
@@ -45,7 +47,7 @@ type twoScopeTransportResponse struct {
 	Signature     []byte
 }
 
-func verifyTwoScopeTransportEvidence(trust twoScopeTransportTrust, req twoScopeTransportRequest, now time.Time) (verifiedTwoScopeH2Research, error) {
+func verifyTwoScopeTransportPermit(trust twoScopeTransportTrust, req twoScopeTransportRequest, now time.Time) (verifiedTwoScopeH2Research, error) {
 	if req.Protocol != twoScopeTransportProtocol || trust.ResponderSHA256 == ([32]byte{}) ||
 		trust.PermitSHA256 == ([32]byte{}) || trust.PermitSHA256 != sha256.Sum256(req.Permit) ||
 		trust.ResponderSHA256 == trust.OperatorSHA256 ||
@@ -68,6 +70,21 @@ func verifyTwoScopeTransportEvidence(trust twoScopeTransportTrust, req twoScopeT
 	return g, nil
 }
 
+// Admission requires the separately pinned, operator-signed responder
+// grant in addition to the B deployment permit. There is no legacy
+// permit-only fallback. Both endpoints call this same strict verifier.
+func verifyTwoScopeTransportEvidence(trust twoScopeTransportTrust, req twoScopeTransportRequest, now time.Time) (verifiedTwoScopeH2Research, error) {
+	if trust.ResponderGrantSHA256 == ([32]byte{}) || len(req.ResponderGrant) != twoScopeResponderGrantSize ||
+		sha256.Sum256(req.ResponderGrant) != trust.ResponderGrantSHA256 {
+		return verifiedTwoScopeH2Research{}, rejected
+	}
+	g, err := verifyTwoScopeTransportPermit(trust, req, now)
+	if err != nil {
+		return verifiedTwoScopeH2Research{}, rejected
+	}
+	return verifyTwoScopeResponderGrant(g, trust, req.ResponderGrant, now)
+}
+
 // Fixed-width domain-separated target binds both exact run networks,
 // both requester identities, independent operator and responder pins,
 // original verified packet, exact permit bytes, nonce, INNER TLS exporter
@@ -80,7 +97,7 @@ func twoScopeTransportTarget(role string, g verifiedTwoScopeH2Research, responde
 		g.Source.network(), g.Deployment.network(),
 		g.Source.PinnedGHKeyHash, g.Deployment.PinnedGHKeyHash,
 		g.Source.OperatorPinAuthoritySHA256, responder, g.PermitHash,
-		g.Original.binding, nonce, exporter, prior,
+		g.ResponderGrantHash, g.Original.binding, nonce, exporter, prior,
 	} {
 		h.Write(x[:])
 	}

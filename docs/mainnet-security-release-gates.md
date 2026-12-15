@@ -7,6 +7,18 @@ decentralized production network.
 
 ## Non-negotiable invariants
 
+### P0 provider independence (15 December 2026)
+
+No compulsory D1, Cloudflare Worker, GitHub/OIDC, Fly.io or centralized
+remote wallet/verifier service in production consensus, validator signing,
+ledger, wallet/Citizen, peer admission or transport. Administrative
+deployment claims and remote CAS probes are lab-only; their identities
+are not protocol authorities. Independently controlled recovery and
+antirollback state, authenticated genesis/finality, provider-independent
+node operation and independent multi-host testing are still mandatory.
+See [provider-independence gate](v3-provider-independence.md). The portable
+offline CI gate is not proof of production readiness. **NO-GO.**
+
 ### Source-only Byzantine equivocation evidence — does NOT satisfy P0 (11 December 2026)
 
 Pending [PR #328](https://github.com/the-code-learner/Zephyr-Chain/pull/328)
