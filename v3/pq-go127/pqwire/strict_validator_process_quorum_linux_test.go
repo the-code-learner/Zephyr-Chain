@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -27,19 +28,22 @@ type testStrictProcessInit struct {
 }
 
 type testStrictProcessRequest struct {
-	History  ExperimentalValidatorHistory
-	Proposal ExperimentalUncommittedV3Proposal
-	Phase    Purpose
-	QC       *ExperimentalPhaseCertificate
-	Advance  bool
-	Timeout  bool
-	Collect  bool
-	Propose  bool
-	Round    uint64
-	Tip      ExperimentalCheckpoint
-	Root     [32]byte
-	Relay    []byte
-	Timeouts []ExperimentalRoundTimeoutCertificate
+	History        ExperimentalValidatorHistory
+	Proposal       ExperimentalUncommittedV3Proposal
+	Phase          Purpose
+	QC             *ExperimentalPhaseCertificate
+	Advance        bool
+	Timeout        bool
+	ReadTimeout    bool
+	CollectTimeout bool
+	Collect        bool
+	Propose        bool
+	Round          uint64
+	Tip            ExperimentalCheckpoint
+	Root           [32]byte
+	Relay          []byte
+	Timeouts       []ExperimentalRoundTimeoutCertificate
+	TimeoutTarget  [32]byte
 }
 
 type testStrictPhaseReceipt struct {
@@ -48,11 +52,12 @@ type testStrictPhaseReceipt struct {
 }
 
 type testStrictProcessResponse struct {
-	Record   []byte
-	Vote     []byte
-	Status   string
-	Phases   *ExperimentalTwoPhaseCommit
-	Receipts []testStrictPhaseReceipt
+	Record    []byte
+	Vote      []byte
+	Status    string
+	Phases    *ExperimentalTwoPhaseCommit
+	Receipts  []testStrictPhaseReceipt
+	TimeoutQC *ExperimentalRoundTimeoutCertificate
 }
 
 type testStrictProcessReady struct {
@@ -100,7 +105,11 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 	if peer.configure(init) != nil {
 		t.Fatal("peer pins")
 	}
+	var operation sync.Mutex
+	timers := newTestStrictTimeoutTimers()
 	execute := func(req testStrictProcessRequest) testStrictProcessResponse {
+		operation.Lock()
+		defer operation.Unlock()
 		var rec ExperimentalAnchoredValidatorRecord
 		var vote Evidence
 		var err error
@@ -154,7 +163,7 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		peer.serve(ctx, execute)
+		peer.serve(ctx, execute, timers)
 	}()
 	defer func() {
 		cancel()
@@ -172,12 +181,26 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 			t.Fatal(err)
 		}
 		var resp testStrictProcessResponse
-		if req.Collect {
-			resp = peer.collectTwoPhases(ctx, init.History.Validators, req, execute)
-		} else if len(req.Relay) != 0 {
+		if len(req.Relay) != 0 {
 			dst := bytes.Clone(req.Relay)
 			req.Relay = nil
 			resp = peer.send(ctx, dst, req)
+		} else if req.ReadTimeout {
+			resp = timers.read(ctx, req.TimeoutTarget)
+		} else if req.CollectTimeout {
+			current, stopped := node.runtime.Snapshot()
+			resp = testStrictProcessResponse{Status: "timeout-collection-failed"}
+			if !stopped {
+				resp = peer.collectTimeout(ctx, init.History.Validators, current, req.Round, timers)
+			}
+		} else if req.Timeout {
+			current, stopped := node.runtime.Snapshot()
+			resp = testStrictProcessResponse{Status: "rejected"}
+			if !stopped && timers.arm(ctx, current, req, execute) {
+				resp.Status = "armed"
+			}
+		} else if req.Collect {
+			resp = peer.collectTwoPhases(ctx, init.History.Validators, req, execute)
 		} else {
 			resp = execute(req)
 		}
@@ -389,9 +412,9 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Start at round zero. The fixture triggers local expiry commands
-		// (not a wall-clock pacemaker). Round changes require actual
-		// process-owned TIMEOUT signatures and a verified ZTC3.
+		// Start at round zero. The fixture arms local timers; expiry
+		// and timeout collection now happen inside validator children.
+		// Round changes still require a verified ZTC3.
 		// Force one certified round change even if round zero is live.
 		var timeouts []ExperimentalRoundTimeoutCertificate
 		var round uint64
@@ -414,24 +437,47 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 			// A peer may request a phase vote, but must never trigger
 			// a receiver's local timeout signer, even when authenticated.
 			_ = callFrom(0, 1, timeoutReq, "rejected")
-			var timeoutVotes []Evidence
+			// Start each child's own monotonic timer. Network fetches
+			// below are read-only and cannot create or repeat a signature.
 			for i := 0; i < live; i++ {
-				resp := call(i, timeoutReq, "timeout")
-				vote, err := ParseBinary(resp.Vote)
+				armed := exchange(i, timeoutReq, "armed")
+				if len(armed.Record) != 0 || len(armed.Vote) != 0 {
+					t.Fatal("arming returned a premature signature")
+				}
+				_ = exchange(i, timeoutReq, "rejected")
+			}
+			targetTimeout, err := ExperimentalRoundTimeoutTarget(parent, root, round)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "timeout-certified"
+			if live == 2 {
+				want = "timeout-insufficient"
+			}
+			collected := exchange(0, testStrictProcessRequest{CollectTimeout: true, Round: round}, want)
+			if len(collected.Receipts) != live || len(collected.Record) != 0 || len(collected.Vote) != 0 {
+				t.Fatal("timeout collector receipt count")
+			}
+			for i, receipt := range collected.Receipts {
+				acceptRecord(i, receipt.Record)
+				vote, err := ParseBinary(receipt.Vote)
 				if err != nil || !bytes.Equal(vote.PublicKey, nodes[i].ready.Key) ||
-					vote.Height != height || vote.Round != round ||
+					vote.Height != height || vote.Round != round || vote.Target != targetTimeout ||
 					vote.VerifyCryptographic(g.network, 0, PurposeRoundTimeout) != nil ||
 					floors[i].RoundFloor != round+1 || floors[i].Journal.State.HasPrevote ||
 					floors[i].Journal.State.HasPrecommit || floors[i].Journal.State.Locked {
 					t.Fatal("invalid process timeout receipt", err)
 				}
 				timeoutCount[i]++
-				timeoutVotes = append(timeoutVotes, vote)
-				_ = call(i, timeoutReq, "rejected")
 			}
-			timeoutQC, err := BuildExperimentalRoundTimeoutCertificate(parent, root, round, roster, timeoutVotes)
+			// Fetching the same cached peer result is idempotent and
+			// must not advance the remote journal a second time.
+			cached := exchange(0, testStrictProcessRequest{ReadTimeout: true, TimeoutTarget: targetTimeout, Relay: nodes[1].ready.Key}, "timeout")
+			if !bytes.Equal(cached.Record, collected.Receipts[1].Record) || !bytes.Equal(cached.Vote, collected.Receipts[1].Vote) {
+				t.Fatal("cached timeout changed")
+			}
 			if live == 2 {
-				if err == nil || len(timeoutQC.Signers) != 0 || len(h.Blocks) != 0 || parent.Height != 0 {
+				if collected.TimeoutQC != nil || len(h.Blocks) != 0 || parent.Height != 0 {
 					t.Fatal("two timeout votes advanced the round")
 				}
 				// Neither an incomplete prefix nor the closed round can
@@ -441,10 +487,11 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 				leader = -1
 				break
 			}
-			if err != nil || VerifyPinnedExperimentalRoundTimeoutCertificate(timeoutQC, parent, root, roster) != nil {
-				t.Fatal("certified round change", err)
+			if collected.TimeoutQC == nil || collected.TimeoutQC.Round != round ||
+				VerifyPinnedExperimentalRoundTimeoutCertificate(*collected.TimeoutQC, parent, root, roster) != nil {
+				t.Fatal("certified round change")
 			}
-			timeouts = append(timeouts, timeoutQC)
+			timeouts = append(timeouts, *collected.TimeoutQC)
 			certifiedTimeouts++
 			leader = -1
 		}
@@ -584,6 +631,6 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		if certifiedTimeouts < 2 {
 			t.Fatal("missing certified round changes")
 		}
-		t.Log("ZAR3_PROCESS_OWNED_CERTIFIED_ROUND_H1_H2_PASS")
+		t.Log("ZAR3_LOCAL_TIMER_PEER_TIMEOUT_QC_H1_H2_PASS")
 	}
 }
