@@ -116,9 +116,11 @@ func signTwoScopeTransport(key *mldsa.PrivateKey, g verifiedTwoScopeH2Research, 
 
 // Check every observed instant against the PREVIOUS observation, not
 // merely the initial time. A clock moving back within the valid interval
-// is still a failure. The clock itself must be independently trusted.
+// is still a failure. Strip the Go monotonic component before comparing
+// wall-clock observations, since the permit expiry uses Unix time.
+// The clock itself must be independently trusted.
 func twoScopeTransportTimeOK(g verifiedTwoScopeH2Research, last *time.Time, now time.Time) bool {
-	if last == nil || last.IsZero() || now.IsZero() || now.Before(*last) || now.Unix() >= g.ValidUntilUnix {
+	if last == nil || last.IsZero() || now.IsZero() || now.Round(0).Before(last.Round(0)) || now.Unix() >= g.ValidUntilUnix {
 		return false
 	}
 	*last = now
