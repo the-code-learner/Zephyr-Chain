@@ -74,7 +74,7 @@ func (p *testStrictPeer) deliverCertified(ctx context.Context, runtime *Experime
 		return result
 	}
 	// Retain the verified proof before any delivery attempt. This
-	// cache is read-only to peers and deliberately volatile.
+	// archive is read-only to peers; it is not a signing floor.
 	if !p.retainFinal(req) {
 		return result
 	}

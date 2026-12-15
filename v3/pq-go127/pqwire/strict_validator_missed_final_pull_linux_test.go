@@ -17,16 +17,13 @@ func (p *testStrictPeer) missFinalDelivery(proposer []byte) bool {
 	return false
 }
 
-// A single immutable latest-proof cache; only the local proposer can
-// populate it after the full pinned proof check. No remote writes.
+// Only the local proposer can publish a verified proof. The public
+// archive stores immutable per-height proofs, not signing authority.
 func (p *testStrictPeer) retainFinal(req testStrictProcessRequest) bool {
-	p.finalMu.Lock()
-	defer p.finalMu.Unlock()
-	if !validTestStrictDeliveryShape(req) || (p.final != nil && req.Tip.Height <= p.final.Tip.Height) {
-		return false
-	}
-	p.final = &req
-	return true
+	return validTestStrictDeliveryShape(req) &&
+		RetainExperimentalLocalFinalityProof(p.finalDir, p.pin, ExperimentalFinalityProof{
+			History: req.History, Tip: req.Tip, Root: req.Root,
+		}) == nil
 }
 
 func validTestStrictFinalQuery(req testStrictProcessRequest) bool {
@@ -43,12 +40,12 @@ func (p *testStrictPeer) readFinal(req testStrictProcessRequest) testStrictProce
 	if !req.ReadFinal || !validTestStrictFinalQuery(req) || req.Tip.Height == 0 {
 		return testStrictProcessResponse{Status: "rejected"}
 	}
-	p.finalMu.Lock()
-	defer p.finalMu.Unlock()
-	if p.final == nil || p.final.Tip != req.Tip {
+	proof, err := ReadExperimentalLocalFinalityProof(p.finalDir, p.pin, req.Tip)
+	if err != nil {
 		return testStrictProcessResponse{Status: "final-unavailable"}
 	}
-	return testStrictProcessResponse{Status: "final-proof", Final: p.final}
+	delivery := testStrictProcessRequest{History: proof.History, Deliver: true, Tip: proof.Tip, Root: proof.Root}
+	return testStrictProcessResponse{Status: "final-proof", Final: &delivery}
 }
 
 // Operator-only recovery. Derive the exact missing checkpoint and

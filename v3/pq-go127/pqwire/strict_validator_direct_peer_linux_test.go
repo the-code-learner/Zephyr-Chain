@@ -13,7 +13,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"sync"
 	"testing"
 )
 
@@ -28,8 +27,7 @@ type testStrictPeer struct {
 	pin      ExperimentalGenesisPin
 	peers    []testStrictProcessReady
 	journal  *ExperimentalPeerResponderMemoryJournal
-	finalMu  sync.Mutex
-	final    *testStrictProcessRequest
+	finalDir string
 }
 
 func newTestStrictPeer(t *testing.T, voter []byte) (*testStrictPeer, error) {
@@ -47,6 +45,7 @@ func newTestStrictPeer(t *testing.T, voter []byte) (*testStrictPeer, error) {
 		ready: testStrictProcessReady{Key: bytes.Clone(voter), PID: os.Getpid(), Transport: key.PublicKey().Bytes(),
 			Addr: listener.Addr().String(), Cert: cert.Certificate[0]},
 		key: key, listener: listener, journal: newExperimentalPeerResponderMemoryJournal(4096),
+		finalDir: t.TempDir(),
 	}, nil
 }
 
