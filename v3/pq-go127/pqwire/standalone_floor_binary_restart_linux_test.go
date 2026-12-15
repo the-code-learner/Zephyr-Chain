@@ -24,6 +24,23 @@ import (
 // Exercise the actual standalone binary, not a duplicate test handler.
 // All identities and certificates are disposable lab fixtures.
 func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
+	testV3StandaloneFloorBinaries(t, "", "127.0.0.1:0")
+}
+
+func TestV3StandaloneFloorRoutedNetwork(t *testing.T) {
+	wrapper := os.Getenv("ZEPHYR_RESEARCH_FLOOR_WRAPPER")
+	listen := os.Getenv("ZEPHYR_RESEARCH_FLOOR_LISTEN")
+	if wrapper == "" && listen == "" {
+		t.Skip("explicit isolated routed network fixture required")
+	}
+	if wrapper == "" || listen != "192.0.2.2:19473" {
+		t.Fatal("incomplete routed network fixture")
+	}
+	testV3StandaloneFloorBinaries(t, wrapper, listen)
+}
+
+func testV3StandaloneFloorBinaries(t *testing.T, wrapper, listen string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	f := testV3OnlyChain(t)
@@ -45,9 +62,11 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 			t.Fatal("private directory")
 		}
 	}
-	if ProvisionLocalExperimentalAnchoredFloor(ctx, floorDir, initial, history, false) != nil ||
-		ProvisionExperimentalAnchoredValidator(journalDir, initial, history) != nil {
-		t.Fatal("explicit floor/signer enrollment")
+	enrollBinary := filepath.Join(dir, "enroll-research")
+	enrollBuild := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", enrollBinary, "../cmd/zephyr-v3-enroll-research")
+	enrollBuild.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
+	if output, err := enrollBuild.CombinedOutput(); err != nil {
+		t.Fatal("build standalone enrollment", err, string(output))
 	}
 	binary := filepath.Join(dir, "floor-research")
 	build := exec.CommandContext(ctx, "go", "build", "-o", binary, "../cmd/zephyr-v3-floor-research")
@@ -61,9 +80,31 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatal("build standalone validator", err, string(output))
 	}
-	client, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	keyDir := filepath.Join(dir, "identity")
+	if os.Mkdir(keyDir, 0o700) != nil {
+		t.Fatal("private key directory")
+	}
+	clientSeedPath := filepath.Join(keyDir, "floor-client.seed")
+	generate := exec.CommandContext(ctx, enrollBinary, "-operation", "generate-key", "-seed", clientSeedPath)
+	clientPublic, err := generate.Output()
+	if err != nil || len(clientPublic) != PublicKeySize {
+		t.Fatal("host-local key generation", err)
+	}
+	if err := exec.CommandContext(ctx, enrollBinary, "-operation", "generate-key", "-seed", clientSeedPath).Run(); err == nil {
+		t.Fatal("key replacement accepted")
+	}
+	publicAgain, err := exec.CommandContext(ctx, enrollBinary, "-operation", "public-key", "-seed", clientSeedPath).Output()
+	if err != nil || !bytes.Equal(publicAgain, clientPublic) {
+		t.Fatal("original public identity not retained", err)
+	}
+	seedRaw, err := os.ReadFile(clientSeedPath)
 	if err != nil {
 		t.Fatal(err)
+	}
+	client, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), seedRaw)
+	clear(seedRaw)
+	if err != nil || !bytes.Equal(client.PublicKey().Bytes(), clientPublic) {
+		t.Fatal("generated identity mismatch", err)
 	}
 	server, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
@@ -91,6 +132,57 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := write("expected.zar3", initialWire)
+	voterSeed := voter.Bytes()
+	voterPath := write("voter.seed", voterSeed)
+	clear(voterSeed)
+	historyWire, err := json.Marshal(history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	historyPath := write("genesis-history.json", historyWire)
+	pinWire, err := json.Marshal(g.pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinPath := write("independent-pin.json", pinWire)
+	voterPublicPath := write("voter.pub", voter.PublicKey().Bytes())
+	prepare := func(pin, public string) ([]byte, error) {
+		return exec.CommandContext(ctx, enrollBinary, "-operation", "prepare-record",
+			"-genesis-pin", pin, "-history", historyPath, "-voter-public", public).Output()
+	}
+	prepared, err := prepare(pinPath, voterPublicPath)
+	if err != nil || !bytes.Equal(prepared, initialWire) {
+		t.Fatal("public role record differs from independently expected record", err)
+	}
+	wrongPin := g.pin
+	wrongPin.ReleaseDigest[0] ^= 1
+	wrongPinWire, err := json.Marshal(wrongPin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output, err := prepare(write("wrong-pin.json", wrongPinWire), voterPublicPath); err == nil || len(output) != 0 {
+		t.Fatal("wrong independent pin emitted record")
+	}
+	if output, err := prepare(pinPath, write("nonmember.pub", clientPublic)); err == nil || len(output) != 0 {
+		t.Fatal("nonmember emitted record")
+	}
+	enroll := func(role, dest string, extra ...string) error {
+		args := []string{"-operation", role, "-directory", dest, "-expected", expected, "-history", historyPath}
+		args = append(args, extra...)
+		return exec.CommandContext(ctx, enrollBinary, args...).Run()
+	}
+	if enroll("enroll-floor", floorDir, "-seed", voterPath) == nil {
+		t.Fatal("floor accepted consensus seed")
+	}
+	if enroll("enroll-signer", journalDir, "-seed", clientSeedPath) == nil {
+		t.Fatal("wrong consensus key accepted")
+	}
+	if enroll("enroll-floor", floorDir) != nil || enroll("enroll-signer", journalDir, "-seed", voterPath) != nil {
+		t.Fatal("explicit independent role enrollment")
+	}
+	if enroll("enroll-floor", floorDir) == nil || enroll("enroll-signer", journalDir, "-seed", voterPath) == nil {
+		t.Fatal("role reenrollment accepted")
+	}
 	seed := server.Bytes()
 	seedPath := write("responder.seed", seed)
 	clear(seed)
@@ -118,6 +210,10 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 	launch := func(addr string) string {
 		t.Helper()
 		child = command("-listen", addr)
+		if wrapper != "" {
+			floorArgs := append(append([]string{binary}, args...), "-listen", addr)
+			child = exec.CommandContext(ctx, wrapper, floorArgs...)
+		}
 		out, err := child.StdoutPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -132,7 +228,10 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 		}
 		return strings.TrimSpace(strings.TrimPrefix(line, "ZEPHYR_RESEARCH_FLOOR_READY "))
 	}
-	addr := launch("127.0.0.1:0")
+	addr := launch(listen)
+	if wrapper != "" && addr != listen {
+		t.Fatal("routed endpoint was not the pinned address")
+	}
 	pid := child.Process.Pid
 	newClient := func(key *mldsa.PrivateKey) *ExperimentalHybridAnchoredFloorStore {
 		t.Helper()
@@ -146,10 +245,6 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 	if _, err := newClient(wrong).Load(ctx, g.pin, voter.PublicKey().Bytes()); err == nil {
 		t.Fatal("wrong client admitted")
 	}
-	voterSeed, clientSeed := voter.Bytes(), client.Bytes()
-	voterPath, clientSeedPath := write("voter.seed", voterSeed), write("floor-client.seed", clientSeed)
-	clear(voterSeed)
-	clear(clientSeed)
 	serverPath := write("responder.pub", server.PublicKey().Bytes())
 	block := f.proposed[0]
 	candidate := ExperimentalUncommittedV3Proposal{Header: block.Executed.Header, Transfers: block.Executed.Transfers,
@@ -231,6 +326,21 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 	if next.Journal.Revision != 2 || vote.VerifyCryptographic(g.network, 0, PurposePrevote) != nil ||
 		verifyAnchoredFloor(ctx, local, next) != nil {
 		t.Fatal("binary-backed vote", err)
+	}
+
+	if wrapper != "" {
+		// Terminate the service inside the dedicated floor namespace,
+		// not only its sudo wrapper. Join the wrapper before returning
+		// so no descendant retains the Go test runner's I/O pipes.
+		stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if output, err := exec.CommandContext(stopCtx, wrapper, "--stop").CombinedOutput(); err != nil {
+			t.Fatal("routed floor shutdown", err, string(output))
+		}
+		_ = child.Wait() // runuser may report signal termination.
+		child = nil
+		t.Log("ZFR3_TWO_NETWORK_NAMESPACES_ROUTED_CERTIFIED_PREVOTE_PASS")
+		return
 	}
 
 	// Capture one authentic signed challenge whose reservation is
@@ -324,5 +434,5 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 		t.Fatal("graceful floor shutdown")
 	}
 	child = nil
-	t.Log("ZFR3_TWO_STANDALONE_BINARIES_CERTIFIED_VOTE_FLOOR_RESTART_PASS")
+	t.Log("ZFR3_STANDALONE_ROLE_ENROLLMENT_CERTIFIED_VOTE_FLOOR_RESTART_PASS")
 }

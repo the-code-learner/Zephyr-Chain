@@ -52,9 +52,76 @@ jobs:
             ZEPHYR_REPO="$GITHUB_WORKSPACE" bash --noprofile --norc -euo pipefail -c '
               cd "$ZEPHYR_REPO/v3/pq-go127"
               python3 ../../ci/v3-provider-independent-deps.py --selftest
-              go list -mod=readonly -deps -json ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer ./cmd/zephyr-v3-floor-research ./cmd/zephyr-v3-validator-research | python3 ../../ci/v3-provider-independent-deps.py
-              go build -mod=readonly ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer ./cmd/zephyr-v3-floor-research ./cmd/zephyr-v3-validator-research
-              go test -mod=readonly -count=1 -timeout=5m ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer ./cmd/zephyr-v3-floor-research ./cmd/zephyr-v3-validator-research
+              go list -mod=readonly -deps -json ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer ./cmd/zephyr-v3-floor-research ./cmd/zephyr-v3-validator-research ./cmd/zephyr-v3-enroll-research | python3 ../../ci/v3-provider-independent-deps.py
+              go build -mod=readonly ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer ./cmd/zephyr-v3-floor-research ./cmd/zephyr-v3-validator-research ./cmd/zephyr-v3-enroll-research
+              go test -mod=readonly -count=1 -timeout=5m ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer ./cmd/zephyr-v3-floor-research ./cmd/zephyr-v3-validator-research ./cmd/zephyr-v3-enroll-research
               python3 ../../ci/v3-provider-independent-deps.py --cache "$GOMODCACHE"
               echo V3_PROVIDER_INDEPENDENT_OFFLINE_LAB_PASS
             '
+
+      - name: Exercise standalone validator and floor across isolated routed IPv4 namespaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          signer="zephyr-sign-$$"
+          floor="zephyr-floor-$$"
+          cleanup() {
+            for ns in "$signer" "$floor"; do
+              sudo ip netns pids "$ns" 2>/dev/null | xargs -r sudo kill -KILL 2>/dev/null || true
+              sudo ip netns del "$ns" 2>/dev/null || true
+            done
+            sudo ip link del "zs$$" 2>/dev/null || true
+            sudo ip link del "zf$$" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          sudo ip netns add "$signer"
+          sudo ip netns add "$floor"
+          sudo ip link add "zs$$" type veth peer name "zf$$"
+          sudo ip link set "zs$$" netns "$signer"
+          sudo ip link set "zf$$" netns "$floor"
+          sudo ip -n "$signer" addr add 192.0.2.1/30 dev "zs$$"
+          sudo ip -n "$floor" addr add 192.0.2.2/30 dev "zf$$"
+          sudo ip -n "$signer" link set lo up
+          sudo ip -n "$floor" link set lo up
+          sudo ip -n "$signer" link set "zs$$" up
+          sudo ip -n "$floor" link set "zf$$" up
+          for ns in "$signer" "$floor"; do
+            sudo ip -n "$ns" -j route show | python3 -c 'import json,sys; r=json.load(sys.stdin); assert len(r)==1 and r[0]["dst"]=="192.0.2.0/30"'
+            sudo ip -n "$ns" -6 -j route show | python3 -c 'import json,sys; assert not any(x.get("dst")=="default" for x in json.load(sys.stdin))'
+          done
+          work="$RUNNER_TEMP/zephyr-portable-offline"
+          wrapper="$work/floor-exec"
+          cat > "$wrapper" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "${1:-}" == "--stop" ]]; then
+            [[ $# == 1 && "$ZEPHYR_FLOOR_NS" =~ ^zephyr-floor-[0-9]+$ ]]
+            pids="$(sudo -n ip netns pids "$ZEPHYR_FLOOR_NS")"
+            if [[ -n "$pids" ]]; then
+              printf '%s\n' "$pids" | xargs -r sudo -n kill -TERM
+            fi
+            for i in $(seq 1 50); do
+              [[ -n "$(sudo -n ip netns pids "$ZEPHYR_FLOOR_NS")" ]] || exit 0
+              sleep 0.1
+            done
+            echo 'floor namespace did not shut down' >&2
+            exit 1
+          fi
+          exec sudo -n ip netns exec "$ZEPHYR_FLOOR_NS" runuser -u "$ZEPHYR_TEST_USER" -- "$@"
+          SCRIPT
+          chmod 700 "$wrapper"
+          go_bin="$(dirname "$(command -v go)")"
+          user="$(id -un)"
+          cd "$GITHUB_WORKSPACE/v3/pq-go127"
+          sudo ip netns exec "$signer" runuser -u "$user" -- env -i \
+            HOME="$work/home" PATH="$go_bin:/usr/bin:/bin" \
+            GOCACHE="$work/cache" GOMODCACHE="$work/modules" \
+            GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off \
+            GOENV=off GOTELEMETRY=off CGO_ENABLED=0 \
+            ZEPHYR_RESEARCH_FLOOR_WRAPPER="$wrapper" \
+            ZEPHYR_RESEARCH_FLOOR_LISTEN=192.0.2.2:19473 \
+            ZEPHYR_FLOOR_NS="$floor" ZEPHYR_TEST_USER="$user" \
+            go test -mod=readonly -count=1 -timeout=3m -v -run '^TestV3StandaloneFloorRoutedNetwork$' ./pqwire | tee "$work/routed.log"
+          grep -F 'ZFR3_TWO_NETWORK_NAMESPACES_ROUTED_CERTIFIED_PREVOTE_PASS' "$work/routed.log"
+          [[ -z "$(sudo ip netns pids "$floor")" ]]
+          python3 ../../ci/v3-provider-independent-deps.py --cache "$work/modules"

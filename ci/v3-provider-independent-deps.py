@@ -17,6 +17,7 @@ PORTABLE = {
     MODULE + "/cmd/zephyr-v3-lab-signer",
     MODULE + "/cmd/zephyr-v3-floor-research",
     MODULE + "/cmd/zephyr-v3-validator-research",
+    MODULE + "/cmd/zephyr-v3-enroll-research",
 }
 
 
@@ -53,7 +54,7 @@ def selftest():
              for p in sorted(PORTABLE)]
     items.append({"ImportPath": "crypto/mldsa", "Standard": True})
     encode = lambda values: "\n".join(map(json.dumps, values))
-    assert check(encode(items)) == 7
+    assert check(encode(items)) == 8
     for extra in (
         {"ImportPath": "github.com/cloudflare/cloudflare-go", "Module": {"Path": "github.com/cloudflare/cloudflare-go"}},
         {"ImportPath": MODULE + "/cmd/zephyr-v3-gh-fly-direct", "Module": {"Path": MODULE, "Main": True}},
