@@ -12,6 +12,18 @@ verification, validator roster commitment and >2/3 weighted signer checks.
 Negative cases include unauthorized keys, corruption, threshold failure,
 round or network change and classical ECDSA P-256 length/downgrade attempts.
 
+## Provider independence — production boundary
+
+Portable V3 protocol, consensus and wallets must never depend on D1,
+Workers, GitHub OIDC or Fly.io. The GH/Fly command, operator deployment
+permit/claim and remote wallet CAS probes are research/admin adapters,
+not production admission or storage authorities. The dedicated offline
+gate checks the portable dependency closure and runs actual core,
+read-only verifier and peer/signer labs with only loopback and no provider
+credentials or module downloads. It does not establish a production
+runtime or external antirollback/finality guarantees.
+[Provider independence](../../docs/v3-provider-independence.md).
+
 ## Four genuinely separate GitHub runner jobs — source-only signed PREVOTE
 
 A new **V3-only** opt-in GitHub Actions workflow launches four **separate
