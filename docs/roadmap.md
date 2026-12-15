@@ -1,5 +1,17 @@
 # Zephyr Chain Roadmap
 
+## 15 December 2026 — P0 provider-independent V3
+
+Production V3 consensus, validator signing, state, wallets/Citizen and P2P
+must run without D1, Cloudflare Workers, GitHub/OIDC or Fly.io as mandatory
+dependencies. D1 wallet CAS and B deployment claims are disposable research
+and optional administrative test infrastructure only, not production
+protocol trust or wallet services. See [provider-independence boundary and
+offline acceptance gate](v3-provider-independence.md). Portable
+dependency closure and no-external-network lab tests are explicit CI
+requirements; independent self-hosted and multi-host operation and a
+portable protected checkpoint/signing-state design remain P0.
+
 ## 11 December 2026 — V3 Byzantine evidence precursor (PR #328, CI pending)
 
 The V3-only `ZEV3` source-level FIPS204 ML-DSA-65 proof now detects

@@ -37,6 +37,20 @@ const ENROLLED_INSERT='INSERT INTO zephyr_v3_h2_deployment_permit_claims ('+
   ' AND c.consumed_unix>=b.issued_unix AND c.consumed_unix<b.expires_unix'+
   ' AND c.consumed_unix<c.oidc_expires_unix AND c.consumed_unix<=unixepoch()'+
   ' AND c.consumed_unix>=unixepoch()-1200 AND c.consumed_unix<=CAST(? AS INTEGER)+30) ON CONFLICT DO NOTHING';
+// Same single SQL statement, plus responder grant columns. The schema's
+// trigger reserves the original claim in the same transaction. Old and new
+// formats share the original one-shot fence, not independent ledgers.
+const RESPONDER_INSERT=ENROLLED_INSERT
+  .replace('INSERT INTO zephyr_v3_h2_deployment_permit_claims ('+COLUMNS.join(',')+')',
+    'INSERT INTO zephyr_v3_h2_responder_bound_claims ('+COLUMNS.concat(["responder_sha256","responder_grant_sha256","grant_from_unix","grant_until_unix"]).join(',')+')')
+  .replace(',unixepoch() WHERE',',unixepoch(),?,?,?,? WHERE')
+  .replace(' AND EXISTS (SELECT 1', ' AND unixepoch()>=CAST(? AS INTEGER) AND unixepoch()<CAST(? AS INTEGER) AND EXISTS (SELECT 1');
+// Real D1 reports TWO changed rows for the trigger-backed claim.
+// Require exact total change count and primary readback of BOTH rows.
+const RESPONDER_READ='SELECT '+COLUMNS.map(c=>'g.'+c).concat([
+  'g.responder_sha256','g.responder_grant_sha256','g.grant_from_unix','g.grant_until_unix'
+]).join(',')+' FROM zephyr_v3_h2_responder_bound_claims AS g JOIN zephyr_v3_h2_deployment_permit_claims AS p ON '+
+  COLUMNS.map(c=>'p.'+c+'=g.'+c).join(' AND ')+' WHERE g.permit_sha256=?';
 const RECEIPT_KEYS=[
   'deploymentRequesterSHA256','deploymentRun','deploymentAttempt',
   'deploymentSHA','operatorAuthoritySHA256','permitSHA256',
@@ -113,7 +127,7 @@ function values(receipt,source,identity,nowUnix){
 export function createResearchOnlyH2ClaimGate({
   db, independentlyPinnedSource, independentlyPinnedDeploymentRequesterSHA256,
   verifyGoFIPS204, oidcFetcher=fetch, independentlyEnrolledDeploymentScope,
-  independentlyEnrolledChallenge,
+  independentlyEnrolledChallenge,independentlyPinnedResponder,
   trustedClockUnix=()=>Math.floor(Date.now()/1000)
 }={}){
   if(typeof verifyGoFIPS204!=='function'||typeof oidcFetcher!=='function'||
@@ -144,6 +158,11 @@ export function createResearchOnlyH2ClaimGate({
     throw Error('ZEPHYR_V3_H2_NO_INDEPENDENT_ENROLLED_SCOPE');
   const scope=enrolled===undefined?null:Object.freeze({...enrolled});
   const challenge=independentlyEnrolledChallenge;
+  const responder=independentlyPinnedResponder===undefined?null:Object.freeze({...independentlyPinnedResponder});
+  if(responder&&(!scope||Object.keys(responder).sort().join(',')!=='responderGrantSHA256,responderSHA256'||
+    !validHash(responder.responderGrantSHA256)||!validHash(responder.responderSHA256)||
+    [source.sourceRequesterSHA256,source.operatorAuthoritySHA256,deploymentRequesterPin].includes(responder.responderSHA256)))
+    throw Error('ZEPHYR_V3_H2_NO_INDEPENDENT_RESPONDER_GRANT');
   return async function claimOnce(input={}){
     // Always return a NON-AUTHORIZING receipt. No caller can interpret
     // "CLAIM_RECORDED" as a Fly execution or mainnet GO authorization.
@@ -210,24 +229,54 @@ export function createResearchOnlyH2ClaimGate({
     if(beforeClaimUnix-receivedUnix>MAX_ADMISSION_SECONDS||
       identity.expiresAtUnix<=beforeClaimUnix)
       return refuse('ZEPHYR_V3_H2_NO_GO_STALE_GITHUB_B_OIDC');
+    let grant=null;
+    if(responder){
+      if(!plain(receipt))return refuse('ZEPHYR_V3_H2_NO_GO_RESPONDER_GRANT');
+      const {responderSHA256,responderGrantSHA256,grantFromUnix,grantUntilUnix,...base}=receipt;
+      if(responderSHA256!==responder.responderSHA256||responderGrantSHA256!==responder.responderGrantSHA256||
+        !Number.isSafeInteger(grantFromUnix)||!Number.isSafeInteger(grantUntilUnix)||
+        grantFromUnix<base.validFromUnix||grantUntilUnix>base.validUntilUnix||grantUntilUnix<=grantFromUnix||
+        beforeClaimUnix<grantFromUnix||beforeClaimUnix>=grantUntilUnix)
+        return refuse('ZEPHYR_V3_H2_NO_GO_RESPONDER_GRANT');
+      grant=Object.freeze({responderSHA256,responderGrantSHA256,grantFromUnix,grantUntilUnix});
+      receipt=Object.freeze(base);
+    }
     if(!verifiedReceiptMatchesOIDC(receipt,source,deploymentRequesterPin,
       identity,beforeClaimUnix)||(scope&&receipt.permitSHA256!==identity.permitSHA256))
       return refuse('ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
     try{
       const row=values(receipt,source,identity,beforeClaimUnix);
-      const args=scope?[...row.slice(0,-1),beforeClaimUnix,
+      const args=grant?[...row.slice(0,-1),grant.responderSHA256,grant.responderGrantSHA256,
+        grant.grantFromUnix,grant.grantUntilUnix,beforeClaimUnix,
+        receivedUnix+MAX_ADMISSION_SECONDS,identity.expiresAtUnix,receipt.validUntilUnix,
+        grant.grantFromUnix,grant.grantUntilUnix,
+        scope.sha,scope.run,scope.attempt,deploymentRequesterPin,challenge,identity.issuedAtUnix]:
+        scope?[...row.slice(0,-1),beforeClaimUnix,
         receivedUnix+MAX_ADMISSION_SECONDS,identity.expiresAtUnix,receipt.validUntilUnix,
         scope.sha,scope.run,scope.attempt,deploymentRequesterPin,challenge,identity.issuedAtUnix]:row;
-      const result=await db.prepare(scope?ENROLLED_INSERT:INSERT).bind(...args).run();
+      const result=await db.prepare(grant?RESPONDER_INSERT:scope?ENROLLED_INSERT:INSERT).bind(...args).run();
       // No successful acknowledgement on failed/ambiguous writes, even
       // when a numeric changes field claims a winner. Never retry a write.
       if(result?.success!==true)return refuse('ZEPHYR_V3_H2_NO_GO_D1_UNCERTAIN');
-      if(result?.meta?.changes===1){
+      if(result?.meta?.changes===(grant?2:1)){
+        let confirmed;
+        if(grant){
+          // Primary-only D1 binding/session is a caller precondition.
+          // Ambiguous readback is refusal, not a second write.
+          confirmed=await db.prepare(RESPONDER_READ).bind(receipt.permitSHA256).first();
+          if(!confirmed||COLUMNS.slice(0,-1).some((c,i)=>confirmed[c]!==row[i])||
+            confirmed.responder_sha256!==grant.responderSHA256||
+            confirmed.responder_grant_sha256!==grant.responderGrantSHA256||
+            confirmed.grant_from_unix!==grant.grantFromUnix||confirmed.grant_until_unix!==grant.grantUntilUnix||
+            !Number.isSafeInteger(confirmed.claimed_unix)||confirmed.claimed_unix<beforeClaimUnix||
+            confirmed.claimed_unix<grant.grantFromUnix||confirmed.claimed_unix>=grant.grantUntilUnix)
+            return refuse('ZEPHYR_V3_H2_NO_GO_D1_UNCERTAIN');
+        }
         const ack=readTrustedUnix(trustedClockUnix);
         if(ack===null||ack<beforeClaimUnix||ack-receivedUnix>MAX_ADMISSION_SECONDS||
-          ack>=identity.expiresAtUnix||ack>=receipt.validUntilUnix)
+          ack>=identity.expiresAtUnix||ack>=receipt.validUntilUnix||(grant&&(ack>=grant.grantUntilUnix||confirmed.claimed_unix>ack)))
           return refuse('ZEPHYR_V3_H2_NO_GO_D1_LATE_ACK');
-        return refuse('ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
+        return refuse(grant?'ZEPHYR_V3_H2_RESPONDER_CLAIM_RECORDED_NO_FLY_LAUNCH':'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
       }
       if(result?.meta?.changes===0)
         return refuse(scope?'ZEPHYR_V3_H2_NO_GO_ENROLLMENT_OR_PERMIT_NOT_CLAIMED':
@@ -237,4 +286,4 @@ export function createResearchOnlyH2ClaimGate({
   };
 }
 
-export {INSERT as H2_SOURCE_ONLY_INSERT_SQL,ENROLLED_INSERT as H2_ENROLLED_SOURCE_ONLY_INSERT_SQL};
+export {INSERT as H2_SOURCE_ONLY_INSERT_SQL,ENROLLED_INSERT as H2_ENROLLED_SOURCE_ONLY_INSERT_SQL,RESPONDER_INSERT as H2_RESPONDER_SOURCE_ONLY_INSERT_SQL};
