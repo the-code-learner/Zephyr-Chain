@@ -85,15 +85,80 @@ func generate(path string) (*mldsa.PrivateKey, error) {
 	return key, nil
 }
 
+func decodePublicFile(path string, dst any) error {
+	raw, err := readFile(path, 1<<20, false)
+	if err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(dst) != nil {
+		return errors.New("invalid public JSON")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("trailing public data")
+	}
+	return nil
+}
+
+// Construct only public genesis enrollment material. The independent
+// pin is an input, never derived from the supplied history itself.
+func prepareRecord(pinPath, historyPath, voterPath string) error {
+	var pin pqwire.ExperimentalGenesisPin
+	var history pqwire.ExperimentalValidatorHistory
+	if decodePublicFile(pinPath, &pin) != nil ||
+		decodePublicFile(historyPath, &history) != nil || len(history.Blocks) != 0 {
+		return errors.New("independent genesis pin and public genesis history required")
+	}
+	voter, err := readFile(voterPath, pqwire.PublicKeySize, false)
+	if err != nil || len(voter) != pqwire.PublicKeySize {
+		return errors.New("invalid voter public key")
+	}
+	member := false
+	for _, v := range history.Validators {
+		if bytes.Equal(v.PublicKey, voter) {
+			member = true
+		}
+	}
+	parent, root, err := pqwire.VerifyPinnedExperimentalGenesis(history.Genesis, pin, history.Council, history.Validators, history.Accounts)
+	if err != nil || !member {
+		return errors.New("pinned genesis or voter membership refused")
+	}
+	record, err := pqwire.NewExperimentalAnchoredValidatorRecord(voter, pin, parent, root)
+	if err != nil {
+		return errors.New("cannot construct genesis record")
+	}
+	wire, err := record.MarshalBinary()
+	if err != nil {
+		return err
+	}
+	n, err := os.Stdout.Write(wire)
+	if err != nil || n != len(wire) {
+		return errors.New("public record output incomplete")
+	}
+	return nil
+}
+
 func run() error {
-	op := flag.String("operation", "", "generate-key | public-key | enroll-signer | enroll-floor")
+	op := flag.String("operation", "", "generate-key | public-key | prepare-record | enroll-signer | enroll-floor")
 	seed := flag.String("seed", "", "local raw ML-DSA-65 seed path (0600)")
 	dir := flag.String("directory", "", "dedicated existing empty role directory (0700)")
 	expected := flag.String("expected", "", "independently retained exact initial public ZAR3 record")
 	historyPath := flag.String("history", "", "public pinned genesis history JSON")
+	pinPath := flag.String("genesis-pin", "", "independently reviewed genesis pin JSON")
+	voterPath := flag.String("voter-public", "", "raw authorized voter public key")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return errors.New("unexpected positional argument")
+	}
+	if *op == "prepare-record" {
+		if *seed != "" || *dir != "" || *expected != "" || *pinPath == "" || *historyPath == "" || *voterPath == "" {
+			return errors.New("prepare-record accepts public genesis pin, history and voter key only")
+		}
+		return prepareRecord(*pinPath, *historyPath, *voterPath)
+	}
+	if *pinPath != "" || *voterPath != "" {
+		return errors.New("public record preparation flags require prepare-record")
 	}
 	if *op == "generate-key" || *op == "public-key" {
 		if *seed == "" || *dir != "" || *expected != "" || *historyPath != "" {

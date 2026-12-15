@@ -140,6 +140,32 @@ func testV3StandaloneFloorBinaries(t *testing.T, wrapper, listen string) {
 		t.Fatal(err)
 	}
 	historyPath := write("genesis-history.json", historyWire)
+	pinWire, err := json.Marshal(g.pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinPath := write("independent-pin.json", pinWire)
+	voterPublicPath := write("voter.pub", voter.PublicKey().Bytes())
+	prepare := func(pin, public string) ([]byte, error) {
+		return exec.CommandContext(ctx, enrollBinary, "-operation", "prepare-record",
+			"-genesis-pin", pin, "-history", historyPath, "-voter-public", public).Output()
+	}
+	prepared, err := prepare(pinPath, voterPublicPath)
+	if err != nil || !bytes.Equal(prepared, initialWire) {
+		t.Fatal("public role record differs from independently expected record", err)
+	}
+	wrongPin := g.pin
+	wrongPin.ReleaseDigest[0] ^= 1
+	wrongPinWire, err := json.Marshal(wrongPin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output, err := prepare(write("wrong-pin.json", wrongPinWire), voterPublicPath); err == nil || len(output) != 0 {
+		t.Fatal("wrong independent pin emitted record")
+	}
+	if output, err := prepare(pinPath, write("nonmember.pub", clientPublic)); err == nil || len(output) != 0 {
+		t.Fatal("nonmember emitted record")
+	}
 	enroll := func(role, dest string, extra ...string) error {
 		args := []string{"-operation", role, "-directory", dest, "-expected", expected, "-history", historyPath}
 		args = append(args, extra...)
