@@ -102,10 +102,10 @@ func TestV3AnchoredIndependentFloorFencesClonedDirectories(t *testing.T) {
 		}
 	}
 	type result struct {
-		i    int
-		r    ExperimentalAnchoredValidatorRecord
-		e    Evidence
-		err  error
+		i   int
+		r   ExperimentalAnchoredValidatorRecord
+		e   Evidence
+		err error
 	}
 	ready := make(chan struct{})
 	results := make(chan result, 2)
