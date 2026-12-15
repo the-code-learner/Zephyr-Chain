@@ -103,6 +103,7 @@ func TestV3AnchoredRetainedValidatorEpochContinuity(t *testing.T) {
 		}
 	}
 	before := floors[0]
+	testAnchoredSIGKILLRecovery(t, dirs[0], before)
 	v := open(0)
 	wrong := root
 	wrong[0] ^= 1
@@ -166,6 +167,7 @@ func TestV3AnchoredRetainedValidatorEpochContinuity(t *testing.T) {
 		votes = append(votes, e)
 	}
 	pc2 := build(PurposePrecommit, c2.Header, roster, votes)
+	testAnchoredSIGKILLRecovery(t, nextDirs[2], nextFloors[2])
 	h.Blocks = append(h.Blocks, ExperimentalV3OnlyProposedBlock{
 		Executed: ExperimentalPhaseOnlyExecutedBlock{
 			Header: c2.Header, Transfers: c2.Transfers,
