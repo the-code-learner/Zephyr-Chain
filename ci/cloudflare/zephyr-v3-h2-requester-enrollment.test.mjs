@@ -104,10 +104,12 @@ test('lab-only audience and PR identity cannot authenticate as protected-main de
 });
 
 const schema=readFileSync(new URL('./zephyr-v3-h2-requester-enrollment-challenges.sql',import.meta.url),'utf8');
+const labSchema=readFileSync(new URL('./zephyr-v3-h2-requester-enrollment-lab-challenges.sql',import.meta.url),'utf8');
 function actualSQLite(t){
  const sql=new DatabaseSync(':memory:');
  t.after(()=>sql.close());
  sql.exec(schema);
+ sql.exec(labSchema);
  return {sql,db:{prepare(query){
   const stmt=sql.prepare(query);
   return {bind(...args){return {
@@ -207,11 +209,17 @@ test('lab-only ledger uses same database CAS but never produces a production can
   sub:'repo:the-code-learner/Zephyr-Chain:pull_request',iat:n-1,nbf:n-1,exp:n+240});
  const input={authorization:'Bearer '+jwt,proof:await proof(jwt,e)};
  const prod=createResearchOnlyBChallengeLedger({db,expectedScope:scopeOf(),fetcher,clock:liveClock});
+ assert.equal((await prod.consume(input)).state,'NO_GO_NO_FRESH_PROVIDER_CHALLENGE');
+ // Identical scope/challenge in a separate table still cannot turn a lab JWT
+ // into a protected-main candidate; independent identity checks remain.
+ assert.equal(Number(sql.prepare(ISSUE_SQL).run(issued.challenge,scope.sha,scope.run,scope.attempt).changes),1);
  assert.equal((await prod.consume(input)).state,'NO_GO_REQUESTER_PROOF');
  const responses=await Promise.all(Array.from({length:8},()=>ledger.consume(input)));
  assert.equal(responses.filter(r=>r.state==='LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL').length,1);
  assert.ok(responses.every(r=>!r.trust_pin_approved&&!r.fly_launch_authorized&&!r.mainnet_authorized));
- assert.equal(sql.prepare('SELECT count(*) n FROM zephyr_v3_b_challenge_consumptions').get().n,1);
+ assert.equal(sql.prepare('SELECT count(*) n FROM zephyr_v3_b_challenge_consumptions').get().n,0);
+ assert.equal(sql.prepare('SELECT count(*) n FROM zephyr_v3_b_lab_challenge_consumptions').get().n,1);
+ assert.equal((await prod.consume(input)).state,'NO_GO_REQUESTER_PROOF');
 });
 
 
