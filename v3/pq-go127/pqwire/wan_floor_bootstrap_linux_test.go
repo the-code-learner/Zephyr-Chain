@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/mldsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,9 +96,9 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 	if err != nil || len(pub) != PublicKeySize || bytes.Equal(pub, voter.PublicKey().Bytes()) || bytes.Equal(pub, client.PublicKey().Bytes()) {
 		t.Fatal("responder identity")
 	}
-	pem, err := base64.StdEncoding.DecodeString(fields[2])
+	certPEM, err := base64.StdEncoding.DecodeString(fields[2])
 	roots := x509.NewCertPool()
-	if err != nil || !roots.AppendCertsFromPEM(pem) {
+	if err != nil || !roots.AppendCertsFromPEM(certPEM) {
 		t.Fatal("certificate")
 	}
 	ready, err := reader.ReadString('\n')
@@ -104,7 +106,69 @@ func TestV3WANFloorBootstrapLocalIdentity(t *testing.T) {
 		t.Fatal("listener", err)
 	}
 	addr := strings.TrimSpace(strings.TrimPrefix(ready, "ZEPHYR_RESEARCH_FLOOR_READY "))
-	store, err := NewExperimentalHybridAnchoredFloorStore(addr, "zephyr-floor.invalid", roots, g.pin, voter.PublicKey().Bytes(), client, pub)
+	// The fixture is a trusted local process pipe, NOT authenticated Fly
+	// provenance. A distinct fixture operator signs the observed public keys.
+	cert, rest := pem.Decode(certPEM)
+	if cert == nil || cert.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
+		t.Fatal("certificate PEM")
+	}
+	operator, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := ExperimentalWANFloorScope{
+		SourceSHA: strings.Repeat("a", 40), RunID: "701", RunAttempt: "1",
+		Nonce: strings.Repeat("b", 32), Address: addr,
+	}
+	now := time.Now()
+	values := ExperimentalWANFloorPin{
+		Scope: scope, RecordSHA256: sha256.Sum256(wire),
+		ClientSHA256: sha256.Sum256(client.PublicKey().Bytes()), ResponderSHA256: sha256.Sum256(pub),
+		CertificateSHA256: sha256.Sum256(cert.Bytes),
+		NotBeforeUnix: now.Unix() - 1, NotAfterUnix: now.Unix() + 120,
+	}
+	signed, err := SignExperimentalWANFloorPin(operator, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := sha256.Sum256(operator.PublicKey().Bytes())
+	reject := func(s ExperimentalWANFloorScope, p [32]byte, r, peer, der []byte, proof ExperimentalSignedWANFloorPin, when time.Time) {
+		t.Helper()
+		got, err := NewExperimentalOperatorPinnedWANFloorStore(s, p, r, client, peer, der, proof, when)
+		if got != nil || err == nil {
+			t.Fatal("invalid floor pin accepted")
+		}
+	}
+	wrong := scope
+	wrong.RunAttempt = "2"
+	reject(wrong, pin, wire, pub, cert.Bytes, signed, now)
+	wrong = scope
+	wrong.Address = "127.0.0.1:1"
+	reject(wrong, pin, wire, pub, cert.Bytes, signed, now)
+	reject(scope, [32]byte{}, wire, pub, cert.Bytes, signed, now)
+	reject(scope, sha256.Sum256(pub), wire, pub, cert.Bytes, signed, now)
+	reject(scope, pin, wire, pub, cert.Bytes, signed, now.Add(121*time.Second))
+	reject(scope, pin, wire, pub, cert.Bytes, signed, now.Add(-2*time.Second))
+	badRecord := bytes.Clone(wire)
+	badRecord[0] ^= 1
+	reject(scope, pin, badRecord, pub, cert.Bytes, signed, now)
+	badPeer := bytes.Clone(pub)
+	badPeer[0] ^= 1
+	reject(scope, pin, wire, badPeer, cert.Bytes, signed, now)
+	badDER := bytes.Clone(cert.Bytes)
+	badDER[0] ^= 1
+	reject(scope, pin, wire, pub, badDER, signed, now)
+	forged := signed
+	forged.SignedWitness = bytes.Clone(signed.SignedWitness)
+	forged.SignedWitness[len(forged.SignedWitness)-1] ^= 1
+	reject(scope, pin, wire, pub, cert.Bytes, forged, now)
+	forged = signed
+	forged.Values.NotAfterUnix++
+	reject(scope, pin, wire, pub, cert.Bytes, forged, now)
+	if _, err := SignExperimentalWANFloorPin(client, values); err == nil {
+		t.Fatal("client self-enrollment accepted")
+	}
+	store, err := NewExperimentalOperatorPinnedWANFloorStore(scope, pin, wire, client, pub, cert.Bytes, signed, now)
 	if err != nil || verifyAnchoredFloor(ctx, store, initial) != nil {
 		t.Fatal("authenticated opening floor", err)
 	}
