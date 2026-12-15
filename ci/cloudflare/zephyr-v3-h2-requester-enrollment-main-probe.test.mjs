@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
+import {authenticate as authenticateLegacyFly} from './zephyr-v3-fly-controller.mjs';
 import {createResearchOnlyBChallengeLedger} from './zephyr-v3-h2-requester-enrollment-challenge.mjs';
 import {createDisposableMainBRequesterProbe} from './zephyr-v3-h2-requester-enrollment-main-probe-route.mjs';
 import {bEnrollmentAudience,labBEnrollmentAudience,requesterSHA256,bRequesterProofMessage}
@@ -63,6 +64,9 @@ test('protected-main disposable route has no public issue, approves no pin, reje
  const e=await checked(await handler(new Request(url+'/challenge')),200,'PROVIDER_CHALLENGE');
  assert.deepEqual(e.scope,scope);assert.equal(e.challenge,issued.challenge);
  const good=await credential(e.challenge);
+ // The actual enrollment-audience JWT must not authenticate to the
+ // legacy Fly controller, even on the same protected-main workflow.
+ assert.equal(await authenticateLegacyFly(good.authorization,fetcher,clock()),null);
  const lab=await credential(e.challenge,{aud:labBEnrollmentAudience(pin,e.challenge),event_name:'pull_request',ref:'refs/pull/442/merge'});
  await checked(await handler(post(lab)),409,'NO_GO_REQUESTER_PROOF');
  const wrong=await credential(e.challenge,{run_attempt:'2'});

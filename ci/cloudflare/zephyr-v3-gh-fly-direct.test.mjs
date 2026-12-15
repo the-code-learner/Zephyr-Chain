@@ -619,7 +619,7 @@ test('six-original-GH-VM executed H1-H2 same-run public prestage is reusable, ma
 
 test('protected-main B requester-only probe is opt-in and mutually exclusive with every Fly job',()=>{
  const w=readFileSync('.github/workflows/v3-gh-fly-direct.yml','utf8');
- assert.match(w,/prove_b_requester_only:\s*\n\s+description:.*NEVER launch Fly\n\s+required: true\n\s+default: false/);
+ assert.match(w,/prove_b_requester_only:\s*\n\s+description:.*NEVER launch Fly['"]?\n\s+required: true\n\s+default: false/);
  assert.match(w,/\[ "\$B_REQUESTER_ONLY" = true \]/);
  const section=w.split('  protected-main-b-requester-probe:')[1]?.split('  original-gh-prevote-signers:')[0];
  assert.ok(section);
