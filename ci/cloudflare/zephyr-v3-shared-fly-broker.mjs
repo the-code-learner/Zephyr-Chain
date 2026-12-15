@@ -8,6 +8,7 @@ import {machinePayload,directMachinePayload,appName,claimsAllowed,exactRunPrivat
 import {exactPrivate6PNPlan,exactPrivatePeerMutationSpec,exactPrivatePeerRemovalSpec,
   exactPrivatePeerClientWireGuardParameters,verifyPrivatePeerRemovalReceipt}
   from './zephyr-v3-fly-6pn-private-contract.mjs';
+import {reserveOriginalRunPeerLease,createOriginalRunPeerLeaseAuthority} from './zephyr-v3-fly-wg-lease-adapter.mjs';
 
 const PREFIX='/_zephyr/v3/fly/v1/';
 const AUDIENCE='zephyr-v3-fly-source-smoke-v1';
@@ -39,7 +40,7 @@ function decode(s) {
   if(raw.length>8192)throw Error('JWT segment oversized');
   return Uint8Array.from(raw,c=>c.charCodeAt(0));
 }
-async function verify(auth,fetcher,now){
+async function verify(auth,fetcher,now,policy=claimsAllowed){
   try{
     if(!/^Bearer [A-Za-z0-9._-]{300,14000}$/.test(auth||''))return null;
     const parts=auth.slice(7).split('.');
@@ -47,7 +48,7 @@ async function verify(auth,fetcher,now){
     const header=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(decode(parts[0])));
     const claims=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(decode(parts[1])));
     if(header?.alg!=='RS256'||typeof header.kid!=='string'||header.kid.length>120||
-      !/^[A-Za-z0-9._-]+$/.test(header.kid)||!claimsAllowed(claims,Math.floor(now/1000)))return null;
+      !/^[A-Za-z0-9._-]+$/.test(header.kid)||!policy(claims,Math.floor(now/1000)))return null;
     const response=await fetcher(JWKS,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(6000),
       headers:{Accept:'application/json'}});
     if(response.status!==200||response.redirected)return null;
@@ -60,7 +61,7 @@ async function verify(auth,fetcher,now){
       {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
     if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,decode(parts[2]),
       new TextEncoder().encode(parts[0]+'.'+parts[1])))return null;
-    return {sha:claims.sha,run:String(claims.run_id),attempt:String(claims.run_attempt),
+    return {sha:claims.sha,run:String(claims.run_id),attempt:String(claims.run_attempt),expiresAtUnix:claims.exp,
       direct:claims.workflow_ref.endsWith('/v3-gh-fly-direct.yml@refs/heads/main'),
       networkReadOnly:claims.workflow_ref.endsWith('/v3-fly-6pn-readonly.yml@refs/heads/main')};
   }catch{return null;}
@@ -824,4 +825,66 @@ export async function executeExactOriginalRunPeerRemove(token,fetcher,c,nonce,cl
     if(await lease.confirmRevoked(identity)!==true)return peerResult('PEER_REVOKE_PENDING');
     return peerResult('PEER_REVOKED_CONFIRMED',{exactPeerAbsent:true});
   }catch{return peerResult(claimed?'PEER_REVOKE_PENDING':'PEER_PREFLIGHT_REFUSED');}
+}
+
+// Distinct, not-yet-deployed protected-main WAN identity. The old
+// source/direct/read-only router intentionally still rejects it.
+// Use only an independently installed reviewed source pin; the runner
+// cannot choose a SHA, provider command, lease database or token.
+const FLOOR_PEER_AUD='zephyr-v3-fly-floor-peer-v1';
+const FLOOR_PEER_WORKFLOW='the-code-learner/Zephyr-Chain/.github/workflows/v3-fly-floor-wan.yml@refs/heads/main';
+const LEGACY_WORKFLOW='the-code-learner/Zephyr-Chain/.github/workflows/v3-fly-machine-source.yml@refs/heads/main';
+function floorPeerClaimsAllowed(c,now){
+  return c?.aud===FLOOR_PEER_AUD&&c.workflow_ref===FLOOR_PEER_WORKFLOW&&
+    claimsAllowed({...c,aud:AUDIENCE,workflow_ref:LEGACY_WORKFLOW},now);
+}
+// Separate internal RPC-shaped function. Not attached to the existing
+// HTTP handler. A deployment must export this ONLY through a dedicated
+// named private service binding (and audit callers/bindings). A URL,
+// Host, header or caller-provided boolean is never an origin credential.
+// The existing controller and broker default HTTP routes stay unchanged.
+export function createResearchOnlyPrivateFloorPeerOrchestration({
+  db,token,independentlyReviewedSource,fetcher=fetch,clock=Date.now
+}={}){
+  if(typeof db?.prepare!=='function'||typeof token!=='string'||
+     !token.startsWith('FlyV1 fm2_')||token.length<30||token.length>2048||
+     !SHA.test(independentlyReviewedSource||'')||independentlyReviewedSource==='0'.repeat(40)||
+     typeof fetcher!=='function'||typeof clock!=='function')
+    throw Error('PRIVATE_FLOOR_PEER_CONFIGURATION_REQUIRED');
+  return async function managePeer(authorization,body){
+    const denied=()=>peerResult('PEER_RPC_REFUSED');
+    try{
+      if(!body||typeof body!=='object'||Array.isArray(body)||
+         Object.keys(body).sort().join(',')!=='client_pubkey,nonce,operation,runAttempt,runID,sourceSHA'||
+         !['add','remove'].includes(body.operation)||!canonicalOriginalGHWireGuardPublicKey(body.client_pubkey)||
+         body.sourceSHA!==independentlyReviewedSource)
+        return denied();
+      const c=await verify(authorization,fetcher,clock(),floorPeerClaimsAllowed);
+      if(!c||!contextBody(body,c)||c.direct||c.networkReadOnly||
+         c.sha!==independentlyReviewedSource)return denied();
+      const live=()=>Number.isSafeInteger(c.expiresAtUnix)&&clock()<c.expiresAtUnix*1000;
+      if(!live())return denied();
+      const {identity}=exactPeerOperationContext(c,body.nonce,body.client_pubkey);
+      const authority=createOriginalRunPeerLeaseAuthority(db,identity,{clock});
+      // Reserve ONLY after provider read-only preflight reaches claimAdd.
+      // No automatic re-reservation/retry after an uncertain SQL result.
+      const fenced=Object.freeze({
+        async claimAdd(i){
+          if(!live()||!await reserveOriginalRunPeerLease(db,i,{clock})||!live())return false;
+          return authority.claimAdd(i);
+        },
+        async confirmActive(i,gateway){return authority.confirmActive(i,gateway);},
+        async claimActiveRevoke(i){return live()&&await authority.claimActiveRevoke(i);},
+        async confirmRevoked(i){return authority.confirmRevoked(i);}
+      });
+      const result=body.operation==='add'?
+        await executeExactOriginalRunPeerAdd(token,fetcher,c,body.nonce,body.client_pubkey,fenced):
+        await executeExactOriginalRunPeerRemove(token,fetcher,c,body.nonce,body.client_pubkey,fenced);
+      // A late successful add is retained ACTIVE for subsequent explicit
+      // revocation, but no parameters may be returned on an expired JWT.
+      if(result.state==='PEER_ACTIVE_CONFIRMED'&&!live())
+        return peerResult('PEER_ACTIVE_RESPONSE_EXPIRED');
+      return result;
+    }catch{return denied();}
+  };
 }
