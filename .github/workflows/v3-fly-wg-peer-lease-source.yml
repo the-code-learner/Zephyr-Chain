@@ -8,6 +8,7 @@ on:
       - 'ci/cloudflare/zephyr-v3-fly-wg-lease-adapter*'
       - 'ci/cloudflare/zephyr-v3-fly-wan-role-d1.sql'
       - 'ci/cloudflare/zephyr-v3-wan-floor-*'
+      - 'scripts/v3-wan-review-public-material.mjs'
       - 'ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
@@ -20,6 +21,7 @@ on:
       - 'ci/cloudflare/zephyr-v3-fly-wg-lease-adapter*'
       - 'ci/cloudflare/zephyr-v3-fly-wan-role-d1.sql'
       - 'ci/cloudflare/zephyr-v3-wan-floor-*'
+      - 'scripts/v3-wan-review-public-material.mjs'
       - 'ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
@@ -89,3 +91,6 @@ jobs:
 
       - name: Validate fixed original-run HTTPS review transport (mock fetch, NO network)
         run: node --test ci/cloudflare/zephyr-v3-wan-floor-review-https.test.mjs
+
+      - name: Validate offline operator public material review (NO provider)
+        run: node --test ci/cloudflare/zephyr-v3-wan-floor-material-review.test.mjs
