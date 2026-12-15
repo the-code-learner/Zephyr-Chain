@@ -22,7 +22,7 @@ import (
 	"github.com/zephyr-chain/zephyr-chain/v3/pq-go127/pqwire"
 )
 
-func TestV3GHFlyDistinctABActualHybridTLSAndPinnedResponder(t *testing.T) {
+func TestV3GHFlyTwoScopeDistinctABActualHybridTLSAndPinnedResponder(t *testing.T) {
 	source := scope{SHA: strings.Repeat("a", 40), Run: "12345", Attempt: "1", RequireGHRunnerPolka: true}
 	bundle, originalScope, sourceKey := testOriginalExecutedH1H2TLSFixture(t, source)
 	source.PinnedGHKeyHash = originalScope.PinnedGHKeyHash
@@ -93,10 +93,86 @@ func TestV3GHFlyDistinctABActualHybridTLSAndPinnedResponder(t *testing.T) {
 		PermitSHA256: sha256.Sum256(permit), ResponderSHA256: sha256.Sum256(responder.PublicKey().Bytes()),
 	}
 	req := twoScopeTransportRequest{Protocol: twoScopeTransportProtocol, SourceEnvelope: envelope, Original: &bundle, Permit: permit}
+	// The separate responder grant is issued by the SAME off-path
+	// authority, not by B, the responder or any original validator.
+	unsignedReq, unsignedTrust := req, trust
+	grant, err := signTwoScopeResponderGrant(trust, req, operator, now.Unix(), v.ValidUntilUnix, now)
+	if err != nil || len(grant) != twoScopeResponderGrantSize {
+		t.Fatal("operator did not authorize exact responder", err)
+	}
+	req.ResponderGrant = grant
+	trust.ResponderGrantSHA256 = sha256.Sum256(grant)
 	g, err := verifyTwoScopeTransportEvidence(trust, req, now)
 	if err != nil || g.Source.network() == g.Deployment.network() || g.ValidUntilUnix != v.ValidUntilUnix {
 		t.Fatal("invalid separate A/B fixture")
 	}
+	t.Run("operator responder grant fail closed", func(t *testing.T) {
+		reject := func(tr twoScopeTransportTrust, r twoScopeTransportRequest, at time.Time) {
+			t.Helper()
+			if got, err := verifyTwoScopeTransportEvidence(tr, r, at); err == nil || got != (verifiedTwoScopeH2Research{}) {
+				t.Fatal("unapproved responder grant accepted")
+			}
+		}
+		reject(unsignedTrust, unsignedReq, now)
+		reject(trust, unsignedReq, now)
+		reject(unsignedTrust, req, now)
+		foreign := trust
+		foreign.ResponderSHA256 = sha256.Sum256(newKey().PublicKey().Bytes())
+		reject(foreign, req, now)
+		foreign = trust
+		foreign.ResponderGrantSHA256[0] ^= 1
+		reject(foreign, req, now)
+		// Even an altered packet with a matching configured hash must
+		// still carry a valid operator signature over the exact target.
+		tampered := req
+		tampered.ResponderGrant = append([]byte(nil), grant...)
+		tampered.ResponderGrant[len(grant)-1] ^= 1
+		foreign = trust
+		foreign.ResponderGrantSHA256 = sha256.Sum256(tampered.ResponderGrant)
+		reject(foreign, tampered, now)
+		for _, k := range []*mldsa.PrivateKey{requester, responder, sourceKey, nil} {
+			if raw, err := signTwoScopeResponderGrant(unsignedTrust, unsignedReq, k, now.Unix(), v.ValidUntilUnix, now); err == nil || raw != nil {
+				t.Fatal("wrong authority issued responder grant")
+			}
+		}
+		for _, bounds := range [][2]int64{
+			{v.ValidFromUnix - 1, v.ValidUntilUnix},
+			{now.Unix(), v.ValidUntilUnix + 1},
+			{now.Unix() + 1, v.ValidUntilUnix},
+			{now.Unix() - 1, now.Unix()},
+		} {
+			if raw, err := signTwoScopeResponderGrant(unsignedTrust, unsignedReq, operator, bounds[0], bounds[1], now); err == nil || raw != nil {
+				t.Fatal("invalid grant time interval signed")
+			}
+		}
+		// Independently valid alternate grant, but not the exact pinned
+		// one. Its narrower expiry must also constrain the exchange.
+		short, err := signTwoScopeResponderGrant(unsignedTrust, unsignedReq, operator, now.Unix(), now.Unix()+10, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		alt := req
+		alt.ResponderGrant = short
+		reject(trust, alt, now)
+		shortTrust := trust
+		shortTrust.ResponderGrantSHA256 = sha256.Sum256(short)
+		shortG, err := verifyTwoScopeTransportEvidence(shortTrust, alt, now)
+		if err != nil || shortG.ValidUntilUnix != now.Unix()+10 ||
+			shortG.ResponderGrantHash != shortTrust.ResponderGrantSHA256 {
+			t.Fatal("narrower operator grant not enforced")
+		}
+		reject(shortTrust, alt, now.Add(10*time.Second))
+		// Original permit witness is not a responder grant, even if
+		// signed by the very same operator.
+		decoded, err := decodeStrictTwoScopeH2Permit(permit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reflected := append(append([]byte(nil), grant[:20]...), decoded.SignedWitness...)
+		alt.ResponderGrant = reflected
+		shortTrust.ResponderGrantSHA256 = sha256.Sum256(reflected)
+		reject(shortTrust, alt, now)
+	})
 	certB64, keyB64, certPEM := fixturePEM(t)
 	cfg, err := serverConfig(certB64, keyB64)
 	if err != nil {
@@ -188,8 +264,55 @@ func TestV3GHFlyDistinctABActualHybridTLSAndPinnedResponder(t *testing.T) {
 	}); c == nil || s == nil {
 		t.Fatal("captured B transport signature replayed across TLS sessions")
 	}
+	// Use a genuine alternate grant for the same responder and permit.
+	// The server independently pins that valid alternate grant. The
+	// request signature nevertheless binds the ORIGINAL grant, using
+	// the correct exporter of this very connection. Reject substitution
+	// because of the grant binding, not a bad exporter or signature key.
+	alternateGrant, err := signTwoScopeResponderGrant(unsignedTrust, unsignedReq, operator, now.Unix(), now.Unix()+60, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternateTrust, alternateReq := trust, req
+	alternateTrust.ResponderGrantSHA256 = sha256.Sum256(alternateGrant)
+	alternateReq.ResponderGrant = alternateGrant
+	if c, s := exchange(alternateTrust, responder, clock, probe(alternateTrust, requester, alternateReq, clock)); c != nil || s != nil {
+		t.Fatal("genuine independently pinned alternate grant failed")
+	}
+	if c, s := exchange(alternateTrust, responder, clock, func(conn *tls.Conn) error {
+		exporter, err := hybrid(conn, true)
+		if err != nil {
+			return err
+		}
+		mixed := alternateReq
+		if _, err := rand.Read(mixed.Nonce[:]); err != nil {
+			return err
+		}
+		mixed.Signature, err = signTwoScopeTransport(requester, g, trust.Deployment.PinnedGHKeyHash,
+			twoScopeTransportTarget("request", g, trust.ResponderSHA256, mixed.Nonce, exporter, [32]byte{}))
+		if err != nil {
+			return err
+		}
+		if err := json.NewEncoder(conn).Encode(mixed); err != nil {
+			return err
+		}
+		var response twoScopeTransportResponse
+		return read(conn, &response)
+	}); c == nil || s == nil {
+		t.Fatal("valid alternate grant substituted into original-grant TLS transcript")
+	}
 	wrongPermit := trust
 	wrongPermit.PermitSHA256[0] ^= 1
+	noGrant := req
+	noGrant.ResponderGrant = nil
+	if c, _ := exchange(trust, responder, clock, probe(trust, requester, noGrant, clock)); c == nil {
+		t.Fatal("missing responder grant accepted by transport")
+	}
+	wrongGrant := trust
+	wrongGrant.ResponderGrantSHA256[0] ^= 1
+	if c, s := exchange(wrongGrant, responder, clock, probe(trust, requester, req, clock)); c == nil || s == nil {
+		t.Fatal("mismatched operator responder grant accepted")
+	}
 	wrongB := trust
 	wrongB.Deployment.Run = "67891"
 	expired := func() time.Time { return time.Unix(v.ValidUntilUnix, 0) }
