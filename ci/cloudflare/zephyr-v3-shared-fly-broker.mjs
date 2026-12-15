@@ -1173,3 +1173,79 @@ export function createResearchOnlyPrivateWanFloorOperatorRecovery({
     }catch{return unresolved();}
   };
 }
+
+// Operator-only public identity observation. This is a fixed provider exec
+// (not a general read-only API capability); never pass it to the GH controller.
+// The provider authenticates the machine observation, not physical custody
+// or genuine guest readiness. Offline ML-DSA issuance remains separate.
+function wanPublicIdentityPacket(packet,privateIP){
+  if(!packet||Object.keys(packet).sort().join(',')!=='exit_code,exit_signal,stderr,stdout'||
+     packet.exit_code!==0||packet.exit_signal!==0||packet.stderr!==''||
+     typeof packet.stdout!=='string'||packet.stdout.length>12000)throw Error('WAN_EXEC_UNVERIFIED');
+  const p=JSON.parse(packet.stdout);
+  if(!p||Object.keys(p).sort().join(',')!=='address,certificatePEMB64,responderPublicB64'||
+     p.address!=='['+privateIP+']:19473')throw Error('WAN_PUBLIC_IDENTITY_SCOPE');
+  const checked=(s,max,exact)=>{
+    if(typeof s!=='string'||s.length>max||!/^[A-Za-z0-9+/]+={0,2}$/.test(s))throw Error('WAN_PUBLIC_IDENTITY_SHAPE');
+    const raw=atob(s);
+    if(btoa(raw)!==s||(exact!==undefined&&raw.length!==exact))throw Error('WAN_PUBLIC_IDENTITY_SHAPE');
+    return raw;
+  };
+  checked(p.responderPublicB64,2604,1952);
+  const pem=checked(p.certificatePEMB64,10000);
+  if(!/^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\r?\n?$/.test(pem))
+    throw Error('WAN_CERTIFICATE_SHAPE');
+  return p;
+}
+export function createResearchOnlyPrivateWanFloorOperatorIdentity({
+  db,token,independentlyPinnedContext,independentlyReviewedMaterialDigest,fetcher=fetch,clock=Date.now
+}={}){
+  if(typeof db?.prepare!=='function'||typeof token!=='string'||!token.startsWith('FlyV1 fm2_')||
+     token.length<30||token.length>2048||! /^[a-f0-9]{64}$/.test(independentlyReviewedMaterialDigest||'')||
+     typeof fetcher!=='function'||typeof clock!=='function')throw Error('WAN_OPERATOR_CONFIGURATION_REQUIRED');
+  const plan=exactPrivate6PNPlan(independentlyPinnedContext);
+  if(plan.sourceSHA==='0'.repeat(40))throw Error('WAN_OPERATOR_CONFIGURATION_REQUIRED');
+  const scope={app:plan.appName,network:plan.network,peer:plan.peerName};
+  const identity=[plan.runID+'-'+plan.runAttempt+'-'+plan.nonce.slice(0,16),plan.sourceSHA,plan.runID,plan.runAttempt,plan.nonce,scope.app];
+  return async function observe(...args){
+    const refused=()=>peerResult('WAN_OPERATOR_IDENTITY_REFUSED');
+    const uncertain=()=>peerResult('WAN_OPERATOR_IDENTITY_UNVERIFIED');
+    try{
+      if(args.length!==0)return refused();
+      const start=clock();
+      if(!Number.isSafeInteger(start)||start<=0)return refused();
+      const read=()=>db.prepare("SELECT lab_role,state,machine_id,NULL AS client_pubkey FROM zephyr_v3_fly_jobs WHERE id=? AND source_sha=? AND run_id=? AND attempt=? AND nonce=? AND app_name=? AND lab_role='wan-floor' AND state='RUNNING' AND create_app_http=201 AND create_machine_http IN (200,201) AND deadline_ms>? AND NOT EXISTS (SELECT 1 FROM zephyr_v3_fly_wg_peer_leases l WHERE l.app_job_id=zephyr_v3_fly_jobs.id)")
+        .bind(...identity,clock()).first();
+      const job=await read();
+      if(job?.lab_role!=='wan-floor'||job.state!=='RUNNING'||!MID.test(job.machine_id||''))return refused();
+      const org=await queryFly6PNOrgReadOnly(token,fetcher);
+      if(org.status!==200)return uncertain();
+      const inventory=()=>inspectExactScopedNetwork(token,fetcher,{sha:plan.sourceSHA,run:plan.runID,attempt:plan.runAttempt},plan.nonce,'after-create',org.private_fly_graphql_org_id);
+      if((await inventory()).status!==200)return uncertain();
+      const path='/'+scope.app+'/machines',machinePath=path+'/'+job.machine_id;
+      const list=await wanRest(token,fetcher,'GET',path,null);
+      if(list.status!==200||!Array.isArray(list.packet)||list.packet.length!==1||list.packet[0]?.id!==job.machine_id)return uncertain();
+      const first=await wanRest(token,fetcher,'GET',machinePath,null);
+      const m=first.packet,ip=m?.private_ip,instance=m?.instance_id;
+      if(first.status!==200||m?.state!=='started'||typeof ip!=='string'||ip.length>45||!/^fdaa:[a-f0-9:]+$/.test(ip)||
+         !/^[0-9A-Z]{26}$/.test(instance||'')||new URL('http://['+ip+']/').hostname.length<7)return uncertain();
+      const env=m.config?.env;
+      const material={initialB64:env?.ZEPHYR_WAN_INITIAL_B64,historyB64:env?.ZEPHYR_WAN_HISTORY_B64,clientPublicB64:env?.ZEPHYR_WAN_CLIENT_PUBLIC_B64};
+      const expected=await exactWanFloorMachinePayload(independentlyPinnedContext,material,{sourceSHA:plan.sourceSHA,materialDigest:independentlyReviewedMaterialDigest});
+      if(!exactWanMachineReadback(m,job.machine_id,expected)||!(await read())||clock()<start)return uncertain();
+      // Explicit argv only; fixed public file, no shell, stdin, secret,
+      // caller path, arbitrary command, provider mutation retry or fallback.
+      const observed=await wanRest(token,fetcher,'POST',machinePath+'/exec',{command:['/bin/cat','/tmp/zephyr-floor-state/public-enrollment.json'],timeout:6});
+      if(observed.status!==200)return uncertain();
+      const p=wanPublicIdentityPacket(observed.packet,ip);
+      const second=await wanRest(token,fetcher,'GET',machinePath,null);
+      if(second.status!==200||second.packet?.state!=='started'||second.packet?.instance_id!==instance||second.packet?.private_ip!==ip||
+         !exactWanMachineReadback(second.packet,job.machine_id,expected)||(await inventory()).status!==200)return uncertain();
+      const end=await read();
+      if(end?.machine_id!==job.machine_id||end?.state!=='RUNNING'||clock()<start)return uncertain();
+      return peerResult('WAN_OPERATOR_PUBLIC_IDENTITY_OBSERVED',{providerScopedPublicObservation:true,guestReadyVerified:false,
+        scope:{SourceSHA:plan.sourceSHA,RunID:plan.runID,RunAttempt:plan.runAttempt,Nonce:plan.nonce,Address:p.address},
+        responderPublicB64:p.responderPublicB64,certificatePEMB64:p.certificatePEMB64});
+    }catch{return uncertain();}
+  };
+}
