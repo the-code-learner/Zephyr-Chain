@@ -569,7 +569,8 @@ test('operator public identity exact machine, fixed public exec and fail-closed 
    const data={...identity};
    if(fault==='wrong-ip')data.address='[fdaa:1:2::4]:19473';
    if(fault==='extra-field')data.seed='must not escape';
-   const stdout=fault==='duplicate-field'?JSON.stringify(data).replace('{','{"address":"bad",')+'\n':JSON.stringify(data)+'\n';
+   const canonical=JSON.stringify(data);
+   const stdout=(fault==='duplicate-field'?'{"address":"bad",'+canonical.slice(1):canonical)+'\n';
    return reply({stdout,stderr:'',exit_code:fault==='bad-exit'?1:0,exit_signal:0});
   };
   const observe=createResearchOnlyPrivateWanFloorOperatorIdentity({db:f.db,token,independentlyPinnedContext:context,
