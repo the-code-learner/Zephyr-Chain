@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {createResearchOnlyBChallengeLedger,ISSUE_SQL,CONSUME_SQL}
+import {createResearchOnlyBChallengeLedger,createResearchOnlyLabBChallengeLedger,ISSUE_SQL,CONSUME_SQL}
   from './zephyr-v3-h2-requester-enrollment-challenge.mjs';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
@@ -189,4 +189,25 @@ test('actual SQLite blocks REPLACE, UPSERT, update/delete, expired and absent ch
   assert.throws(()=>sql.exec('DELETE FROM '+table));
   assert.throws(()=>sql.exec('UPDATE '+table+' SET challenge=challenge'));
  }
+});
+
+test('lab-only ledger uses same database CAS but never produces a production candidate',async t=>{
+ const {db,sql}=actualSQLite(t);
+ const ref='refs/pull/440/merge';
+ const scope={...scopeOf(),ref,workflowSHA:expected.sha};
+ const ledger=createResearchOnlyLabBChallengeLedger({db,expectedScope:scope,fetcher,clock:liveClock});
+ const issued=await ledger.issue();
+ assert.equal(issued.state,'CHALLENGE_ISSUED');
+ const e={...scopeOf(),challenge:issued.challenge};
+ const n=liveClock();
+ const jwt=token({aud:labBEnrollmentAudience(pin,e.challenge),ref,event_name:'pull_request',
+  workflow_ref:'the-code-learner/Zephyr-Chain/.github/workflows/v3-h2-requester-enrollment.yml@'+ref,
+  sub:'repo:the-code-learner/Zephyr-Chain:pull_request',iat:n-1,nbf:n-1,exp:n+240});
+ const input={authorization:'Bearer '+jwt,proof:await proof(jwt,e)};
+ const prod=createResearchOnlyBChallengeLedger({db,expectedScope:scopeOf(),fetcher,clock:liveClock});
+ assert.equal((await prod.consume(input)).state,'NO_GO_REQUESTER_PROOF');
+ const responses=await Promise.all(Array.from({length:8},()=>ledger.consume(input)));
+ assert.equal(responses.filter(r=>r.state==='LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL').length,1);
+ assert.ok(responses.every(r=>!r.trust_pin_approved&&!r.fly_launch_authorized&&!r.mainnet_authorized));
+ assert.equal(sql.prepare('SELECT count(*) n FROM zephyr_v3_b_challenge_consumptions').get().n,1);
 });

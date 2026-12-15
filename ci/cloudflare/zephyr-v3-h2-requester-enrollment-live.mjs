@@ -17,6 +17,26 @@ async function main(){
     attempt:process.env.GITHUB_RUN_ATTEMPT,ref:process.env.GITHUB_REF,
     workflowSHA:process.env.GITHUB_WORKFLOW_SHA,
     challenge:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex')};
+  // One-off same-repository PR lab only. No operational credential audience.
+  const endpoint=process.env.ZEPHYR_V3_TEMP_B_LAB;
+  if(endpoint&&endpoint!=='https://zephyr-v3-b-enrollment-probe-440-20261215.partnerships-536.workers.dev/v3-b-lab')throw Error('wrong lab endpoint');
+  if(endpoint){
+    const until=Date.now()+150000;
+    let issued;
+    while(Date.now()<until){
+      try{
+        const res=await fetch(endpoint+'/challenge',{redirect:'error',signal:AbortSignal.timeout(5000)});
+        if(res.ok){issued=await res.json();break;}
+      }catch{}
+      await new Promise(resolve=>setTimeout(resolve,3000));
+    }
+    if(!issued||issued.state!=='LAB_CHALLENGE'||issued.probe!=='ZEPHYR_V3_B_LAB_ONLY'||
+      issued.trust_pin_approved!==false||issued.fly_launch_authorized!==false||
+      !/^[a-f0-9]{64}$/.test(issued.challenge)||
+      ['sha','run','attempt','ref','workflowSHA'].some(k=>issued.scope?.[k]!==e[k]))
+      throw Error('provider scope/challenge missing');
+    e.challenge=issued.challenge;
+  }
   const bin=join(process.env.RUNNER_TEMP,'zephyr-v3-h2-requester-lab');
   const seedPath=join(process.env.RUNNER_TEMP,'zephyr-v3-gh-fly-direct-mldsa.key');
   // Child does not inherit bearer minting credentials or the JWT. Only
@@ -60,6 +80,27 @@ async function main(){
   const {ref,workflowSHA,...productionScope}=e;
   if(await verifyBRequesterEnrollment({authorization,proof},productionScope)!==null)
     throw Error('lab credential accepted as deployment B');
+  if(endpoint){
+    const send=async p=>{
+      const response=await fetch(endpoint+'/consume',{method:'POST',redirect:'error',
+        signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json',Authorization:authorization},
+        body:JSON.stringify(p)});
+      const result=await response.json();
+      if(result.probe!=='ZEPHYR_V3_B_LAB_ONLY'||result.trust_pin_approved!==false||
+        result.fly_launch_authorized!==false||result.mainnet_authorized!==false)throw Error('unsafe lab response');
+      return {status:response.status,...result};
+    };
+    const bad=await send({...proof,signatureB64:Buffer.from(corrupted).toString('base64')});
+    if(bad.status!==409||bad.state!=='NO_GO_REQUESTER_PROOF')throw Error('tampered remote proof accepted');
+    const results=await Promise.all(Array.from({length:8},()=>send(proof)));
+    const winners=results.filter(r=>r.status===200&&r.state==='LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL');
+    if(winners.length!==1||winners[0].requesterSHA256!==pin||
+      results.filter(r=>r.status===409&&r.state==='NO_GO_CHALLENGE_NOT_CONSUMED').length!==7)
+      throw Error('remote CAS mismatch');
+    const again=await send(proof);
+    if(again.status!==409||again.state!=='NO_GO_CHALLENGE_NOT_CONSUMED')throw Error('remote replay accepted');
+    console.log('REAL_GO_OIDC_CLOUDFLARE_D1_LAB_PASS: provider challenge, genuine Go key and GitHub-issued lab JWT, native Cloudflare verify, one of eight atomic D1 candidates, tamper and replay refused. Public fingerprint '+pin);
+  }
   console.log('REAL_GO_GITHUB_B_REQUESTER_LAB_PASS: Go-owned ML-DSA-65 key and GitHub-issued JWT bound; modified signature and production admission refused; no Fly launch.');
   }finally{unlinkSync(seedPath);}
 }

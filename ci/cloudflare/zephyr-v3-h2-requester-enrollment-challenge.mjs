@@ -1,7 +1,7 @@
 // Source-only provider-owned challenge ledger. No HTTP route or Fly call.
 // The factory scope must come from independently authenticated provider
 // configuration, NOT a public request. A candidate is NOT a trust pin.
-import {verifyBRequesterEnrollment} from './zephyr-v3-h2-requester-enrollment.mjs';
+import {verifyBRequesterEnrollment,verifyLabBRequesterEnrollment} from './zephyr-v3-h2-requester-enrollment.mjs';
 export const ISSUE_SQL=`INSERT INTO zephyr_v3_b_challenges
  (challenge,sha,run,attempt,issued_unix,expires_unix)
  VALUES (?,?,?,?,unixepoch(),unixepoch()+300) ON CONFLICT DO NOTHING`;
@@ -34,12 +34,26 @@ function boundedClock(clock){
   return n;
  };
 }
-export function createResearchOnlyBChallengeLedger({db,expectedScope,
- fetcher=fetch,clock=()=>Math.floor(Date.now()/1000)}={}){
- if(!db||typeof db.prepare!=='function'||!scopeOK(expectedScope)||
+export function createResearchOnlyBChallengeLedger(options={}){
+ return createLedger(options,false);
+}
+// Separate test-only entry point: only the dedicated PR workflow/audience
+// is accepted, and the result can NEVER be a production candidate.
+export function createResearchOnlyLabBChallengeLedger(options={}){
+ return createLedger(options,true);
+}
+function createLedger({db,expectedScope,fetcher=fetch,
+ clock=()=>Math.floor(Date.now()/1000)}={},lab){
+ const validLab=lab&&plain(expectedScope)&&
+  Object.keys(expectedScope).sort().join(',')==='attempt,ref,run,sha,workflowSHA'&&
+  typeof expectedScope.ref==='string'&&/^refs\/pull\/[1-9][0-9]*\/merge$/.test(expectedScope.ref)&&
+  typeof expectedScope.workflowSHA==='string'&&/^[a-f0-9]{40}$/.test(expectedScope.workflowSHA);
+ const exactScope=lab&&validLab?{sha:expectedScope.sha,run:expectedScope.run,attempt:expectedScope.attempt}:expectedScope;
+ if(!db||typeof db.prepare!=='function'||!scopeOK(exactScope)||(lab&&!validLab)||
     typeof fetcher!=='function'||typeof clock!=='function')
   throw Error('ZEPHYR_V3_B_NO_PROVIDER_SCOPE');
- const scope=Object.freeze({...expectedScope});
+ const scope=Object.freeze({...exactScope});
+ const labIdentity=lab?Object.freeze({ref:expectedScope.ref,workflowSHA:expectedScope.workflowSHA}):{};
  const args=[scope.sha,scope.run,scope.attempt];
  return Object.freeze({
   // Only an authenticated provider administrator may invoke issuance.
@@ -66,11 +80,11 @@ export function createResearchOnlyBChallengeLedger({db,expectedScope,
       row.expires_unix-row.issued_unix!==300||
       now<row.issued_unix||now>=row.expires_unix)
       return result('NO_GO_NO_FRESH_PROVIDER_CHALLENGE');
-    const expected=Object.freeze({...scope,challenge:row.challenge});
+    const expected=Object.freeze({...scope,...labIdentity,challenge:row.challenge});
     // Real verifier, no caller-supplied crypto callback or claimed pin.
-    const verified=await verifyBRequesterEnrollment(input,expected,{fetcher,clock:sample});
+    const verified=await (lab?verifyLabBRequesterEnrollment:verifyBRequesterEnrollment)(input,expected,{fetcher,clock:sample});
     const end=sample();
-    if(!verified||verified.labOnly!==false||!hash(verified.requesterSHA256)||
+    if(!verified||verified.labOnly!==lab||!hash(verified.requesterSHA256)||
       end>=row.expires_unix||end>=verified.expiresAtUnix)
       return result('NO_GO_REQUESTER_PROOF');
     // SQL rechecks time using the DATABASE clock in the atomic statement.
@@ -82,7 +96,7 @@ export function createResearchOnlyBChallengeLedger({db,expectedScope,
     const ack=sample();
     if(ack>=row.expires_unix||ack>=verified.expiresAtUnix)
       return result('NO_GO_CHALLENGE_LATE_ACK');
-    return result('CANDIDATE_RECORDED_NO_TRUST_APPROVAL',{
+    return result(lab?'LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL':'CANDIDATE_RECORDED_NO_TRUST_APPROVAL',{
       ...scope,requesterSHA256:verified.requesterSHA256});
    }catch{return result('NO_GO_CHALLENGE_DB_OR_CLOCK_UNCERTAIN');}
   }
