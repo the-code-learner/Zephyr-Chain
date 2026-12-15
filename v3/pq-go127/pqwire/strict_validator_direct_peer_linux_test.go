@@ -171,13 +171,25 @@ func (p *testStrictPeer) serve(ctx context.Context, execute func(testStrictProce
 			// Authenticated peers may fetch already emitted timeout
 			// evidence by target, never arm a timer or request signing.
 			if req.ReadTimeout || req.ReadReady {
-				if (req.ReadTimeout && req.ReadReady) || req.Timeout || req.CollectTimeout || req.Progress || req.Propose || req.Advance || req.Collect || req.Certify ||
+				if (req.ReadTimeout && req.ReadReady) || req.Timeout || req.CollectTimeout || req.Progress || req.Propose || req.Advance || req.Deliver || req.Collect || req.Certify ||
 					req.Phase != 0 || req.QC != nil || len(req.Relay) != 0 || len(req.Timeouts) != 0 {
 					_ = testStrictPeerWrite(c, testStrictProcessResponse{Status: "rejected"})
 				} else if req.ReadReady {
 					_ = testStrictPeerWrite(c, timers.readReady(req.TimeoutTarget))
 				} else {
 					_ = testStrictPeerWrite(c, timers.read(ctx, req.TimeoutTarget))
+				}
+				return
+			}
+			// A delivery must come from the authenticated originator of
+			// the certified proposal. The receiver validates the full
+			// proof and exact local lock before any durable mutation.
+			if req.Deliver {
+				if !validTestStrictDeliveryShape(req) ||
+					!bytes.Equal(from.Key, req.History.Blocks[len(req.History.Blocks)-1].Proposal.PublicKey) {
+					_ = testStrictPeerWrite(c, testStrictProcessResponse{Status: "rejected"})
+				} else {
+					_ = testStrictPeerWrite(c, execute(req))
 				}
 				return
 			}

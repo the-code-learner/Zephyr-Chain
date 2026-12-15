@@ -16,7 +16,7 @@ func (p *testStrictPeer) certifyCandidate(ctx context.Context, roster []Validato
 	fail := testStrictProcessResponse{Status: "candidate-failed"}
 	if ctx.Err() != nil || !req.Certify || req.Round != 0 || len(req.Timeouts) != 0 ||
 		req.Timeout || req.ReadTimeout || req.ReadReady || req.CollectTimeout || req.Progress ||
-		req.Collect || req.Propose || req.Advance || req.Phase != 0 || req.QC != nil || len(req.Relay) != 0 {
+		req.Collect || req.Propose || req.Advance || req.Deliver || req.Phase != 0 || req.QC != nil || len(req.Relay) != 0 {
 		return reject
 	}
 	current, stopped := runtime.Snapshot()
@@ -60,7 +60,6 @@ func (p *testStrictPeer) certifyCandidate(ctx context.Context, roster []Validato
 		// exist even when the response contains no certificate.
 		return fail
 	}
-	result.Status = "candidate-certified"
 	result.Record, result.Vote = signed.Record, signed.Vote
-	return result
+	return p.deliverCertified(ctx, runtime, req.History, candidate, result, execute)
 }
