@@ -492,6 +492,29 @@ function wanClaimsAllowed(c,now){
   return c?.aud===WAN_AUD&&c.workflow_ref===WAN_WORKFLOW&&
     claimsAllowed({...c,aud:AUD,workflow_ref:WORKFLOW},now);
 }
+// Separate non-mutating identity preflight. It has no env parameter,
+// service binding, database, Fly API access or provisioning path.
+// Only GitHub's JWKS is fetched by authenticate.
+async function handleWANPreflight(request,fetcher,now){
+  if(request.method!=='POST')return reply(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');
+  if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')
+    return reply(415,'ZEPHYR_V3_FLY_JSON_ONLY');
+  const c=await authenticate(request.headers.get('authorization'),fetcher,Math.floor(now/1000),wanClaimsAllowed);
+  if(!c||!Number.isSafeInteger(c.expiresAtUnix)||Date.now()>=c.expiresAtUnix*1000)
+    return reply(401,'ZEPHYR_V3_FLY_GITHUB_OIDC_REQUIRED');
+  const len=request.headers.get('content-length');
+  if(len!==null&&(!/^[0-9]+$/.test(len)||Number(len)>1024))return reply(413,'ZEPHYR_V3_FLY_BODY_TOO_LARGE');
+  let o;
+  try{o=JSON.parse(await limitedBodyText(request.body,1024));}
+  catch(e){return reply(e?.message==='BODY_LIMIT_EXCEEDED'?413:400,'ZEPHYR_V3_WAN_INPUT_REFUSED');}
+  if(!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).sort().join(',')!=='nonce,runAttempt,runID,sourceSHA'||
+     o.sourceSHA!==c.sha||o.sourceSHA==='0'.repeat(40)||o.runID!==c.run||o.runAttempt!==c.attempt||!NONCE.test(o.nonce||''))
+    return reply(400,'ZEPHYR_V3_WAN_INPUT_REFUSED');
+  if(Date.now()>=c.expiresAtUnix*1000)return reply(401,'ZEPHYR_V3_FLY_GITHUB_OIDC_REQUIRED');
+  return reply(200,'ZEPHYR_V3_WAN_ORIGINAL_RUN_OIDC_VERIFIED',{
+    original_run_oidc_verified:true,fly_resources_created:false,provider_access_attempted:false,
+    private_rpc_invoked:false,source_sha:c.sha,run_id:c.run,run_attempt:c.attempt,nonce:o.nonce});
+}
 const WAN_STATES=Object.freeze({
   'wan-launch':['WAN_MACHINE_CONFIG_CONFIRMED','WAN_MACHINE_CONFIRMED_RESPONSE_EXPIRED','WAN_LAUNCH_UNCERTAIN','WAN_LAUNCH_REFUSED','PEER_RPC_DISABLED'],
   'wan-peer':['PEER_ACTIVE_CONFIRMED','PEER_ACTIVE_RESPONSE_EXPIRED','PEER_REVOKED_CONFIRMED','PEER_RPC_REFUSED','PEER_RPC_DISABLED','PEER_LEASE_REQUIRED','PEER_LEASE_REFUSED','PEER_PREFLIGHT_REFUSED','PEER_ADD_UNCERTAIN','PEER_REVOKE_PENDING','PEER_RECONCILIATION_REFUSED'],
@@ -581,6 +604,7 @@ async function handle(request,env,{fetcher=fetch,now=Date.now(),
     if(url.search||url.hash||!url.pathname.startsWith(PREFIX))return reply(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');
     suffix=url.pathname.slice(PREFIX.length);
   }catch{return reply(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');}
+  if(suffix==='wan-preflight')return handleWANPreflight(request,fetcher,now);
   if(Object.hasOwn(WAN_STATES,suffix))return handleWAN(request,env,suffix,fetcher,now);
   if(suffix==='health'&&request.method==='GET'){
     return reply(200,'ZEPHYR_V3_FLY_SOURCE_CONTROLLER_PREPRODUCTION',
