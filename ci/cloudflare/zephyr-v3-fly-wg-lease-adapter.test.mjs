@@ -534,7 +534,7 @@ test('operator recovery is pinned to one expired run; only prior positive cleanu
 test('operator public identity exact machine, fixed public exec and fail-closed readback',async t=>{
  if(!globalThis.crypto)globalThis.crypto=webcrypto;
  const org='Organization_PrivateFixture',mid='1234567890abcdef',ip='fdaa:1:2::3';
- for(const fault of ['none','wrong-ip','extra-field','bad-exit','wrong-instance','wrong-config','foreign-machine','expired','peer','extra-arg','lost-exec']){
+ for(const fault of ['none','wrong-ip','extra-field','duplicate-field','bad-exit','wrong-instance','wrong-config','foreign-machine','expired','peer','extra-arg','lost-exec']){
   const f=fixture(t);
   const context={sourceSHA:f.i.sourceSHA,runID:f.i.runID,runAttempt:f.i.runAttempt,nonce:f.i.nonce};
   const material={initialB64:'YQ==',historyB64:'e30=',clientPublicB64:Buffer.alloc(1952,7).toString('base64')};
@@ -569,7 +569,8 @@ test('operator public identity exact machine, fixed public exec and fail-closed 
    const data={...identity};
    if(fault==='wrong-ip')data.address='[fdaa:1:2::4]:19473';
    if(fault==='extra-field')data.seed='must not escape';
-   return reply({stdout:JSON.stringify(data)+'\n',stderr:'',exit_code:fault==='bad-exit'?1:0,exit_signal:0});
+   const stdout=fault==='duplicate-field'?JSON.stringify(data).replace('{','{"address":"bad",')+'\n':JSON.stringify(data)+'\n';
+   return reply({stdout,stderr:'',exit_code:fault==='bad-exit'?1:0,exit_signal:0});
   };
   const observe=createResearchOnlyPrivateWanFloorOperatorIdentity({db:f.db,token,independentlyPinnedContext:context,
    independentlyReviewedMaterialDigest:digest,fetcher,clock:f.opts.clock});

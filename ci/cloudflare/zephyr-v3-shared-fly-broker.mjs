@@ -1191,6 +1191,10 @@ function wanPublicIdentityPacket(packet,privateIP){
     if(btoa(raw)!==s||(exact!==undefined&&raw.length!==exact))throw Error('WAN_PUBLIC_IDENTITY_SHAPE');
     return raw;
   };
+  // Match the exact guest snapshot encoding; JSON.parse alone collapses
+  // duplicate fields and would otherwise admit a different wire packet.
+  if(packet.stdout!==JSON.stringify({address:p.address,responderPublicB64:p.responderPublicB64,certificatePEMB64:p.certificatePEMB64})+'\n')
+    throw Error('WAN_PUBLIC_IDENTITY_NONCANONICAL');
   checked(p.responderPublicB64,2604,1952);
   const pem=checked(p.certificatePEMB64,10000);
   if(!/^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\r?\n?$/.test(pem))
@@ -1232,7 +1236,8 @@ export function createResearchOnlyPrivateWanFloorOperatorIdentity({
       const env=m.config?.env;
       const material={initialB64:env?.ZEPHYR_WAN_INITIAL_B64,historyB64:env?.ZEPHYR_WAN_HISTORY_B64,clientPublicB64:env?.ZEPHYR_WAN_CLIENT_PUBLIC_B64};
       const expected=await exactWanFloorMachinePayload(independentlyPinnedContext,material,{sourceSHA:plan.sourceSHA,materialDigest:independentlyReviewedMaterialDigest});
-      if(!exactWanMachineReadback(m,job.machine_id,expected)||!(await read())||clock()<start)return uncertain();
+      const current=await read();
+      if(!exactWanMachineReadback(m,job.machine_id,expected)||current?.machine_id!==job.machine_id||current?.state!=='RUNNING'||clock()<start)return uncertain();
       // Explicit argv only; fixed public file, no shell, stdin, secret,
       // caller path, arbitrary command, provider mutation retry or fallback.
       const observed=await wanRest(token,fetcher,'POST',machinePath+'/exec',{command:['/bin/cat','/tmp/zephyr-floor-state/public-enrollment.json'],timeout:6});
