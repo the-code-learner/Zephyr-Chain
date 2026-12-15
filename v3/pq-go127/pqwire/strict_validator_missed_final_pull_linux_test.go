@@ -5,6 +5,7 @@ package pqwire
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 )
 
 // A deterministic fault in the loopback lab, not a network policy.
@@ -20,10 +21,18 @@ func (p *testStrictPeer) missFinalDelivery(proposer []byte) bool {
 // Only the local proposer can publish a verified proof. The public
 // archive stores immutable per-height proofs, not signing authority.
 func (p *testStrictPeer) retainFinal(req testStrictProcessRequest) bool {
-	return validTestStrictDeliveryShape(req) &&
-		RetainExperimentalLocalFinalityProof(p.finalDir, p.pin, ExperimentalFinalityProof{
-			History: req.History, Tip: req.Tip, Root: req.Root,
-		}) == nil
+	if !validTestStrictDeliveryShape(req) {
+		return false
+	}
+	proof := ExperimentalFinalityProof{History: req.History, Tip: req.Tip, Root: req.Root}
+	// The leader already retained the proof before its own advance.
+	// An existing exact public proof is sufficient; never overwrite it.
+	if existing, err := ReadExperimentalLocalFinalityProof(p.finalDir, p.pin, req.Tip); err == nil {
+		old, e1 := json.Marshal(existing)
+		want, e2 := json.Marshal(proof)
+		return e1 == nil && e2 == nil && bytes.Equal(old, want)
+	}
+	return RetainExperimentalLocalFinalityProof(p.finalDir, p.pin, proof) == nil
 }
 
 func validTestStrictFinalQuery(req testStrictProcessRequest) bool {
@@ -42,6 +51,11 @@ func (p *testStrictPeer) readFinal(req testStrictProcessRequest) testStrictProce
 	}
 	proof, err := ReadExperimentalLocalFinalityProof(p.finalDir, p.pin, req.Tip)
 	if err != nil {
+		return testStrictProcessResponse{Status: "final-unavailable"}
+	}
+	// Lab fault: the H2 proposer's proof service is unavailable.
+	// Replicas must serve the same independently verifiable proof.
+	if req.Tip.Height == 2 && bytes.Equal(proof.History.Blocks[len(proof.History.Blocks)-1].Proposal.PublicKey, p.ready.Key) {
 		return testStrictProcessResponse{Status: "final-unavailable"}
 	}
 	delivery := testStrictProcessRequest{History: proof.History, Deliver: true, Tip: proof.Tip, Root: proof.Root}
@@ -69,15 +83,33 @@ func (p *testStrictPeer) recoverFinal(ctx context.Context, roster []Validator, r
 	if err != nil || bytes.Equal(leader, p.ready.Key) {
 		return reject
 	}
-	reply := p.send(ctx, leader, testStrictProcessRequest{ReadFinal: true, Tip: tip})
-	if reply.Status != "final-proof" || reply.Final == nil || len(reply.Record) != 0 || len(reply.Vote) != 0 {
-		return fail
+	// The original proposer is preferred, not trusted as an oracle.
+	// Other pinned committee peers may relay the exact same proof.
+	sources := [][]byte{leader}
+	for _, peer := range p.peers {
+		if !bytes.Equal(peer.Key, p.ready.Key) && !bytes.Equal(peer.Key, leader) {
+			sources = append(sources, peer.Key)
+		}
 	}
-	delivery := *reply.Final
-	if !validTestStrictDeliveryShape(delivery) || delivery.Tip != tip ||
-		!bytes.Equal(delivery.History.Blocks[len(delivery.History.Blocks)-1].Proposal.PublicKey, leader) ||
-		!admitTestStrictCertifiedDelivery(current, delivery) {
-		return fail
+	for _, source := range sources {
+		if ctx.Err() != nil {
+			return fail
+		}
+		reply := p.send(ctx, source, testStrictProcessRequest{ReadFinal: true, Tip: tip})
+		if reply.Status == "final-unavailable" || reply.Status == "transport-failed" {
+			continue
+		}
+		if reply.Status != "final-proof" || reply.Final == nil || len(reply.Record) != 0 || len(reply.Vote) != 0 {
+			return fail
+		}
+		delivery := *reply.Final
+		if !validTestStrictDeliveryShape(delivery) || delivery.Tip != tip ||
+			!bytes.Equal(delivery.History.Blocks[len(delivery.History.Blocks)-1].Proposal.PublicKey, leader) ||
+			!admitTestStrictCertifiedDelivery(current, delivery) {
+			return fail
+		}
+		// Once a write is attempted, never try another source.
+		return execute(delivery)
 	}
-	return execute(delivery)
+	return fail
 }
