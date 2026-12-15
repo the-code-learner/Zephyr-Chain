@@ -42,3 +42,21 @@ test('operator observation passes only exact bounded public data; no caller inpu
  assert.equal((await executeOperatorControl(env,event)).state,'WAN_OPERATOR_IDENTITY_DISABLED');
  assert.equal(calls,8);
 });
+
+test('management API literal empty params accepted; all nonempty or noncanonical strings refused',async()=>{
+ let calls=0;
+ const env={FLOOR_OPERATOR_INTERNAL:{fetch:async()=>{calls++;return new Response(null,{status:404});}},
+  ZEPHYR_OPERATOR_INSTANCE:event.instanceId,ZEPHYR_OPERATOR_MODE:'binding-probe-v1'};
+ for(const payload of ['{}',{},null,undefined]){
+  const r=await executeOperatorControl(env,{...event,payload});
+  assert.equal(r.state,'WAN_OPERATOR_BINDING_DENIAL_VERIFIED');
+ }
+ for(const payload of ['{ }','{}\\n','null','[]','{"mode":"observe"}','{"x":1}',[],1,true]){
+  const r=await executeOperatorControl(env,{...event,payload});
+  assert.deepEqual(r,{state:'WAN_CONTROL_REFUSED',reason:'PAYLOAD_FORBIDDEN',...flags});
+ }
+ assert.equal(calls,4);
+ assert.equal((await executeOperatorControl(env,{...event,instanceId:'other'})).reason,'INSTANCE_MISMATCH');
+ assert.equal((await executeOperatorControl(env,{...event,workflowName:'other'})).reason,'WORKFLOW_MISMATCH');
+ assert.equal((await executeOperatorControl(env,{...event,schedule:{}})).reason,'SCHEDULE_FORBIDDEN');
+});
