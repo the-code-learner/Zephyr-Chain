@@ -55,6 +55,11 @@ jobs:
               go list -mod=readonly -deps -json ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer | python3 ../../ci/v3-provider-independent-deps.py
               go build -mod=readonly ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer
               go test -mod=readonly -count=1 -timeout=5m ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer
-              test -z "$(find "$GOMODCACHE" -type f -print -quit)"
+              # Go can create local telemetry/cache metadata without
+              # downloading modules. Inspect the cache, then refuse any
+              # actual downloaded module archive, metadata or source.
+              find "$GOMODCACHE" -type f -printf "%P\n"
+              test -z "$(find "$GOMODCACHE" -type f \( -name "*.zip" -o -name "*.mod" -o -name "*.info" -o -name "*.ziphash" -o -name "*.go" \) -print -quit)"
+              test -z "$(find "$GOMODCACHE" -type d -name "*@*" -print -quit)"
               echo V3_PROVIDER_INDEPENDENT_OFFLINE_LAB_PASS
             '
