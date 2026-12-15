@@ -13,6 +13,8 @@ on:
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.test.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-deployment-permit-claims.sql'
       - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*-challenges.sql'
       - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.test.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-go-receipt-interop.test.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-attested-claim-source.mjs'
@@ -32,6 +34,8 @@ on:
       - 'v3/pq-go127/pqwire/gh_runner_conditional_phase.go'
       - 'ci/cloudflare/zephyr-v3-fly-controller.mjs'
       - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*.mjs'
+      - 'ci/cloudflare/zephyr-v3-h2-requester-enrollment*-challenges.sql'
       - 'ci/cloudflare/zephyr-v3-h2-deployment-permit-claims.sql'
       - 'ci/cloudflare/test_zephyr_v3_h2_permit_claims.py'
       - 'ci/cloudflare/zephyr-v3-h2-oidc-claim-source.test.mjs'
@@ -44,6 +48,11 @@ on:
       - '.github/workflows/v3-gh-fly-direct.yml'
   workflow_dispatch:
     inputs:
+      prove_b_requester_only:
+        description: 'Manual protected-main requester proof against disposable provider challenge; NEVER launch Fly'
+        required: true
+        default: false
+        type: boolean
       launch_fly:
         description: 'Explicitly permit ONE Zephyr-only Fly app/Machine with FREE shared IPv4 and two end-to-end TLS layers'
         required: true
@@ -82,7 +91,13 @@ jobs:
           REQUEST_FLY: ${{ inputs.launch_fly }}
           PREPARE_EXECUTED_H2: ${{ inputs.prepare_executed_h2_source_only }}
           CONDITIONAL_TWO_PHASE: ${{ inputs.conditional_two_phase }}
+          B_REQUESTER_ONLY: ${{ inputs.prove_b_requester_only }}
         run: |
+          if [ "$B_REQUESTER_ONLY" = true ] &&
+             { [ "$REQUEST_FLY" = true ] || [ "$PREPARE_EXECUTED_H2" = true ] || [ "$CONDITIONAL_TWO_PHASE" = true ]; }; then
+            echo 'NO-GO: requester-only proof cannot be combined with any other mode'
+            exit 1
+          fi
           if [ "$PREPARE_EXECUTED_H2" = true ] &&
              { [ "$REQUEST_FLY" = true ] || [ "$CONDITIONAL_TWO_PHASE" = true ]; }; then
             echo 'NO-GO: executed H1-H2 source-only six-VM stage cannot be combined with any Fly launch or previous conditional mode'
@@ -133,6 +148,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24.22.2'
+      - name: Disposable protected-main requester probe route tests (NO provider write)
+        run: node --test ci/cloudflare/zephyr-v3-h2-requester-enrollment-main-probe.test.mjs
       - name: Genuine Go FIPS204 H1-H2 signed attestation verified by native ML-DSA-65 Web Crypto, B OIDC and atomic D1 mock (NO Fly)
         env:
           ZEPHYR_V3_H2_GO_D1_RECEIPT_OUTPUT: ${{ runner.temp }}/zephyr-v3-h2-go-verified-public-receipt.json
@@ -165,9 +182,50 @@ jobs:
           grep -Fq "ports:[{port:443,handlers:['tls']}]" ci/cloudflare/zephyr-v3-fly-controller.mjs
           grep -q "type:'shared_v4'" ci/cloudflare/zephyr-v3-shared-fly-broker.mjs
 
+  protected-main-b-requester-probe:
+    name: Actual protected-main B requester OIDC and provider challenge (NO Fly)
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+        inputs.prove_b_requester_only == true && inputs.launch_fly == false &&
+        inputs.prepare_executed_h2_source_only == false && inputs.conditional_two_phase == false &&
+        needs['security-preflight'].result == 'success' }}
+    needs: security-preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: v3/pq-go127/go.mod
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.2'
+      - name: Build exact protected-main Go requester
+        working-directory: v3/pq-go127
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          go build -o "$RUNNER_TEMP/zephyr-v3-h2-main-requester-probe" ./cmd/zephyr-v3-gh-fly-direct
+      - name: Verify native Go possession and provider-owned one-use challenge
+        env:
+          ZEPHYR_V3_B_PROBE_ONLY: ${{ inputs.prove_b_requester_only }}
+          ZEPHYR_V3_REQUEST_FLY: ${{ inputs.launch_fly }}
+          ZEPHYR_V3_PREPARE_H2: ${{ inputs.prepare_executed_h2_source_only }}
+          ZEPHYR_V3_CONDITIONAL: ${{ inputs.conditional_two_phase }}
+        run: node ci/cloudflare/zephyr-v3-h2-requester-enrollment-main-probe.mjs
+      - name: Always scrub runner-only key
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/zephyr-v3-gh-fly-direct-mldsa.key" "$RUNNER_TEMP/zephyr-v3-h2-main-requester-probe"
+
   original-gh-prevote-signers:
     name: Original GH-hosted Linux VM ${{ matrix.slot }} emits a real ML-DSA PREVOTE
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.conditional_two_phase != true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.prove_b_requester_only != true && inputs.conditional_two_phase != true
     needs: security-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -217,7 +275,7 @@ jobs:
 
   original-gh-polka-coordinator:
     name: Fifth GH VM verifies original four signed boot IDs and builds 3/4 ZPC3 QC
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.conditional_two_phase != true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.prove_b_requester_only != true && inputs.conditional_two_phase != true
     needs: [security-preflight, original-gh-prevote-signers]
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -259,7 +317,7 @@ jobs:
 
   conditional-original-validators:
     name: Original GitHub VM ${{ matrix.slot }} PREVOTE then conditional PRECOMMIT
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.conditional_two_phase == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.prove_b_requester_only != true && inputs.conditional_two_phase == true
     needs: security-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -362,7 +420,7 @@ jobs:
 
   conditional-polka-coordinator:
     name: Fifth GH VM waits for 4 source-bound PREVOTEs and publishes genuine 3-of-4 ZPC3
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.conditional_two_phase == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.prove_b_requester_only != true && inputs.conditional_two_phase == true
     needs: security-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -434,7 +492,7 @@ jobs:
 
   conditional-sixth-verifier:
     name: Sixth GH VM checks authentic original-key conditional PRECOMMIT and 3-of-4 QC
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.conditional_two_phase == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.launch_fly == true && inputs.prepare_executed_h2_source_only != true && inputs.prove_b_requester_only != true && inputs.conditional_two_phase == true
     needs: [conditional-original-validators, conditional-polka-coordinator]
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -508,7 +566,7 @@ jobs:
     if: >-
       ${{ github.event_name == 'workflow_dispatch' &&
         github.ref == 'refs/heads/main' &&
-        inputs.prepare_executed_h2_source_only == true &&
+        inputs.prepare_executed_h2_source_only == true && inputs.prove_b_requester_only != true &&
         inputs.launch_fly != true && inputs.conditional_two_phase != true &&
         needs['security-preflight'].result == 'success' }}
     needs: security-preflight
@@ -522,7 +580,7 @@ jobs:
     if: >-
       ${{ always() && github.event_name == 'workflow_dispatch' &&
         github.ref == 'refs/heads/main' &&
-        inputs.prepare_executed_h2_source_only == true &&
+        inputs.prepare_executed_h2_source_only == true && inputs.prove_b_requester_only != true &&
         inputs.launch_fly != true &&
         needs['security-preflight'].result == 'success' &&
         needs['original-executed-h2-source-six-vms'].result == 'success' }}
@@ -608,7 +666,7 @@ jobs:
     if: >-
       ${{ always() && github.event_name == 'workflow_dispatch' &&
         github.ref == 'refs/heads/main' && inputs.launch_fly == true &&
-        inputs.prepare_executed_h2_source_only != true &&
+        inputs.prepare_executed_h2_source_only != true && inputs.prove_b_requester_only != true &&
         needs['security-preflight'].result == 'success' &&
         ((inputs.conditional_two_phase == true &&
           needs['conditional-original-validators'].result == 'success' &&
