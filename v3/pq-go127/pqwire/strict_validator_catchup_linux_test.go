@@ -50,8 +50,22 @@ func TestV3PristineOrdinaryCatchupSameIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		block, tip, nextAccounts, nextRoot := testMakeExecutedBlock(t, parent, f.rosterA, f.validatorA, accounts, []ExperimentalTransfer{tx}, nil)
+		// The disconnected fourth identity does not propose either.
+		round := uint64(2)
+		for ; round < 256; round++ {
+			pk, err := ExperimentalScheduledProposer(g.network, 0, height, round, parent.ActiveRosterRoot, f.rosterA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(pk, f.validatorA[3].PublicKey().Bytes()) {
+				break
+			}
+		}
+		if round == 256 {
+			t.Fatal("no surviving scheduled proposer")
+		}
 		candidate = ExperimentalUncommittedV3Proposal{Header: block.Signed.Header, Transfers: block.Transfers,
-			Proposal: testSignScheduledV3Proposal(t, block.Signed.Header, f.rosterA, f.validatorA, 2)}
+			Proposal: testSignScheduledV3Proposal(t, block.Signed.Header, f.rosterA, f.validatorA, round)}
 		if height == 3 {
 			break
 		}
@@ -70,7 +84,7 @@ func TestV3PristineOrdinaryCatchupSameIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			q, err := BuildExperimentalPhaseCertificate(p, g.network, 0, height, 2, target, candidate.Header.RosterRoot, f.rosterA, votes)
+			q, err := BuildExperimentalPhaseCertificate(p, g.network, 0, height, round, target, candidate.Header.RosterRoot, f.rosterA, votes)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -121,6 +135,31 @@ func TestV3PristineOrdinaryCatchupSameIdentity(t *testing.T) {
 	wrongRoot[0] ^= 1
 	if _, err := v.CatchUpOrdinary(ctx, first, tips[0], wrongRoot); err == nil {
 		t.Fatal("corrupt root accepted")
+	}
+	// Deliberately manufacture contradictory PUBLIC evidence in this
+	// disposable fixture using the observer key outside the strict
+	// runtime. A valid QC is not sufficient to reconcile a pristine
+	// journal when it actually contains the missing identity.
+	inconsistent := first
+	inconsistent.Blocks = cloneV3OnlyProposed(first.Blocks)
+	block := &inconsistent.Blocks[0]
+	qc := block.Executed.Phases.PrevoteQC
+	var contradictory []Evidence
+	for _, i := range []int{0, 1, 3} {
+		e, err := SignExperimental(f.validatorA[i], PurposePrevote, qc.Network, qc.Epoch, qc.Height, qc.Round, qc.Target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		contradictory = append(contradictory, e)
+	}
+	block.Executed.Phases.PrevoteQC, err = BuildExperimentalPhaseCertificate(PurposePrevote, qc.Network, qc.Epoch, qc.Height, qc.Round, qc.Target, qc.RosterRoot, f.rosterA, contradictory)
+	if err != nil || VerifyPinnedExperimentalV3OnlyChain(g.cert, g.pin, g.council, f.rosterA, f.accounts, inconsistent.Blocks, tips[0], roots[0]) != nil {
+		t.Fatal("contradictory fixture must be cryptographically valid", err)
+	}
+	v = reopen(initial)
+	if _, err := v.CatchUpOrdinary(ctx, inconsistent, tips[0], roots[0]); err == nil ||
+		verifyAnchoredFloor(ctx, stores[3], initial) != nil {
+		t.Fatal("pristine journal contradicted by own public vote accepted")
 	}
 	v = reopen(initial)
 	one, err := v.CatchUpOrdinary(ctx, first, tips[0], roots[0])

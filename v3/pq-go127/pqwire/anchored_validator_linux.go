@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync/atomic"
 	"syscall"
 )
@@ -516,11 +517,30 @@ func (v *ExperimentalAnchoredValidator) advance(ctx context.Context, h Experimen
 		}
 		a := ExperimentalLocalValidatorProposalAnchor{JournalDigest: j.Digest, GenesisPin: r.GenesisPin, Parent: r.Parent, ParentStateRoot: r.ParentRoot}
 		c := ExperimentalUncommittedV3Proposal{Header: last.Executed.Header, Transfers: last.Executed.Transfers, Proposal: last.Proposal}
-		target, _, err := verifyLocalValidatorProposalWithActivation(j, a, h.Genesis, h.Council, h.Validators, h.Accounts, h.Blocks[:len(h.Blocks)-1], c, pending)
+		target, roster, err := verifyLocalValidatorProposalWithActivation(j, a, h.Genesis, h.Council, h.Validators, h.Accounts, h.Blocks[:len(h.Blocks)-1], c, pending)
 		if err != nil || target != tip.BlockHash || VerifyPinnedExperimentalV3OnlyChain(
 			h.Genesis, r.GenesisPin, h.Council, h.Validators, h.Accounts, h.Blocks, tip, root,
 		) != nil {
 			return ErrExperimentalFencing
+		}
+		if catchup {
+			// A genuine signature by this supposedly pristine key is
+			// positive evidence of inconsistent custody. Refuse even
+			// when the rest of the certificate is fully valid.
+			if bytes.Equal(last.Proposal.PublicKey, j.ValidatorPublicKey) {
+				return ErrExperimentalFencing
+			}
+			ordered := append([]Validator(nil), roster...)
+			sort.Slice(ordered, func(i, k int) bool {
+				return bytes.Compare(ordered[i].PublicKey, ordered[k].PublicKey) < 0
+			})
+			for _, qc := range []ExperimentalPhaseCertificate{last.Executed.Phases.PrevoteQC, last.Executed.Phases.PrecommitQC} {
+				for _, signer := range qc.Signers {
+					if int(signer.Index) >= len(ordered) || bytes.Equal(ordered[signer.Index].PublicKey, j.ValidatorPublicKey) {
+						return ErrExperimentalFencing
+					}
+				}
+			}
 		}
 		state, err := NewExperimentalConservativeLock(s.Network, s.Epoch, s.Height+1)
 		if err != nil {
