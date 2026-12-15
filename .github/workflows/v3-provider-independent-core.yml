@@ -52,9 +52,9 @@ jobs:
             ZEPHYR_REPO="$GITHUB_WORKSPACE" bash --noprofile --norc -euo pipefail -c '
               cd "$ZEPHYR_REPO/v3/pq-go127"
               python3 ../../ci/v3-provider-independent-deps.py --selftest
-              go list -mod=readonly -deps -json ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer ./cmd/zephyr-v3-floor-research ./cmd/zephyr-v3-validator-research | python3 ../../ci/v3-provider-independent-deps.py
-              go build -mod=readonly ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer ./cmd/zephyr-v3-floor-research ./cmd/zephyr-v3-validator-research
-              go test -mod=readonly -count=1 -timeout=5m ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer ./cmd/zephyr-v3-floor-research ./cmd/zephyr-v3-validator-research
+              go list -mod=readonly -deps -json ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer ./cmd/zephyr-v3-floor-research ./cmd/zephyr-v3-validator-research ./cmd/zephyr-v3-enroll-research | python3 ../../ci/v3-provider-independent-deps.py
+              go build -mod=readonly ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer ./cmd/zephyr-v3-floor-research ./cmd/zephyr-v3-validator-research ./cmd/zephyr-v3-enroll-research
+              go test -mod=readonly -count=1 -timeout=5m ./pqwire ./cmd/zephyr-v3-verify ./cmd/zephyr-v3-peer-lab ./cmd/zephyr-v3-lab-signer ./cmd/zephyr-v3-floor-research ./cmd/zephyr-v3-validator-research ./cmd/zephyr-v3-enroll-research
               python3 ../../ci/v3-provider-independent-deps.py --cache "$GOMODCACHE"
               echo V3_PROVIDER_INDEPENDENT_OFFLINE_LAB_PASS
             '
