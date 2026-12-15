@@ -43,6 +43,20 @@ func verifyLocalValidatorProposal(
 	history []ExperimentalV3OnlyProposedBlock,
 	candidate ExperimentalUncommittedV3Proposal,
 ) ([32]byte, []Validator, error) {
+	return verifyLocalValidatorProposalWithActivation(current, anchor, genesis, council, genesisValidators, genesisAccounts, history, candidate, false)
+}
+
+func verifyLocalValidatorProposalWithActivation(
+	current ExperimentalSigningJournalEntry,
+	anchor ExperimentalLocalValidatorProposalAnchor,
+	genesis ExperimentalGenesisCertificate,
+	council [][]byte,
+	genesisValidators []Validator,
+	genesisAccounts []ExperimentalAccount,
+	history []ExperimentalV3OnlyProposedBlock,
+	candidate ExperimentalUncommittedV3Proposal,
+	pending bool,
+) ([32]byte, []Validator, error) {
 	fail := func() ([32]byte, []Validator, error) {
 		return [32]byte{}, nil, ErrExperimentalFencing
 	}
@@ -69,6 +83,11 @@ func verifyLocalValidatorProposal(
 		}
 		total += len(b.Executed.Transfers)
 	}
+	if pending {
+		if _, err := VerifyPinnedExperimentalPendingRosterActivation(genesis, pin, council, genesisValidators, genesisAccounts, history, parent, anchor.ParentStateRoot); err != nil {
+			return fail()
+		}
+	}
 	roster := genesisValidators
 	accounts := genesisAccounts
 	if len(history) == 0 {
@@ -78,9 +97,9 @@ func verifyLocalValidatorProposal(
 		}
 	} else {
 		var err error
-		accounts, err = verifiedExperimentalV3OnlyAccounts(
+		accounts, err = verifiedExperimentalV3OnlyAccountsWithTerminalMode(
 			genesis, pin, council, genesisValidators, genesisAccounts,
-			history, parent, anchor.ParentStateRoot,
+			history, parent, anchor.ParentStateRoot, pending,
 		)
 		if err != nil {
 			return fail()
