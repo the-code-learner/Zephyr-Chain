@@ -1108,3 +1108,68 @@ export function createResearchOnlyPrivateWanFloorCleanup({
     }catch{return claimed?pending():refused();}
   };
 }
+
+// Operator-only recovery of an EXPIRED, independently pinned original run.
+// No original JWT or caller-selected target is accepted here. The separate
+// operator service binding must never be granted to the GH-facing controller.
+// Provider reads only: no POST app/Machine, peer mutation or DELETE. An
+// uncertain create may complete late, so absence never releases that fence.
+export function createResearchOnlyPrivateWanFloorOperatorRecovery({
+  db,token,independentlyPinnedContext,fetcher=fetch,clock=Date.now
+}={}){
+  if(typeof db?.prepare!=='function'||typeof token!=='string'||
+     !token.startsWith('FlyV1 fm2_')||token.length<30||token.length>2048||
+     typeof fetcher!=='function'||typeof clock!=='function')
+    throw Error('WAN_OPERATOR_CONFIGURATION_REQUIRED');
+  const plan=exactPrivate6PNPlan(independentlyPinnedContext);
+  if(plan.sourceSHA==='0'.repeat(40))throw Error('WAN_OPERATOR_CONFIGURATION_REQUIRED');
+  const scope=Object.freeze({app:plan.appName,network:plan.network,peer:plan.peerName});
+  const identity=Object.freeze([plan.runID+'-'+plan.runAttempt+'-'+plan.nonce.slice(0,16),
+    plan.sourceSHA,plan.runID,plan.runAttempt,plan.nonce,scope.app]);
+  const where=" WHERE id=? AND source_sha=? AND run_id=? AND attempt=? AND nonce=? AND app_name=? AND lab_role='wan-floor'";
+  const noPeer=" AND NOT EXISTS (SELECT 1 FROM zephyr_v3_fly_wg_peer_leases l WHERE l.app_job_id=zephyr_v3_fly_jobs.id AND l.state!='REVOKED')";
+  const client="(SELECT client_pubkey FROM zephyr_v3_fly_wg_peer_leases l WHERE l.app_job_id=zephyr_v3_fly_jobs.id)";
+  const confirmed=" AND create_app_http=201 AND create_machine_http IN (200,201)";
+  return async function recover(...args){
+    const refused=()=>peerResult('WAN_OPERATOR_REFUSED');
+    const unresolved=()=>peerResult('WAN_OPERATOR_UNVERIFIED');
+    try{
+      if(args.length!==0)return refused();
+      const start=clock();
+      if(!Number.isSafeInteger(start)||start<=0)return refused();
+      const read=()=>db.prepare("SELECT lab_role,state,machine_id,"+client+" AS client_pubkey FROM zephyr_v3_fly_jobs"+where+
+        " AND deadline_ms<=? AND (state IN ('CREATING_APP','CREATE_APP_UNCERTAIN','APP_CREATED','RUNNING') OR (state='CLEANUP_PENDING'"+confirmed+"))"+noPeer)
+        .bind(...identity,start).first();
+      const job=await read();
+      if(job?.lab_role!=='wan-floor'||!(job.machine_id===null||MID.test(job.machine_id||''))||
+         !(job.client_pubkey===null||canonicalOriginalGHWireGuardPublicKey(job.client_pubkey))||
+         (job.state==='CLEANUP_PENDING'&&!MID.test(job.machine_id||'')))return refused();
+      const org=await queryFly6PNOrgReadOnly(token,fetcher);
+      if(org.status!==200)return unresolved();
+      const exact=await wanRest(token,fetcher,'GET','/'+scope.app,null);
+      const absent=exact.status===404;
+      if(!absent&&(exact.status!==200||exact.packet?.name!==scope.app))return unresolved();
+      const app=await queryFly6PNAppInventoryReadOnly(token,fetcher,scope,absent?'before-create':'after-create');
+      if(app.status!==200)return unresolved();
+      const target=job.client_pubkey===null?null:{phase:'after-remove',clientKey:job.client_pubkey};
+      const peers=await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope,org.private_fly_graphql_org_id,target);
+      if(peers.status!==200)return unresolved();
+      // A stale/concurrent SQL observation cannot authorize a transition.
+      const current=await read(),end=clock();
+      if(!current||current.lab_role!==job.lab_role||current.state!==job.state||
+         current.machine_id!==job.machine_id||current.client_pubkey!==job.client_pubkey||
+         !Number.isSafeInteger(end)||end<start)return unresolved();
+      if(!absent)return peerResult('WAN_OPERATOR_APP_PRESENT_UNRESOLVED');
+      if(job.state!=='CLEANUP_PENDING')return peerResult('WAN_OPERATOR_ABSENCE_UNRESOLVED');
+      // Only a positively confirmed original launch with a PRE-EXISTING
+      // cleanup fence can release the active-job index. No new mutation
+      // claim, no adoption, no release of ambiguous creation or RUNNING.
+      const result=await db.prepare("UPDATE zephyr_v3_fly_jobs SET state='CLEANED',cleanup_http=404,checked_ms=?"+where+confirmed+
+        " AND state='CLEANUP_PENDING' AND deadline_ms<=? AND machine_id=? AND "+client+" IS ?"+
+        " AND (checked_ms IS NULL OR checked_ms<=?)"+noPeer)
+        .bind(end,...identity,start,job.machine_id,job.client_pubkey,end).run();
+      if(result?.success!==true||result?.meta?.changes!==1)return unresolved();
+      return peerResult('WAN_OPERATOR_CLEANED_CONFIRMED',{appDeletedVerified:true,exactPeerAbsent:true,reconciledReadOnly:true});
+    }catch{return unresolved();}
+  };
+}
