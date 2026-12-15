@@ -14,6 +14,7 @@ function hash(x){return typeof x==='string'&&HEX.test(x)&&x!=='0'.repeat(64);}
 export function createResearchOnlyH2AttestedClaimGate({
   db,independentlyPinnedSource,independentlyPinnedDeploymentRequesterSHA256,
   independentlyPinnedVerifierSHA256,oidcFetcher=fetch, independentlyEnrolledDeploymentScope,
+  independentlyEnrolledChallenge,
   trustedClockUnix=()=>Math.floor(Date.now()/1000)
 }={}){
   const pin=independentlyPinnedVerifierSHA256;
@@ -24,7 +25,7 @@ export function createResearchOnlyH2AttestedClaimGate({
     throw Error('ZEPHYR_V3_H2_NO_INDEPENDENT_ATTESTATION_VERIFIER');
   return createResearchOnlyH2ClaimGate({
     db,independentlyPinnedSource,independentlyPinnedDeploymentRequesterSHA256,
-    oidcFetcher,trustedClockUnix,independentlyEnrolledDeploymentScope,
+    oidcFetcher,trustedClockUnix,independentlyEnrolledDeploymentScope,independentlyEnrolledChallenge,
     verifyGoFIPS204:async ({
       source,identity,independentlyPinnedDeploymentRequesterSHA256:deploymentPin,
       publicEvidence,nowUnix
@@ -33,10 +34,12 @@ export function createResearchOnlyH2AttestedClaimGate({
 }
 
 // Explicitly enrolled native gate. Provider configuration must supply the
-// exact independently reviewed B scope and B key fingerprint. The candidate
+// exact independently reviewed B scope, challenge and B key fingerprint. A
+// fresh permit-specific native B proof is required by the underlying gate.
+// The candidate
 // table alone cannot supply either. No HTTP route or Fly authorization.
 export function createResearchOnlyH2EnrolledAttestedClaimGate(options={}){
-  if(!options.independentlyEnrolledDeploymentScope)
+  if(!options.independentlyEnrolledDeploymentScope||!hash(options.independentlyEnrolledChallenge))
     throw Error('ZEPHYR_V3_H2_NO_INDEPENDENT_ENROLLED_SCOPE');
   return createResearchOnlyH2AttestedClaimGate(options);
 }

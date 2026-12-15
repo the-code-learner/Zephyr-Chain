@@ -5,6 +5,7 @@
 // provider-side Go1.27 FIPS204 verifier (not an untrusted callback or
 // requester-supplied "verified" field) and antirollback policy are deployed.
 import {authenticate} from './zephyr-v3-fly-controller.mjs';
+import {verifyBRequesterPermitPossession} from './zephyr-v3-h2-requester-enrollment.mjs';
 
 const SHA=/^[0-9a-f]{40}$/;
 const HEX=/^[0-9a-f]{64}$/;
@@ -32,10 +33,10 @@ const ENROLLED_INSERT='INSERT INTO zephyr_v3_h2_deployment_permit_claims ('+
   ' AND unixepoch()<CAST(? AS INTEGER) AND unixepoch()<CAST(? AS INTEGER)'+
   ' AND EXISTS (SELECT 1 FROM zephyr_v3_b_challenges AS b'+
   ' JOIN zephyr_v3_b_challenge_consumptions AS c ON c.challenge=b.challenge'+
-  ' WHERE b.sha=? AND b.run=? AND b.attempt=? AND c.requester_sha256=?'+
+  ' WHERE b.sha=? AND b.run=? AND b.attempt=? AND c.requester_sha256=? AND b.challenge=?'+
   ' AND c.consumed_unix>=b.issued_unix AND c.consumed_unix<b.expires_unix'+
   ' AND c.consumed_unix<c.oidc_expires_unix AND c.consumed_unix<=unixepoch()'+
-  ' AND c.consumed_unix>=unixepoch()-1200) ON CONFLICT DO NOTHING';
+  ' AND c.consumed_unix>=unixepoch()-1200 AND c.consumed_unix<=CAST(? AS INTEGER)+30) ON CONFLICT DO NOTHING';
 const RECEIPT_KEYS=[
   'deploymentRequesterSHA256','deploymentRun','deploymentAttempt',
   'deploymentSHA','operatorAuthoritySHA256','permitSHA256',
@@ -112,6 +113,7 @@ function values(receipt,source,identity,nowUnix){
 export function createResearchOnlyH2ClaimGate({
   db, independentlyPinnedSource, independentlyPinnedDeploymentRequesterSHA256,
   verifyGoFIPS204, oidcFetcher=fetch, independentlyEnrolledDeploymentScope,
+  independentlyEnrolledChallenge,
   trustedClockUnix=()=>Math.floor(Date.now()/1000)
 }={}){
   if(typeof verifyGoFIPS204!=='function'||typeof oidcFetcher!=='function'||
@@ -134,10 +136,14 @@ export function createResearchOnlyH2ClaimGate({
   const enrolled=independentlyEnrolledDeploymentScope;
   if(enrolled!==undefined&&(!plain(enrolled)||
     Object.keys(enrolled).sort().join(',')!=='attempt,run,sha'||
+    !validHash(independentlyEnrolledChallenge)||
     enrolled.sha!==source.sourceSHA||!validRun(enrolled.run)||
     !validRun(enrolled.attempt)||enrolled.run===source.sourceRun))
     throw Error('ZEPHYR_V3_H2_NO_INDEPENDENT_ENROLLED_SCOPE');
+  if(enrolled===undefined&&independentlyEnrolledChallenge!==undefined)
+    throw Error('ZEPHYR_V3_H2_NO_INDEPENDENT_ENROLLED_SCOPE');
   const scope=enrolled===undefined?null:Object.freeze({...enrolled});
+  const challenge=independentlyEnrolledChallenge;
   return async function claimOnce(input={}){
     // Always return a NON-AUTHORIZING receipt. No caller can interpret
     // "CLAIM_RECORDED" as a Fly execution or mainnet GO authorization.
@@ -146,14 +152,37 @@ export function createResearchOnlyH2ClaimGate({
     // Reject even an otherwise valid request containing a supplied clock.
     // All clock control stays with the trusted administrative gate owner.
     if(!plain(input)||Object.keys(input).sort().join(',')!==
-        'authorization,publicEvidence'||
+        (scope?'authorization,proof,publicEvidence':'authorization,publicEvidence')||
       typeof input.authorization!=='string'||input.authorization.length>14032)
       return refuse('ZEPHYR_V3_H2_NO_GO_BAD_ADMIN_INPUT');
     const {authorization,publicEvidence}=input;
     const receivedUnix=readTrustedUnix(trustedClockUnix);
     if(receivedUnix===null)
       return refuse('ZEPHYR_V3_H2_NO_GO_TRUSTED_CLOCK_UNCERTAIN');
-    const identity=await authenticate(authorization,oidcFetcher,receivedUnix);
+    let identity;
+    if(scope){
+      // The exact permit hash is signed by B and independently verified
+      // against the Go attestation below. A legacy Fly bearer or prior
+      // enrollment proof is not an admission credential.
+      const permit=publicEvidence?.receipt?.permitSHA256;
+      if(!validHash(permit))return refuse('ZEPHYR_V3_H2_NO_GO_B_PERMIT_POSSESSION');
+      let last=receivedUnix;
+      const clock=()=>{
+        const n=readTrustedUnix(trustedClockUnix);
+        if(n===null||n<last||n-receivedUnix>MAX_ADMISSION_SECONDS)
+          throw Error('uncertain provider clock');
+        last=n;return n;
+      };
+      const proved=await verifyBRequesterPermitPossession({authorization,proof:input.proof},{
+        ...scope,challenge,requesterSHA256:deploymentRequesterPin,permitSHA256:permit
+      },{fetcher:oidcFetcher,clock});
+      if(!proved||proved.labOnly!==false)
+        return refuse('ZEPHYR_V3_H2_NO_GO_B_PERMIT_POSSESSION');
+      identity=Object.freeze({...proved,direct:true,networkReadOnly:false});
+    }else{
+      // Historical standalone research-only gate, never enrolled.
+      identity=await authenticate(authorization,oidcFetcher,receivedUnix);
+    }
     if(!identity||identity.direct!==true||identity.networkReadOnly===true||
       identity.sha!==source.sourceSHA||identity.run===source.sourceRun||
       (scope&&(identity.sha!==scope.sha||identity.run!==scope.run||identity.attempt!==scope.attempt)))
@@ -183,13 +212,13 @@ export function createResearchOnlyH2ClaimGate({
       identity.expiresAtUnix<=beforeClaimUnix)
       return refuse('ZEPHYR_V3_H2_NO_GO_STALE_GITHUB_B_OIDC');
     if(!verifiedReceiptMatchesOIDC(receipt,source,deploymentRequesterPin,
-      identity,beforeClaimUnix))
+      identity,beforeClaimUnix)||(scope&&receipt.permitSHA256!==identity.permitSHA256))
       return refuse('ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
     try{
       const row=values(receipt,source,identity,beforeClaimUnix);
       const args=scope?[...row.slice(0,-1),beforeClaimUnix,
         receivedUnix+MAX_ADMISSION_SECONDS,identity.expiresAtUnix,receipt.validUntilUnix,
-        scope.sha,scope.run,scope.attempt,deploymentRequesterPin]:row;
+        scope.sha,scope.run,scope.attempt,deploymentRequesterPin,challenge,identity.issuedAtUnix]:row;
       const result=await db.prepare(scope?ENROLLED_INSERT:INSERT).bind(...args).run();
       // No successful acknowledgement on failed/ambiguous writes, even
       // when a numeric changes field claims a winner. Never retry a write.

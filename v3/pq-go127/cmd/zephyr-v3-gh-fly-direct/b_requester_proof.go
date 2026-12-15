@@ -16,6 +16,7 @@ import (
 )
 
 const bRequesterProofProtocol = "zephyr/v3/h2/b-requester-proof/1"
+const bRequesterPermitProofProtocol = "zephyr/v3/h2/b-requester-permit-proof/1"
 const bRequesterLabWorkflow = "the-code-learner/Zephyr-Chain/.github/workflows/v3-h2-requester-enrollment.yml@"
 const bRequesterMainWorkflow = "the-code-learner/Zephyr-Chain/.github/workflows/v3-gh-fly-direct.yml@refs/heads/main"
 
@@ -28,6 +29,7 @@ type bRequesterProof struct {
 	Run          string `json:"run"`
 	Attempt      string `json:"attempt"`
 	Challenge    string `json:"challenge"`
+	PermitSHA256 string `json:"permitSHA256,omitempty"`
 	PublicKeyB64 string `json:"publicKeyB64"`
 	SignatureB64 string `json:"signatureB64"`
 }
@@ -52,6 +54,17 @@ func originalBRequesterLabRunner(s scope) bool {
 }
 
 func makeBRequesterProof(s scope, challenge, expectedPin, tokenDigest string, key *mldsa.PrivateKey) (bRequesterProof, error) {
+	return makeBRequesterBoundProof(s, challenge, expectedPin, tokenDigest, "", key)
+}
+
+func makeBRequesterPermitProof(s scope, challenge, expectedPin, tokenDigest, permit string, key *mldsa.PrivateKey) (bRequesterProof, error) {
+	if !validBRequesterDigest(permit) {
+		return bRequesterProof{}, rejected
+	}
+	return makeBRequesterBoundProof(s, challenge, expectedPin, tokenDigest, permit, key)
+}
+
+func makeBRequesterBoundProof(s scope, challenge, expectedPin, tokenDigest, permit string, key *mldsa.PrivateKey) (bRequesterProof, error) {
 	if !s.ok() || key == nil || !validBRequesterDigest(challenge) ||
 		!validBRequesterDigest(expectedPin) || !validBRequesterDigest(tokenDigest) {
 		return bRequesterProof{}, rejected
@@ -63,9 +76,14 @@ func makeBRequesterProof(s scope, challenge, expectedPin, tokenDigest string, ke
 	}
 	// Exact same fixed-order JSON array as the JS verifier. All fields are
 	// canonical ASCII hex or decimal values. No arbitrary message signing.
-	msg, err := json.Marshal([]string{
-		bRequesterProofProtocol, s.SHA, s.Run, s.Attempt, challenge, expectedPin, tokenDigest,
-	})
+	protocol := bRequesterProofProtocol
+	fields := []string{protocol, s.SHA, s.Run, s.Attempt, challenge, expectedPin}
+	if permit != "" {
+		protocol = bRequesterPermitProofProtocol
+		fields[0] = protocol
+		fields = append(fields, permit)
+	}
+	msg, err := json.Marshal(append(fields, tokenDigest))
 	if err != nil {
 		return bRequesterProof{}, rejected
 	}
@@ -74,11 +92,12 @@ func makeBRequesterProof(s scope, challenge, expectedPin, tokenDigest string, ke
 		return bRequesterProof{}, rejected
 	}
 	return bRequesterProof{
-		Protocol:     bRequesterProofProtocol,
+		Protocol:     protocol,
 		SHA:          s.SHA,
 		Run:          s.Run,
 		Attempt:      s.Attempt,
 		Challenge:    challenge,
+		PermitSHA256: permit,
 		PublicKeyB64: base64.StdEncoding.EncodeToString(pub),
 		SignatureB64: base64.StdEncoding.EncodeToString(sig),
 	}, nil
