@@ -707,6 +707,13 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
       'body,cert_b64,key_b64,method,mode,nonce,path,runAttempt,runID,sourceSHA':
       'body,method,nonce,path,runAttempt,runID,sourceSHA')||
      !allowedCommand(body,c))return reply(403,'ZEPHYR_V3_BROKER_FLY_CALL_DENIED');
+  // Once the dedicated administrative database is bound, the legacy
+  // execute surface must prove exact immutable LEGACY job ownership.
+  // Never authorize an absent row or WAN-role parent by name alone.
+  // Enabling WAN RPC without the database also fails closed.
+  if((env.FLY_V3_DB!==undefined||env.ZEPHYR_V3_FLOOR_PEER_RPC_ENABLED!==undefined)&&
+     !await legacyJobAllowsCommand(env.FLY_V3_DB,c,body))
+    return reply(403,'ZEPHYR_V3_BROKER_LEGACY_JOB_ROLE_REFUSED');
   const result=await fly(env.FLY_READONLY_TOKEN,fetcher,body.method,body.path,body.body);
   if(!Number.isInteger(result.status)||result.status<200||result.status>599){
     const ipDiagnostic=c.direct===true&&body.method==='POST'&&
@@ -887,4 +894,18 @@ export function createResearchOnlyPrivateFloorPeerOrchestration({
       return result;
     }catch{return denied();}
   };
+}
+
+async function legacyJobAllowsCommand(db,c,body){
+  try{
+    if(typeof db?.prepare!=='function')return false;
+    const id=c.run+'-'+c.attempt+'-'+body.nonce.slice(0,16);
+    const row=await db.prepare("SELECT lab_role,state FROM zephyr_v3_fly_jobs WHERE id=? AND source_sha=? AND run_id=? AND attempt=? AND nonce=? AND app_name=?")
+      .bind(id,c.sha,c.run,c.attempt,body.nonce,appName(c,body.nonce)).first();
+    if(row?.lab_role!=='legacy-source')return false;
+    if(body.method==='GET')return ['APP_CREATED','RUNNING','CLEANUP_PENDING','CLEANED'].includes(row.state);
+    if(body.method==='DELETE')return row.state==='CLEANUP_PENDING';
+    if(body.method==='POST'&&body.path==='')return row.state==='CREATING_APP';
+    return body.method==='POST'&&row.state==='APP_CREATED';
+  }catch{return false;}
 }

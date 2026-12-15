@@ -6,6 +6,7 @@ on:
       - 'ci/cloudflare/zephyr-v3-fly-d1.sql'
       - 'ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql'
       - 'ci/cloudflare/zephyr-v3-fly-wg-lease-adapter*'
+      - 'ci/cloudflare/zephyr-v3-fly-wan-role-d1.sql'
       - 'ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
@@ -16,6 +17,7 @@ on:
     paths:
       - 'ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql'
       - 'ci/cloudflare/zephyr-v3-fly-wg-lease-adapter*'
+      - 'ci/cloudflare/zephyr-v3-fly-wan-role-d1.sql'
       - 'ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'

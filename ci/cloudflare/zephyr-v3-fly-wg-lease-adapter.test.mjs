@@ -16,7 +16,7 @@ p=json.load(sys.stdin)
 with sqlite3.connect(p['file'],timeout=5) as db:
  db.execute('PRAGMA foreign_keys=ON')
  if p.get('init'):
-  for f in ['zephyr-v3-fly-d1.sql','zephyr-v3-fly-wg-peer-lease-d1.sql']:
+  for f in ['zephyr-v3-fly-d1.sql','zephyr-v3-fly-wg-peer-lease-d1.sql','zephyr-v3-fly-wan-role-d1.sql']:
    db.executescript((pathlib.Path(p['here'])/f).read_text())
   result=None
  else:
@@ -24,7 +24,7 @@ with sqlite3.connect(p['file'],timeout=5) as db:
   result=c.fetchall() if p.get('read') else {'success':True,'meta':{'changes':c.rowcount}}
 print(json.dumps(result))
 `;
-function fixture(t){
+function fixture(t,role='wan-floor'){
  const dir=mkdtempSync(join(tmpdir(),'zephyr-lease-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const file=join(dir,'leases.sqlite');
@@ -35,7 +35,10 @@ function fixture(t){
  }
  call({init:true});
  let clock=1000100,lost=false;
- const db={prepare(sql){return {bind(...args){return {async run(){
+ const db={prepare(sql){return {bind(...args){return {async first(){
+  const rows=call({sql,args,read:true});
+  return rows.length?{lab_role:rows[0][0],state:rows[0][1]}:null;
+ },async run(){
   const result=call({sql,args});
   if(lost){lost=false;throw Error('lost acknowledgement');}
   return result;
@@ -45,8 +48,8 @@ function fixture(t){
  const i={...context,appName:plan.appName,network:plan.network,peerName:plan.peerName,clientPublicKey:Buffer.alloc(32,7).toString('base64')};
  const id='701-1-'+context.nonce.slice(0,16);
  const gateway=Buffer.alloc(32,9).toString('base64');
- call({sql:"INSERT INTO zephyr_v3_fly_jobs (id,source_sha,run_id,attempt,nonce,app_name,state,created_ms,deadline_ms) VALUES (?,?,?,?,?,?,'RUNNING',?,?)",
- args:[id,i.sourceSHA,i.runID,i.runAttempt,i.nonce,i.appName,1000000,1500000]});
+ call({sql:"INSERT INTO zephyr_v3_fly_jobs (id,source_sha,run_id,attempt,nonce,app_name,state,created_ms,deadline_ms,lab_role,create_app_http,create_machine_http,machine_id) VALUES (?,?,?,?,?,?,'RUNNING',?,?,?,201,201,'1234567890abcdef')",
+ args:[id,i.sourceSHA,i.runID,i.runAttempt,i.nonce,i.appName,1000000,1500000,role]});
  const opts={clock:()=>clock};
  return {i,id,gateway,db,opts,call,advance(n){clock=n;},lose(){lost=true;},
   reserve:()=>reserveOriginalRunPeerLease(db,i,opts),authority:()=>createOriginalRunPeerLeaseAuthority(db,i,opts),
@@ -218,4 +221,50 @@ test('private orchestration authenticates distinct signed WAN identity, uses rea
  const remove=await manage(auth(),{...body,operation:'remove'});
  assert.equal(remove.state,'PEER_REVOKED_CONFIRMED');assert.equal(removes,1);
  assert.deepEqual(f.state(),[['REVOKED',5]]);f.cleanup();
+});
+
+test('role is immutable; legacy parent cannot acquire a WAN peer lease',async t=>{
+ const f=fixture(t,'legacy-source');
+ assert.equal(await f.reserve(),false);
+ assert.throws(()=>f.call({sql:"UPDATE zephyr_v3_fly_jobs SET lab_role='wan-floor' WHERE id=?",args:[f.id]}));
+ const w=fixture(t);
+ assert.throws(()=>w.call({sql:"UPDATE zephyr_v3_fly_jobs SET lab_role='legacy-source' WHERE id=?",args:[w.id]}));
+ assert.throws(()=>w.call({sql:"DELETE FROM zephyr_v3_fly_jobs WHERE id=?",args:[w.id]}));
+ assert.equal(await w.reserve(),true);
+});
+test('signed legacy broker cannot delete WAN parent or bypass role fence with missing DB',async t=>{
+ if(!globalThis.crypto)globalThis.crypto=webcrypto;
+ const pair=generateKeyPairSync('rsa',{modulusLength:2048});
+ const jwk={...pair.publicKey.export({format:'jwk'}),kid:'legacy-test',use:'sig',alg:'RS256'};
+ const repo='the-code-learner/Zephyr-Chain';
+ for(const role of ['legacy-source','wan-floor']){
+  const f=fixture(t,role);
+  const claims={iss:'https://token.actions.githubusercontent.com',aud:'zephyr-v3-fly-source-smoke-v1',
+   repository:repo,repository_id:'1014484821',repository_owner_id:'142033899',repository_visibility:'public',
+   runner_environment:'github-hosted',workflow_ref:repo+'/.github/workflows/v3-fly-machine-source.yml@refs/heads/main',
+   ref:'refs/heads/main',event_name:'workflow_dispatch',sub:'repo:'+repo+':ref:refs/heads/main',
+   sha:f.i.sourceSHA,run_id:f.i.runID,run_attempt:f.i.runAttempt,iat:1000,nbf:999,exp:1400};
+  const b64=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
+  const payload=b64({alg:'RS256',kid:jwk.kid})+'.'+b64(claims);
+  const auth='Bearer '+payload+'.'+sign('RSA-SHA256',Buffer.from(payload),pair.privateKey).toString('base64url');
+  const request=()=>new Request('https://private.invalid/_zephyr/v3/fly/v1/execute',{
+   method:'POST',headers:{authorization:auth,'content-type':'application/json'},
+   body:JSON.stringify({sourceSHA:f.i.sourceSHA,runID:f.i.runID,runAttempt:f.i.runAttempt,nonce:f.i.nonce,
+     method:'DELETE',path:'/'+f.i.appName+'?force=true',body:null})});
+  let deletes=0;
+  const fetcher=async(url,opt)=>{
+   if(url==='https://token.actions.githubusercontent.com/.well-known/jwks')
+    return new Response(JSON.stringify({keys:[jwk]}),{status:200});
+   assert.equal(opt.method,'DELETE');deletes++;
+   return new Response('{}',{status:202});
+  };
+  const env={FLY_READONLY_TOKEN:'FlyV1 fm2_'+'a'.repeat(60),FLY_V3_DB:f.db,
+   ZEPHYR_V3_FLOOR_PEER_RPC_ENABLED:'reviewed-source-only-v1'};
+  const invoke=e=>handleZephyrV3FlyBroker(request(),e,{fetcher,now:f.opts.clock()});
+  assert.equal((await invoke(env)).status,403); // RUNNING, not cleanup.
+  assert.equal((await invoke({...env,FLY_V3_DB:undefined})).status,403);
+  f.call({sql:"UPDATE zephyr_v3_fly_jobs SET state='CLEANUP_PENDING' WHERE id=?",args:[f.id]});
+  assert.equal((await invoke(env)).status,role==='legacy-source'?200:403);
+  assert.equal(deletes,role==='legacy-source'?1:0);
+ }
 });
