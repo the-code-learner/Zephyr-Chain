@@ -1,7 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
-import {handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
+import {handleZephyrV3FlyBroker,executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove}
+  from './zephyr-v3-shared-fly-broker.mjs';
+import {exactPrivate6PNPlan,FIXED_6PN_PEER_MUTATION,FIXED_6PN_PEER_REMOVE_MUTATION}
+  from './zephyr-v3-fly-6pn-private-contract.mjs';
 import {appName,machinePayload,exactRunPrivateNetwork} from './zephyr-v3-fly-controller.mjs';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const pair=generateKeyPairSync('rsa',{modulusLength:2048});
@@ -272,6 +275,124 @@ test('private broker scoped 6PN inspection rejects phase or context injection BE
    const response=await handleZephyrV3FlyBroker(request('network-inspect',body),
      env,{fetcher:b.fetcher});
    assert.notEqual(response.status,200);
+ }
+ assert.equal(b.calls.length,0);
+});
+
+function scopedPeerFixture({foreign=false,loseAdd=false,wrongSaved=false,loseRemove=false,retainAfterRemove=false,loseClaim=false}={}){
+ const ctx={sha,run:c.run_id,attempt:c.run_attempt,direct:false,networkReadOnly:false};
+ const plan=exactPrivate6PNPlan(context);
+ const client=Buffer.alloc(32,7).toString('base64');
+ const gateway=Buffer.alloc(32,8).toString('base64');
+ const org='Organization_ZephyrPrivateNonNumericTest';
+ let state='RESERVED',stored=false,adds=0,removes=0;
+ const calls=[];
+ function checkIdentity(i){
+   assert.deepEqual(i,{...context,clientPublicKey:client,appName:plan.appName,network:plan.network,peerName:plan.peerName});
+ }
+ const lease={
+   async claimAdd(i){checkIdentity(i);if(state!=='RESERVED')return false;
+     state='ADD_UNCERTAIN';if(loseClaim)throw Error('lost claim');return true;},
+   async confirmActive(i,k){checkIdentity(i);assert.equal(k,gateway);
+     if(state!=='ADD_UNCERTAIN')return false;state='ACTIVE';return true;},
+   async claimActiveRevoke(i){checkIdentity(i);if(state!=='ACTIVE')return false;
+     state='REVOKE_PENDING';return true;},
+   async confirmRevoked(i){checkIdentity(i);if(state!=='REVOKE_PENDING')return false;
+     state='REVOKED';return true;}
+ };
+ const fetcher=async(url,opt)=>{
+   assert.equal(opt.headers.Authorization,token);
+   assert.equal(opt.redirect,'manual');
+   calls.push(url);
+   if(url==='https://api.machines.dev/v1/apps?org_slug=personal'){
+     const apps=[{name:plan.appName,network:plan.network},{name:'unrelated-cortex',network:'default'}];
+     if(foreign)apps.push({name:'foreign-app',network:plan.network});
+     return reply({apps,total_apps:apps.length});
+   }
+   assert.equal(url,'https://api.fly.io/graphql');
+   const body=JSON.parse(opt.body);
+   if(body.query==='query { organization(slug: "personal") { id slug paidPlan } }')
+     return reply({data:{organization:{id:org,slug:'personal',paidPlan:false}}});
+   if(body.query==='query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }'){
+     const nodes=[{name:'unrelated-cortex-peer',network:'default',pubkey:Buffer.alloc(32,9).toString('base64')}];
+     if(stored)nodes.push({name:plan.peerName,network:plan.network,pubkey:wrongSaved?gateway:client});
+     return reply({data:{organization:{id:org,slug:'personal',wireGuardPeers:{totalCount:nodes.length,nodes}}}});
+   }
+   if(body.query===FIXED_6PN_PEER_MUTATION){
+     assert.equal(state,'ADD_UNCERTAIN');
+     assert.deepEqual(body.variables.input,{organizationId:org,name:plan.peerName,network:plan.network,
+       pubkey:client,region:'iad',ephemeral:true});
+     adds++;stored=true;
+     if(loseAdd)throw Error('provider add response lost');
+     return reply({data:{addWireGuardPeer:{network:plan.network,peerip:'fdaa:0:28a6:a7b:ce2:0:a:402',
+       endpointip:'iad1.gateway.6pn.dev',pubkey:gateway}}});
+   }
+   if(body.query===FIXED_6PN_PEER_REMOVE_MUTATION){
+     assert.equal(state,'REVOKE_PENDING');
+     assert.deepEqual(body.variables.input,{organizationId:org,name:plan.peerName});
+     removes++;if(!retainAfterRemove)stored=false;
+     if(loseRemove)throw Error('provider remove response lost');
+     return reply({data:{removeWireGuardPeer:{organization:{id:org,slug:'personal'}}}});
+   }
+   throw Error('unexpected provider operation');
+ };
+ return {ctx,client,gateway,lease,fetcher,calls,get state(){return state;},get adds(){return adds;},get removes(){return removes;}};
+}
+test('internal scoped peer adapter claims before add and independently confirms original client, then revokes',async()=>{
+ const f=scopedPeerFixture();
+ const add=await executeExactOriginalRunPeerAdd(token,f.fetcher,f.ctx,nonce,f.client,f.lease);
+ assert.equal(add.state,'PEER_ACTIVE_CONFIRMED');assert.equal(f.state,'ACTIVE');assert.equal(f.adds,1);
+ assert.equal(add.parameters.gatewayWireGuardPublicKey,f.gateway);
+ assert.equal(add.parameters.independentPeerReadbackVerified,true);
+ assert.equal(add.parameters.allowedIPs,'fdaa:0:28a6::/48');
+ assert.equal(add.actualTunnelVerified,false);
+ const removed=await executeExactOriginalRunPeerRemove(token,f.fetcher,f.ctx,nonce,f.client,f.lease);
+ assert.equal(removed.state,'PEER_REVOKED_CONFIRMED');assert.equal(removed.exactPeerAbsent,true);
+ assert.equal(f.state,'REVOKED');assert.equal(f.removes,1);
+ const replay=await executeExactOriginalRunPeerAdd(token,f.fetcher,f.ctx,nonce,f.client,f.lease);
+ assert.equal(replay.state,'PEER_LEASE_REFUSED');assert.equal(f.adds,1);
+ for(const x of [add,removed])for(const secret of [token,'unrelated-cortex','Organization_ZephyrPrivateNonNumericTest'])
+   assert.equal(JSON.stringify(x).includes(secret),false);
+});
+test('internal scoped peer adapter refuses foreign app, missing authority and lost durable claim before mutation',async()=>{
+ for(const item of [{foreign:true},{loseClaim:true},{}]){
+   const f=scopedPeerFixture(item);
+   const result=await executeExactOriginalRunPeerAdd(token,f.fetcher,f.ctx,nonce,f.client,
+     Object.keys(item).length?f.lease:null);
+   assert.notEqual(result.state,'PEER_ACTIVE_CONFIRMED');
+   assert.equal(f.adds,0);assert.equal(f.removes,0);
+   if(item.loseClaim)assert.equal(f.state,'ADD_UNCERTAIN');
+ }
+});
+test('lost add response or mismatched saved client never releases tunnel parameters or retries',async()=>{
+ for(const item of [{loseAdd:true},{wrongSaved:true}]){
+   const f=scopedPeerFixture(item);
+   const result=await executeExactOriginalRunPeerAdd(token,f.fetcher,f.ctx,nonce,f.client,f.lease);
+   assert.equal(result.state,'PEER_ADD_UNCERTAIN');assert.equal(result.parameters,undefined);
+   assert.equal(f.state,'ADD_UNCERTAIN');assert.equal(f.adds,1);
+   const replay=await executeExactOriginalRunPeerAdd(token,f.fetcher,f.ctx,nonce,f.client,f.lease);
+   assert.notEqual(replay.state,'PEER_ACTIVE_CONFIRMED');assert.equal(f.adds,1);
+   const remove=await executeExactOriginalRunPeerRemove(token,f.fetcher,f.ctx,nonce,f.client,f.lease);
+   assert.notEqual(remove.state,'PEER_REVOKED_CONFIRMED');assert.equal(f.removes,0);
+ }
+});
+test('lost remove response or surviving provider peer leaves lease pending, not cleanup proof',async()=>{
+ for(const item of [{loseRemove:true},{retainAfterRemove:true}]){
+   const f=scopedPeerFixture(item);
+   assert.equal((await executeExactOriginalRunPeerAdd(token,f.fetcher,f.ctx,nonce,f.client,f.lease)).state,'PEER_ACTIVE_CONFIRMED');
+   const result=await executeExactOriginalRunPeerRemove(token,f.fetcher,f.ctx,nonce,f.client,f.lease);
+   assert.equal(result.state,'PEER_REVOKE_PENDING');assert.equal(result.exactPeerAbsent,undefined);
+   assert.equal(f.state,'REVOKE_PENDING');assert.equal(f.removes,1);
+   assert.notEqual((await executeExactOriginalRunPeerRemove(token,f.fetcher,f.ctx,nonce,f.client,f.lease)).state,'PEER_REVOKED_CONFIRMED');
+   assert.equal(f.removes,1);
+ }
+});
+test('new peer mutation helpers are not exposed by the private broker HTTP router',async()=>{
+ const b=backend();
+ for(const path of ['peer-add','peer-remove','peer-mutate']){
+   const response=await handleZephyrV3FlyBroker(request(path,{...context,client_pubkey:Buffer.alloc(32,7).toString('base64')}),
+     {FLY_READONLY_TOKEN:token},{fetcher:b.fetcher});
+   assert.equal(response.status,404);
  }
  assert.equal(b.calls.length,0);
 });

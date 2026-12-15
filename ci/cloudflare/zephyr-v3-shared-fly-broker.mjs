@@ -5,6 +5,9 @@
 // ONLY the immutable Zephyr V3 source-only crypto smoke API calls are allowed.
 // No production V3, BFT/QC signer, P-256, mainnet, CORTEX route or database writes.
 import {machinePayload,directMachinePayload,appName,claimsAllowed,exactRunPrivateNetwork} from './zephyr-v3-fly-controller.mjs';
+import {exactPrivate6PNPlan,exactPrivatePeerMutationSpec,exactPrivatePeerRemovalSpec,
+  exactPrivatePeerClientWireGuardParameters,verifyPrivatePeerRemovalReceipt}
+  from './zephyr-v3-fly-6pn-private-contract.mjs';
 
 const PREFIX='/_zephyr/v3/fly/v1/';
 const AUDIENCE='zephyr-v3-fly-source-smoke-v1';
@@ -718,4 +721,107 @@ export async function handleZephyrV3FlyBroker(request,env,{fetcher=fetch,now=Dat
     method:body.method,path:body.path,fly_http_status:result.status,
     fly_result:result.json
   });
+}
+
+// Internal provider adapter only. NOT called from any HTTP route.
+// The caller must be the authenticated ORIGINAL protected-main workflow
+// orchestration, with an exclusive durable lease authority and no other
+// writer for this app/peer. The adapter does not authenticate that caller.
+// No generic GraphQL, provider token, private key or foreign inventory
+// crosses the result boundary. A failed mutation must never be retried
+// automatically. An ambiguous add is NOT safe to revoke by assuming
+// absence: a delayed provider create could arrive after a removal.
+function exactPeerOperationContext(c,nonce,clientKey){
+  if(!c||c.direct!==false||c.networkReadOnly!==false||
+     !canonicalOriginalGHWireGuardPublicKey(clientKey))
+    throw Error('PEER_CONTEXT');
+  const plan=exactPrivate6PNPlan({sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt,nonce});
+  return {plan,scope:exact6PNScope(c,nonce),identity:Object.freeze({
+    sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt,nonce,clientPublicKey:clientKey,
+    appName:plan.appName,network:plan.network,peerName:plan.peerName
+  })};
+}
+async function exactPeerGraphQL(token,fetcher,spec){
+  // The only callers construct a frozen fixed add/remove spec themselves.
+  // Never forward caller-provided GraphQL, organization, network or name.
+  const response=await fetcher('https://api.fly.io/graphql',{
+    method:'POST',redirect:'manual',signal:AbortSignal.timeout(6000),
+    headers:{Authorization:token,Accept:'application/json','Content-Type':'application/json'},
+    body:JSON.stringify({query:spec.query,variables:spec.variables})
+  });
+  if(response.redirected||response.status!==200)throw Error('PEER_MUTATION_UNVERIFIED');
+  return JSON.parse(await limited(response.body,8192));
+}
+const peerResult=(state,extra={})=>Object.freeze({state,...extra,
+  actualTunnelVerified:false,executedBFTFinalityVerified:false,mainnetAuthorized:false});
+function peerAuthority(lease){
+  return lease&&['claimAdd','confirmActive','claimActiveRevoke','confirmRevoked']
+    .every(k=>typeof lease[k]==='function');
+}
+// claimAdd is a trusted one-shot durable CAS from RESERVED to
+// ADD_UNCERTAIN, bound to the exact identity. confirmActive verifies
+// that same lease revision and records the gateway key after independent
+// provider readback. A lost acknowledgement must burn the operation.
+// Until that authority is wired to the existing lease and the private
+// service-binding caller is authenticated, this function is NOT a route.
+export async function executeExactOriginalRunPeerAdd(token,fetcher,c,nonce,clientKey,lease){
+  if(!peerAuthority(lease))return peerResult('PEER_LEASE_REQUIRED');
+  let claimed=false;
+  try{
+    const {plan,scope,identity}=exactPeerOperationContext(c,nonce,clientKey);
+    const org=await queryFly6PNOrgReadOnly(token,fetcher);
+    if(org.status!==200)return peerResult('PEER_PREFLIGHT_REFUSED');
+    const app=await queryFly6PNAppInventoryReadOnly(token,fetcher,scope,'after-create');
+    if(app.status!==200)return peerResult('PEER_PREFLIGHT_REFUSED');
+    const before=await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope,
+      org.private_fly_graphql_org_id,{phase:'before-add',clientKey});
+    if(before.status!==200)return peerResult('PEER_PREFLIGHT_REFUSED');
+    // A thrown/lost claim acknowledgement is uncertain too: never
+    // invoke the provider without a positive durable claim.
+    claimed=true;
+    if(await lease.claimAdd(identity)!==true)return peerResult('PEER_LEASE_REFUSED');
+    const packet=await exactPeerGraphQL(token,fetcher,
+      exactPrivatePeerMutationSpec(plan,org.private_fly_graphql_org_id,clientKey));
+    const params=exactPrivatePeerClientWireGuardParameters(plan,clientKey,packet);
+    const appAgain=await queryFly6PNAppInventoryReadOnly(token,fetcher,scope,'after-create');
+    if(appAgain.status!==200)return peerResult('PEER_ADD_UNCERTAIN');
+    const after=await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope,
+      org.private_fly_graphql_org_id,{phase:'after-add',clientKey});
+    if(after.status!==200)return peerResult('PEER_ADD_UNCERTAIN');
+    if(await lease.confirmActive(identity,params.gatewayWireGuardPublicKey)!==true)
+      return peerResult('PEER_ADD_UNCERTAIN');
+    // Only the original authenticated runner may receive these public
+    // tunnel parameters in a later integration. Never publish artifacts.
+    return peerResult('PEER_ACTIVE_CONFIRMED',{parameters:Object.freeze({
+      ...params,independentPeerReadbackVerified:true
+    })});
+  }catch{return peerResult(claimed?'PEER_ADD_UNCERTAIN':'PEER_PREFLIGHT_REFUSED');}
+}
+// Only a previously positively ACTIVE lease is eligible for this
+// one-shot removal path. A separate operator reconciliation procedure
+// is needed for uncertain add completion, late create and pending
+// remove. No automatic retry or inference from a mutation receipt.
+export async function executeExactOriginalRunPeerRemove(token,fetcher,c,nonce,clientKey,lease){
+  if(!peerAuthority(lease))return peerResult('PEER_LEASE_REQUIRED');
+  let claimed=false;
+  try{
+    const {plan,scope,identity}=exactPeerOperationContext(c,nonce,clientKey);
+    const org=await queryFly6PNOrgReadOnly(token,fetcher);
+    if(org.status!==200)return peerResult('PEER_PREFLIGHT_REFUSED');
+    const app=await queryFly6PNAppInventoryReadOnly(token,fetcher,scope,'after-create');
+    if(app.status!==200)return peerResult('PEER_PREFLIGHT_REFUSED');
+    const before=await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope,
+      org.private_fly_graphql_org_id,{phase:'after-add',clientKey});
+    if(before.status!==200)return peerResult('PEER_PREFLIGHT_REFUSED');
+    claimed=true;
+    if(await lease.claimActiveRevoke(identity)!==true)return peerResult('PEER_LEASE_REFUSED');
+    const packet=await exactPeerGraphQL(token,fetcher,
+      exactPrivatePeerRemovalSpec(plan,org.private_fly_graphql_org_id));
+    verifyPrivatePeerRemovalReceipt(plan,org.private_fly_graphql_org_id,packet);
+    const after=await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope,
+      org.private_fly_graphql_org_id,{phase:'after-remove',clientKey});
+    if(after.status!==200)return peerResult('PEER_REVOKE_PENDING');
+    if(await lease.confirmRevoked(identity)!==true)return peerResult('PEER_REVOKE_PENDING');
+    return peerResult('PEER_REVOKED_CONFIRMED',{exactPeerAbsent:true});
+  }catch{return peerResult(claimed?'PEER_REVOKE_PENDING':'PEER_PREFLIGHT_REFUSED');}
 }
