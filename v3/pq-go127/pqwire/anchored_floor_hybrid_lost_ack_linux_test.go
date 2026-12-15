@@ -64,10 +64,18 @@ func TestV3HybridFloorLostAckChild(t *testing.T) {
 	if _, err := store.Load(context.Background(), r.GenesisPin, r.Journal.ValidatorPublicKey); err != nil {
 		t.Fatal(err)
 	}
-	journal := NewExperimentalPeerResponderMemoryJournal()
-	if os.Getenv("ZEPHYR_HYBRID_FLOOR_NORMAL") == "1" {
-		// Finite experiment budget for repeated CAS/readback sessions.
-		journal = newExperimentalPeerResponderMemoryJournal(4096)
+	var journal ExperimentalPeerResponderReservation = NewExperimentalPeerResponderMemoryJournal()
+	normal := os.Getenv("ZEPHYR_HYBRID_FLOOR_NORMAL") == "1"
+	if normal {
+		replayDir := t.TempDir()
+		if os.Chmod(replayDir, 0o700) != nil ||
+			ProvisionExperimentalLocalFloorResponderJournal(replayDir, r.GenesisPin, r.Journal.ValidatorPublicKey, client, server.PublicKey().Bytes()) != nil {
+			t.Fatal("responder reservation provisioning")
+		}
+		journal, err = OpenExperimentalLocalFloorResponderJournal(replayDir, r.GenesisPin, r.Journal.ValidatorPublicKey, client, server.PublicKey().Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	events := json.NewEncoder(os.Stdout)
 	if events.Encode(testHybridFloorProcessReady{Addr: listener.Addr().String(), Key: server.PublicKey().Bytes(), Cert: cert.Certificate[0], PID: os.Getpid()}) != nil {
@@ -77,6 +85,10 @@ func TestV3HybridFloorLostAckChild(t *testing.T) {
 		conn, err := listener.Accept()
 		if err != nil {
 			t.Fatal(err)
+		}
+		if normal {
+			_ = ServeExperimentalAnchoredFloorTLSConn(context.Background(), conn.(*tls.Conn), store, r.GenesisPin, r.Journal.ValidatorPublicKey, client, server, journal)
+			continue
 		}
 		func() {
 			c := conn.(*tls.Conn)

@@ -88,7 +88,7 @@ func floorTLSWrite(c *tls.Conn, raw []byte) error {
 // Authenticate before reading any application request. Reuse the
 // existing one-use ZPH3/ZPA3 and exporter-bound role proofs. The
 // independently pinned namespace is included in their network domain.
-func (p experimentalFloorChannel) admitServer(c *tls.Conn, key *mldsa.PrivateKey, journal *ExperimentalPeerResponderMemoryJournal) error {
+func (p experimentalFloorChannel) admitServer(c *tls.Conn, key *mldsa.PrivateKey, journal ExperimentalPeerResponderReservation) error {
 	if key == nil || journal == nil || !bytes.Equal(key.PublicKey().Bytes(), p.server) {
 		return ErrExperimentalFencing
 	}
@@ -164,7 +164,7 @@ func (p experimentalFloorChannel) admitClient(c *tls.Conn, key *mldsa.PrivateKey
 // ServeExperimentalAnchoredFloorTLSConn handles one authorized request
 // on an operator-supplied TLS connection. No listener or enrollment is
 // opened here. The responder journal must be shared by all connections.
-func ServeExperimentalAnchoredFloorTLSConn(ctx context.Context, c *tls.Conn, store *ExperimentalLocalAnchoredFloorStore, pin ExperimentalGenesisPin, validatorKey, clientKey []byte, serverKey *mldsa.PrivateKey, journal *ExperimentalPeerResponderMemoryJournal) error {
+func ServeExperimentalAnchoredFloorTLSConn(ctx context.Context, c *tls.Conn, store *ExperimentalLocalAnchoredFloorStore, pin ExperimentalGenesisPin, validatorKey, clientKey []byte, serverKey *mldsa.PrivateKey, journal ExperimentalPeerResponderReservation) error {
 	if c == nil {
 		return ErrExperimentalFencing
 	}
