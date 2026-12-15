@@ -37,6 +37,7 @@ type testStrictProcessRequest struct {
 	Timeout        bool
 	ReadTimeout    bool
 	ReadReady      bool
+	ReadAdvance    bool
 	CollectTimeout bool
 	Progress       bool
 	Collect        bool
@@ -48,6 +49,7 @@ type testStrictProcessRequest struct {
 	Relay          []byte
 	Timeouts       []ExperimentalRoundTimeoutCertificate
 	TimeoutTarget  [32]byte
+	AdvanceFrom    [32]byte
 }
 
 type testStrictPhaseReceipt struct {
@@ -62,6 +64,7 @@ type testStrictProcessResponse struct {
 	Phases    *ExperimentalTwoPhaseCommit
 	Receipts  []testStrictPhaseReceipt
 	Advances  []testStrictPhaseReceipt
+	Recovered int
 	TimeoutQC *ExperimentalRoundTimeoutCertificate
 	Prefix    []ExperimentalRoundTimeoutCertificate
 }
@@ -116,6 +119,28 @@ func TestV3StrictProcessOwnedValidatorChild(t *testing.T) {
 	execute := func(req testStrictProcessRequest) testStrictProcessResponse {
 		operation.Lock()
 		defer operation.Unlock()
+		if req.ReadAdvance {
+			if !validTestStrictAdvanceRead(req) {
+				return testStrictProcessResponse{Status: "rejected"}
+			}
+			current, stopped := node.runtime.Snapshot()
+			if stopped || current.Parent != req.Tip || current.ParentRoot != req.Root ||
+				current.PreviousDigest != req.AdvanceFrom || current.RoundFloor != 0 ||
+				current.Journal.State.HasPrevote || current.Journal.State.HasPrecommit || current.Journal.State.Locked {
+				return testStrictProcessResponse{Status: "advance-unavailable"}
+			}
+			// Exact read-only reopening checks local disk and external
+			// floor. Never adopt an uncertain record or reserve again.
+			if _, err := OpenExperimentalAnchoredValidatorWithFloor(ctx, node.runtime.dir, current, node.store); err != nil ||
+				verifyAnchoredFloor(ctx, node.disk, current) != nil {
+				return testStrictProcessResponse{Status: "advance-unavailable"}
+			}
+			raw, err := current.MarshalBinary()
+			if err != nil {
+				return testStrictProcessResponse{Status: "advance-unavailable"}
+			}
+			return testStrictProcessResponse{Status: "advance-observed", Record: raw}
+		}
 		var rec ExperimentalAnchoredValidatorRecord
 		var vote Evidence
 		var err error
@@ -661,8 +686,17 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		if VerifyPinnedExperimentalV3OnlyChain(g.cert, g.pin, g.council, roster, f.accounts, h.Blocks, parent, nextRoot) != nil {
 			t.Fatal("executed proof from independent process votes")
 		}
-		// All advances were delivered by the proposer directly, not
-		// commanded by the coordinator. Verify each exact receipt.
+		// Every remote H1 delivery ACK is intentionally discarded
+		// after durable advancement, while H2 uses normal delivery.
+		wantRecovered := 0
+		if height == 1 {
+			wantRecovered = live - 1
+		}
+		if collected.Recovered != wantRecovered {
+			t.Fatal("wrong number of read-only ACK reconciliations", collected.Recovered, wantRecovered)
+		}
+		// All advances were delivered directly. Read-only reconciliation
+		// must not generate an extra revision or another vote.
 		for i, receipt := range collected.Advances {
 			acceptRecord(i, receipt.Record)
 			if len(receipt.Vote) != 0 || floors[i].Journal.Revision != 1+3*height+proposalCount[i]+timeoutCount[i] ||
@@ -674,6 +708,24 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		replay := testStrictProcessRequest{History: h, Deliver: true, Tip: parent, Root: nextRoot}
 		_ = callFrom(followerIndex, (leader+2)%live, replay, "rejected")
 		_ = callFrom(leader, followerIndex, replay, "rejected")
+		read := testStrictProcessRequest{ReadAdvance: true, Tip: parent, Root: nextRoot,
+			AdvanceFrom: floors[followerIndex].PreviousDigest, Relay: nodes[followerIndex].ready.Key}
+		for attempt := 0; attempt < 2; attempt++ {
+			observed := exchange(leader, read, "advance-observed")
+			record, err := ParseExperimentalAnchoredValidatorRecord(observed.Record)
+			if err != nil || len(observed.Vote) != 0 || !equalAnchoredValidator(record, floors[followerIndex]) {
+				t.Fatal("read-only reconciliation changed record", err)
+			}
+		}
+		wrong := read
+		wrong.AdvanceFrom[0] ^= 1
+		_ = exchange(leader, wrong, "advance-unavailable")
+		wrong = read
+		wrong.Root[0] ^= 1
+		_ = exchange(leader, wrong, "advance-unavailable")
+		wrong = read
+		wrong.Deliver = true
+		_ = exchange(leader, wrong, "rejected")
 		accounts, root = nextAccounts, nextRoot
 	}
 	if len(pids) != 9 {
@@ -698,6 +750,6 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		if certifiedTimeouts < 2 {
 			t.Fatal("missing certified round changes")
 		}
-		t.Log("ZAR3_DIRECT_CERTIFIED_BLOCK_DELIVERY_H1_H2_PASS")
+		t.Log("ZAR3_DIRECT_DELIVERY_LOST_ACK_READONLY_RECONCILIATION_H1_H2_PASS")
 	}
 }

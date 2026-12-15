@@ -10,12 +10,12 @@ import (
 // Ordinary certified block delivery is separate from signing. Refuse
 // mixed operations and malformed proof before opening a signing handle.
 func validTestStrictDeliveryShape(req testStrictProcessRequest) bool {
-	return req.Deliver && !req.Advance && !req.Propose && !req.Collect && !req.Certify &&
+	return req.Deliver && !req.ReadAdvance && !req.Advance && !req.Propose && !req.Collect && !req.Certify &&
 		!req.Timeout && !req.ReadTimeout && !req.ReadReady && !req.CollectTimeout && !req.Progress &&
 		req.Round == 0 && req.Phase == 0 && req.QC == nil && len(req.Relay) == 0 && len(req.Timeouts) == 0 &&
 		req.Proposal.Header == (ExperimentalBlockHeader{}) && len(req.Proposal.Transfers) == 0 &&
 		len(req.Proposal.Proposal.Signature) == 0 && req.Proposal.Transition == nil &&
-		len(req.History.Blocks) > 0 && len(req.History.Blocks) < MaxExperimentalChainBlocks
+		req.AdvanceFrom == ([32]byte{}) && len(req.History.Blocks) > 0 && len(req.History.Blocks) < MaxExperimentalChainBlocks
 }
 
 // Executed under the child's operation mutex, before the existing
@@ -105,13 +105,24 @@ func (p *testStrictPeer) deliverCertified(ctx context.Context, runtime *Experime
 		} else {
 			reply = p.send(ctx, member.Key, req)
 		}
+		reconciled := false
+		if reply.Status == "transport-failed" && !bytes.Equal(member.Key, p.ready.Key) {
+			// Query only the exact expected successor. Do not retry
+			// Deliver: the receiver may already have committed.
+			reply = p.send(ctx, member.Key, testStrictProcessRequest{ReadAdvance: true, Tip: tip,
+				Root: h.StateRoot, AdvanceFrom: prior.Digest})
+			reconciled = reply.Status == "advance-observed"
+		}
 		next, err := ParseExperimentalAnchoredValidatorRecord(reply.Record)
-		if reply.Status != "advanced" || len(reply.Vote) != 0 || err != nil ||
+		if (reply.Status != "advanced" && !reconciled) || len(reply.Vote) != 0 || err != nil ||
 			next.GenesisPin != p.pin || !bytes.Equal(next.Journal.ValidatorPublicKey, member.Key) ||
 			next.Parent != tip || next.ParentRoot != h.StateRoot || next.RoundFloor != 0 ||
 			next.PreviousDigest != prior.Digest || next.Journal.PreviousDigest != prior.Journal.Digest ||
 			next.Journal.Revision != prior.Journal.Revision+1 {
 			continue
+		}
+		if reconciled {
+			result.Recovered++
 		}
 		result.Advances = append(result.Advances, testStrictPhaseReceipt{Record: reply.Record})
 	}
@@ -119,4 +130,15 @@ func (p *testStrictPeer) deliverCertified(ctx context.Context, runtime *Experime
 		result.Status = "candidate-delivered"
 	}
 	return result
+}
+
+// Pure query shape. The caller supplies only the expected successor
+// checkpoint, state root and predecessor digest. No authority to write.
+func validTestStrictAdvanceRead(req testStrictProcessRequest) bool {
+	return req.ReadAdvance && !req.Deliver && !req.Advance && !req.Propose && !req.Collect && !req.Certify &&
+		!req.Timeout && !req.ReadTimeout && !req.ReadReady && !req.CollectTimeout && !req.Progress &&
+		req.Round == 0 && req.Phase == 0 && req.QC == nil && len(req.Relay) == 0 && len(req.Timeouts) == 0 &&
+		req.TimeoutTarget == ([32]byte{}) && req.AdvanceFrom != ([32]byte{}) && req.Tip.Height > 0 &&
+		req.Proposal.Header == (ExperimentalBlockHeader{}) && len(req.Proposal.Transfers) == 0 &&
+		len(req.Proposal.Proposal.Signature) == 0 && req.Proposal.Transition == nil && len(req.History.Blocks) == 0
 }

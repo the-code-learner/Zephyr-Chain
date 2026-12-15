@@ -15,7 +15,7 @@ func (p *testStrictPeer) certifyCandidate(ctx context.Context, roster []Validato
 	reject := testStrictProcessResponse{Status: "rejected"}
 	fail := testStrictProcessResponse{Status: "candidate-failed"}
 	if ctx.Err() != nil || !req.Certify || req.Round != 0 || len(req.Timeouts) != 0 ||
-		req.Timeout || req.ReadTimeout || req.ReadReady || req.CollectTimeout || req.Progress ||
+		req.Timeout || req.ReadTimeout || req.ReadReady || req.ReadAdvance || req.CollectTimeout || req.Progress ||
 		req.Collect || req.Propose || req.Advance || req.Deliver || req.Phase != 0 || req.QC != nil || len(req.Relay) != 0 {
 		return reject
 	}
