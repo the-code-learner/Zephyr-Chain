@@ -75,3 +75,8 @@ jobs:
         run: |
           node --test ci/cloudflare/zephyr-v3-wan-floor-machine-contract.test.mjs
           sh -n ci/cloudflare/zephyr-v3-wan-floor-bootstrap.sh
+
+      - name: Validate isolated operator management Workflow (no deployment or provider call)
+        run: |
+          node --test ci/cloudflare/zephyr-v3-wan-floor-operator-control.test.mjs
+          node --check ci/cloudflare/zephyr-v3-wan-floor-operator-workflow.mjs
