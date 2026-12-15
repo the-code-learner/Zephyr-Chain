@@ -32,15 +32,25 @@ func (p *testStrictPeer) collectTwoPhases(ctx context.Context, roster []Validato
 	}
 	req.Collect = false
 	var receipts []testStrictPhaseReceipt
+	prevoted := make(map[string]bool)
 	phase := func(purpose Purpose, qc *ExperimentalPhaseCertificate) (ExperimentalPhaseCertificate, error) {
 		req.Phase, req.QC = purpose, qc
 		var votes []Evidence
 		for _, member := range p.peers {
+			if purpose == PurposePrecommit && !prevoted[string(member.Key)] {
+				continue
+			}
 			var reply testStrictProcessResponse
 			if bytes.Equal(member.Key, p.ready.Key) {
 				reply = execute(req)
 			} else {
 				reply = p.send(ctx, member.Key, req)
+			}
+			// A failed remote transport is not a vote. Never retry or
+			// reduce the genesis-installed roster/threshold. Other
+			// refusals, malformed evidence and local failure fail closed.
+			if reply.Status == "transport-failed" && !bytes.Equal(member.Key, p.ready.Key) {
+				continue
 			}
 			if reply.Status != "ok" || reply.Phases != nil || len(reply.Receipts) != 0 {
 				return ExperimentalPhaseCertificate{}, ErrExperimentalFencing
@@ -62,17 +72,26 @@ func (p *testStrictPeer) collectTwoPhases(ctx context.Context, roster []Validato
 					record.Journal.State.LastPrecommitTarget != target || !record.Journal.State.Locked)) {
 				return ExperimentalPhaseCertificate{}, ErrExperimentalFencing
 			}
+			if purpose == PurposePrevote {
+				prevoted[string(member.Key)] = true
+			}
 			votes = append(votes, vote)
 			receipts = append(receipts, testStrictPhaseReceipt{Record: reply.Record, Vote: reply.Vote})
 		}
-		if _, err := BuildExperimentalPhaseCertificate(purpose, h.Network, h.Epoch, h.Height, proposal.Round, target, h.RosterRoot, roster, votes[:2]); err == nil {
-			return ExperimentalPhaseCertificate{}, ErrExperimentalFencing
+		// Always calculate quorum against the full installed roster.
+		// A two-vote result must fail before any PRECOMMIT is requested.
+		if len(votes) >= 2 {
+			if _, err := BuildExperimentalPhaseCertificate(purpose, h.Network, h.Epoch, h.Height, proposal.Round, target, h.RosterRoot, roster, votes[:2]); err == nil {
+				return ExperimentalPhaseCertificate{}, ErrExperimentalFencing
+			}
 		}
-		// Deliberate rotating three-member subset for this scenario.
-		// All four voters are contacted, not an outage-tolerant scheduler.
-		omit := int(h.Height % uint64(len(votes)))
-		quorum := append([]Evidence(nil), votes[:omit]...)
-		quorum = append(quorum, votes[omit+1:]...)
+		quorum := votes
+		if len(votes) == 4 {
+			// Retain the rotating subset in the all-online scenario.
+			omit := int(h.Height % uint64(len(votes)))
+			quorum = append([]Evidence(nil), votes[:omit]...)
+			quorum = append(quorum, votes[omit+1:]...)
+		}
 		return BuildExperimentalPhaseCertificate(purpose, h.Network, h.Epoch, h.Height, proposal.Round, target, h.RosterRoot, roster, quorum)
 	}
 	pv, err := phase(PurposePrevote, nil)
