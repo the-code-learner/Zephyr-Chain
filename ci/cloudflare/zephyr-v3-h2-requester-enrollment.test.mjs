@@ -117,7 +117,13 @@ function actualSQLite(t){
   const stmt=sql.prepare(query);
   return {bind(...args){return {
    async first(){const row=stmt.get(...args);return row?{...row}:null;},
-   async run(){return {success:true,meta:{changes:Number(stmt.run(...args).changes)}};}
+   async run(){
+    // Match D1 total_changes, including trigger side effects.
+    const before=sql.prepare('SELECT total_changes() n').get().n;
+    stmt.run(...args);
+    const after=sql.prepare('SELECT total_changes() n').get().n;
+    return {success:true,meta:{changes:Number(after-before)}};
+   }
   };}};
  }}};
 }

@@ -45,6 +45,12 @@ const RESPONDER_INSERT=ENROLLED_INSERT
     'INSERT INTO zephyr_v3_h2_responder_bound_claims ('+COLUMNS.concat(["responder_sha256","responder_grant_sha256","grant_from_unix","grant_until_unix"]).join(',')+')')
   .replace(',unixepoch() WHERE',',unixepoch(),?,?,?,? WHERE')
   .replace(' AND EXISTS (SELECT 1', ' AND unixepoch()>=CAST(? AS INTEGER) AND unixepoch()<CAST(? AS INTEGER) AND EXISTS (SELECT 1');
+// Real D1 reports TWO changed rows for the trigger-backed claim.
+// Require exact total change count and primary readback of BOTH rows.
+const RESPONDER_READ='SELECT '+COLUMNS.map(c=>'g.'+c).concat([
+  'g.responder_sha256','g.responder_grant_sha256','g.grant_from_unix','g.grant_until_unix'
+]).join(',')+' FROM zephyr_v3_h2_responder_bound_claims AS g JOIN zephyr_v3_h2_deployment_permit_claims AS p ON '+
+  COLUMNS.map(c=>'p.'+c+'=g.'+c).join(' AND ')+' WHERE g.permit_sha256=?';
 const RECEIPT_KEYS=[
   'deploymentRequesterSHA256','deploymentRun','deploymentAttempt',
   'deploymentSHA','operatorAuthoritySHA256','permitSHA256',
@@ -252,10 +258,23 @@ export function createResearchOnlyH2ClaimGate({
       // No successful acknowledgement on failed/ambiguous writes, even
       // when a numeric changes field claims a winner. Never retry a write.
       if(result?.success!==true)return refuse('ZEPHYR_V3_H2_NO_GO_D1_UNCERTAIN');
-      if(result?.meta?.changes===1){
+      if(result?.meta?.changes===(grant?2:1)){
+        let confirmed;
+        if(grant){
+          // Primary-only D1 binding/session is a caller precondition.
+          // Ambiguous readback is refusal, not a second write.
+          confirmed=await db.prepare(RESPONDER_READ).bind(receipt.permitSHA256).first();
+          if(!confirmed||COLUMNS.slice(0,-1).some((c,i)=>confirmed[c]!==row[i])||
+            confirmed.responder_sha256!==grant.responderSHA256||
+            confirmed.responder_grant_sha256!==grant.responderGrantSHA256||
+            confirmed.grant_from_unix!==grant.grantFromUnix||confirmed.grant_until_unix!==grant.grantUntilUnix||
+            !Number.isSafeInteger(confirmed.claimed_unix)||confirmed.claimed_unix<beforeClaimUnix||
+            confirmed.claimed_unix<grant.grantFromUnix||confirmed.claimed_unix>=grant.grantUntilUnix)
+            return refuse('ZEPHYR_V3_H2_NO_GO_D1_UNCERTAIN');
+        }
         const ack=readTrustedUnix(trustedClockUnix);
         if(ack===null||ack<beforeClaimUnix||ack-receivedUnix>MAX_ADMISSION_SECONDS||
-          ack>=identity.expiresAtUnix||ack>=receipt.validUntilUnix||(grant&&ack>=grant.grantUntilUnix))
+          ack>=identity.expiresAtUnix||ack>=receipt.validUntilUnix||(grant&&(ack>=grant.grantUntilUnix||confirmed.claimed_unix>ack)))
           return refuse('ZEPHYR_V3_H2_NO_GO_D1_LATE_ACK');
         return refuse(grant?'ZEPHYR_V3_H2_RESPONDER_CLAIM_RECORDED_NO_FLY_LAUNCH':'ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH');
       }
