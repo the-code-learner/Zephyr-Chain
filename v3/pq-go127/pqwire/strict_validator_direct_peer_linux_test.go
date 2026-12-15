@@ -170,10 +170,12 @@ func (p *testStrictPeer) serve(ctx context.Context, execute func(testStrictProce
 			}
 			// Authenticated peers may fetch already emitted timeout
 			// evidence by target, never arm a timer or request signing.
-			if req.ReadTimeout {
-				if req.Timeout || req.CollectTimeout || req.Progress || req.Propose || req.Advance || req.Collect ||
+			if req.ReadTimeout || req.ReadReady {
+				if (req.ReadTimeout && req.ReadReady) || req.Timeout || req.CollectTimeout || req.Progress || req.Propose || req.Advance || req.Collect ||
 					req.Phase != 0 || req.QC != nil || len(req.Relay) != 0 || len(req.Timeouts) != 0 {
 					_ = testStrictPeerWrite(c, testStrictProcessResponse{Status: "rejected"})
+				} else if req.ReadReady {
+					_ = testStrictPeerWrite(c, timers.readReady(req.TimeoutTarget))
 				} else {
 					_ = testStrictPeerWrite(c, timers.read(ctx, req.TimeoutTarget))
 				}

@@ -35,6 +35,7 @@ type testStrictProcessRequest struct {
 	Advance        bool
 	Timeout        bool
 	ReadTimeout    bool
+	ReadReady      bool
 	CollectTimeout bool
 	Progress       bool
 	Collect        bool
@@ -313,6 +314,21 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		t.Fatal(err)
 	}
 	h := ExperimentalValidatorHistory{Genesis: g.cert, Council: g.council, Validators: roster, Accounts: f.accounts}
+	// In the one-outage scenario, deliberately kill the scheduled
+	// H1 round-two proposer. Peer ordering is not roster ordering.
+	// No child receives the fault choice or a destination round.
+	if dead == 1 {
+		missing, err := ExperimentalScheduledProposer(g.network, 0, 1, 2, parent.ActiveRosterRoot, roster)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, n := range nodes {
+			if bytes.Equal(n.ready.Key, missing) {
+				nodes[i], nodes[3] = nodes[3], nodes[i]
+				break
+			}
+		}
+	}
 	peers := make([]testStrictProcessReady, 0, len(nodes))
 	for _, n := range nodes {
 		peers = append(peers, n.ready)
@@ -416,32 +432,12 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Choose a bounded destination round once for this fixture.
-		// The coordinator does not trigger or collect individual timeouts.
-		// Each live process independently certifies every intervening round.
-		round := uint64(2)
+		// All children receive the same start command, with no round
+		// choice, availability set or selected proposer.
+		var round uint64
 		leader := -1
 		var pk []byte
-		if live > 2 {
-			for ; round < MaxExperimentalCertifiedRound; round++ {
-				pk, err = ExperimentalScheduledProposer(g.network, 0, height, round, parent.ActiveRosterRoot, roster)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for i := 0; i < live; i++ {
-					if bytes.Equal(nodes[i].ready.Key, pk) {
-						leader = i
-					}
-				}
-				if leader >= 0 {
-					break
-				}
-			}
-			if leader == -1 {
-				t.Fatal("no scheduled live proposer in fixture bound")
-			}
-		}
-		progress := testStrictProcessRequest{History: h, Progress: true, Round: round}
+		progress := testStrictProcessRequest{History: h, Progress: true}
 		_ = callFrom(0, 1, progress, "rejected")
 		_ = callFrom(0, 1, testStrictProcessRequest{History: h, Timeout: true}, "rejected")
 		for i := 0; i < live; i++ {
@@ -455,6 +451,25 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 			var resp testStrictProcessResponse
 			if err := nodes[i].in.Decode(&resp); err != nil {
 				t.Fatal("independent round loop reply", i, err)
+			}
+			if i == 0 && live > 2 {
+				round = uint64(len(resp.Prefix))
+				if round < testStrictMinProbeRound || round >= MaxExperimentalCertifiedRound ||
+					(dead == 1 && height == 1 && round <= testStrictMinProbeRound) {
+					t.Fatal("invalid independently selected round", round)
+				}
+				pk, err = ExperimentalScheduledProposer(g.network, 0, height, round, parent.ActiveRosterRoot, roster)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for k, n := range nodes[:live] {
+					if bytes.Equal(n.ready.Key, pk) {
+						leader = k
+					}
+				}
+				if leader == -1 {
+					t.Fatal("selected proposer is unavailable")
+				}
 			}
 			want, count := "rounds-ready", int(round)
 			if live == 2 {
@@ -520,6 +535,13 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 			t.Fatal("missing scheduled leader prefix")
 		}
 		certifiedTimeouts += len(timeouts)
+		readyTarget, err := ExperimentalRoundTimeoutTarget(parent, root, round)
+		if err != nil {
+			t.Fatal(err)
+		}
+		followerIndex := (leader + 1) % live
+		_ = callFrom(followerIndex, leader, testStrictProcessRequest{ReadReady: true, TimeoutTarget: readyTarget}, "leader-ready")
+		_ = callFrom(leader, followerIndex, testStrictProcessRequest{ReadReady: true, TimeoutTarget: readyTarget}, "leader-not-ready")
 		c := ExperimentalUncommittedV3Proposal{Header: header, Transfers: transfers}
 		req := testStrictProcessRequest{History: h, Proposal: c, Propose: true, Round: round, Timeouts: timeouts}
 		refuse := func(i int, r testStrictProcessRequest) {
@@ -647,6 +669,6 @@ func testStrictProcessQuorumScenario(t *testing.T, dead int) {
 		if certifiedTimeouts < 2 {
 			t.Fatal("missing certified round changes")
 		}
-		t.Log("ZAR3_INDEPENDENT_CERTIFIED_ROUND_LOOPS_H1_H2_PASS")
+		t.Log("ZAR3_CERTIFIED_LEADER_READINESS_H1_H2_PASS")
 	}
 }
