@@ -80,3 +80,6 @@ jobs:
         run: |
           node --test ci/cloudflare/zephyr-v3-wan-floor-operator-control.test.mjs
           node --check ci/cloudflare/zephyr-v3-wan-floor-operator-workflow.mjs
+
+      - name: Validate original-run public launch and single-floor WireGuard route contract (NO Fly)
+        run: node --test ci/cloudflare/zephyr-v3-wan-floor-runner-contract.test.mjs
