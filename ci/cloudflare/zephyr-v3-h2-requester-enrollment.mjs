@@ -5,10 +5,12 @@ const REPO='the-code-learner/Zephyr-Chain';
 const IMMUTABLE='the-code-learner@142033899/Zephyr-Chain@1014484821';
 const JWKS='https://token.actions.githubusercontent.com/.well-known/jwks';
 const PROTOCOL='zephyr/v3/h2/b-requester-proof/1';
+const PERMIT_PROTOCOL='zephyr/v3/h2/b-requester-permit-proof/1';
 const SHA=/^[a-f0-9]{40}$/;
 const HEX=/^[a-f0-9]{64}$/;
 const RUN=/^[1-9][0-9]{0,17}$/;
 const KEYS='attempt,challenge,protocol,publicKeyB64,run,sha,signatureB64';
+const PERMIT_KEYS='attempt,challenge,permitSHA256,protocol,publicKeyB64,run,sha,signatureB64';
 const MAX_SECONDS=30;
 const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&
   (Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
@@ -31,6 +33,16 @@ export function labBEnrollmentAudience(pin,challenge){return audience(pin,challe
 export function bRequesterProofMessage(scope,pin,tokenDigest){
   return bytes(JSON.stringify([PROTOCOL,scope.sha,scope.run,scope.attempt,
     scope.challenge,pin,tokenDigest]));
+}
+// Distinct admission audience and signed message; the enrollment bearer
+// and signature are never valid for a permit claim.
+export function bPermitAudience(pin,challenge,permit){
+  if(!hash(pin)||!hash(challenge)||!hash(permit))throw Error('invalid B permit binding');
+  return 'zephyr-v3-h2-b-permit-v1:'+pin+':'+challenge+':'+permit;
+}
+export function bRequesterPermitProofMessage(scope,pin,tokenDigest){
+  return bytes(JSON.stringify([PERMIT_PROTOCOL,scope.sha,scope.run,scope.attempt,
+    scope.challenge,pin,scope.permitSHA256,tokenDigest]));
 }
 function strictBase64(v,size){
   if(typeof v!=='string'||v.length!==4*Math.ceil(size/3))return null;
@@ -65,10 +77,12 @@ async function boundedJSON(response){
   for(const chunk of chunks){raw.set(chunk,offset);offset+=chunk.length;}
   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
 }
-function scopeAllowed(e,lab){
+function scopeAllowed(e,lab,permitMode){
   if(!plain(e)||!sha(e.sha)||!run(e.run)||!run(e.attempt)||!hash(e.challenge))
     return false;
   const keys=Object.keys(e).sort().join(',');
+  if(permitMode)return !lab&&keys==='attempt,challenge,permitSHA256,requesterSHA256,run,sha'&&
+    hash(e.permitSHA256)&&hash(e.requesterSHA256);
   return lab?keys==='attempt,challenge,ref,run,sha,workflowSHA'&&
     typeof e.ref==='string'&&/^refs\/pull\/[1-9][0-9]*\/merge$/.test(e.ref)&&sha(e.workflowSHA):
     keys==='attempt,challenge,run,sha';
@@ -91,15 +105,16 @@ function claimsAllowed(c,e,aud,now,lab){
     [c.iat,c.nbf,c.exp].every(unix)&&now-c.iat>=-30&&now-c.iat<=300&&
     c.nbf<=now+30&&c.exp>now&&c.exp>c.iat&&c.exp<=now+900;
 }
-async function verify(input,expected,fetcher,clock,lab){
+async function verify(input,expected,fetcher,clock,lab,permitMode=false){
   try{
     if(!plain(input)||Object.keys(input).sort().join(',')!=='authorization,proof'||
-      !scopeAllowed(expected,lab)||typeof fetcher!=='function'||typeof clock!=='function')return null;
+      !scopeAllowed(expected,lab,permitMode)||typeof fetcher!=='function'||typeof clock!=='function')return null;
     const e=Object.freeze({...expected});
     const p=input.proof;
-    if(!plain(p)||Object.keys(p).sort().join(',')!==KEYS||
-      p.protocol!==PROTOCOL||p.sha!==e.sha||p.run!==e.run||
-      p.attempt!==e.attempt||p.challenge!==e.challenge)return null;
+    if(!plain(p)||Object.keys(p).sort().join(',')!==(permitMode?PERMIT_KEYS:KEYS)||
+      p.protocol!==(permitMode?PERMIT_PROTOCOL:PROTOCOL)||p.sha!==e.sha||p.run!==e.run||
+      p.attempt!==e.attempt||p.challenge!==e.challenge||
+      (permitMode&&p.permitSHA256!==e.permitSHA256))return null;
     const pub=strictBase64(p.publicKeyB64,1952),sig=strictBase64(p.signatureB64,3309);
     const authorization=input.authorization;
     if(!pub||!sig||typeof authorization!=='string'||
@@ -111,7 +126,8 @@ async function verify(input,expected,fetcher,clock,lab){
     const decode=v=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(jwtBytes(v)));
     const header=decode(parts[0]),claims=decode(parts[1]);
     const pin=await requesterSHA256(pub);
-    const aud=audience(pin,e.challenge,lab);
+    if(permitMode&&pin!==e.requesterSHA256)return null;
+    const aud=permitMode?bPermitAudience(pin,e.challenge,e.permitSHA256):audience(pin,e.challenge,lab);
     if(!plain(header)||header.alg!=='RS256'||typeof header.kid!=='string'||
       !/^[A-Za-z0-9._-]{1,120}$/.test(header.kid)||
       !claimsAllowed(claims,e,aud,now,lab))return null;
@@ -135,7 +151,7 @@ async function verify(input,expected,fetcher,clock,lab){
     const tokenDigest=await requesterSHA256(bytes(token));
     const key=await crypto.subtle.importKey('raw-public',pub,{name:'ML-DSA-65'},false,['verify']);
     if(!await crypto.subtle.verify({name:'ML-DSA-65'},key,sig,
-      bRequesterProofMessage(e,pin,tokenDigest)))return null;
+      permitMode?bRequesterPermitProofMessage(e,pin,tokenDigest):bRequesterProofMessage(e,pin,tokenDigest)))return null;
     const end=clockValue(clock);
     if(end===null||end<afterOIDC||end-now>MAX_SECONDS||
       !claimsAllowed(claims,e,aud,end,lab))return null;
@@ -143,6 +159,7 @@ async function verify(input,expected,fetcher,clock,lab){
     // and the key approved by the independent operator/provider.
     return Object.freeze({sha:e.sha,run:e.run,attempt:e.attempt,
       challenge:e.challenge,requesterSHA256:pin,expiresAtUnix:claims.exp,
+      ...(permitMode?{permitSHA256:e.permitSHA256,issuedAtUnix:claims.iat}:{}),
       labOnly:lab,fly_launch_authorized:false,mainnet_authorized:false});
   }catch{return null;}
 }
@@ -157,4 +174,14 @@ export function verifyLabBRequesterEnrollment(input,expected,{
   fetcher=fetch,clock=()=>Math.floor(Date.now()/1000)
 }={}){
   return verify(input,expected,fetcher,clock,true);
+}
+
+// Native protected-main permit possession proof. Independently configured
+// B fingerprint and challenge are required; the permit digest is checked
+// again against the signed attestation by the enrolled claim composer.
+// This verifier is stateless and cannot itself consume a permit.
+export function verifyBRequesterPermitPossession(input,expected,{
+  fetcher=fetch,clock=()=>Math.floor(Date.now()/1000)
+}={}){
+  return verify(input,expected,fetcher,clock,false,true);
 }

@@ -647,6 +647,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	challenge := f.String("b-challenge", "", "public provider challenge SHA256-sized hex")
 	requesterPin := f.String("b-requester-sha256", "", "public requester key fingerprint")
 	jwtDigest := f.String("b-oidc-sha256", "", "SHA256 of compact JWT; never the token itself")
+	bPermitDigest := f.String("b-permit-sha256", "", "public canonical signed B permit digest; permit proof only")
 	if f.Parse(args) != nil || f.NArg() != 0 {
 		return 2
 	}
@@ -654,8 +655,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if !s.ok() {
 		return 2
 	}
-	if *mode != "prove-b-requester" && *mode != "prove-b-requester-lab" &&
+	if *mode != "prove-b-requester" && *mode != "prove-b-requester-lab" && *mode != "prove-b-requester-permit" &&
 		(*challenge != "" || *requesterPin != "" || *jwtDigest != "") {
+		return 2
+	}
+	if (*mode != "prove-b-requester-permit" && *bPermitDigest != "") ||
+		(*mode == "prove-b-requester-permit" && !validBRequesterDigest(*bPermitDigest)) {
 		return 2
 	}
 	if *mode == "offline-verifier-attest-h2" {
@@ -718,7 +723,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *approvalFile != "" || *operatorKeyFile != "" || *sourceEnrollmentFile != "" {
 		return 2
 	}
-	if *mode == "prove-b-requester" || *mode == "prove-b-requester-lab" {
+	if *mode == "prove-b-requester" || *mode == "prove-b-requester-lab" || *mode == "prove-b-requester-permit" {
 		lab := *mode == "prove-b-requester-lab"
 		if *addr != "" || *certFile != "" || *polkaFile != "" || *out != "" ||
 			(lab && !originalBRequesterLabRunner(s)) ||
@@ -731,7 +736,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return 2
 		}
-		proof, err := makeBRequesterProof(s, *challenge, *requesterPin, *jwtDigest, key)
+		var proof bRequesterProof
+		if *mode == "prove-b-requester-permit" {
+			proof, err = makeBRequesterPermitProof(s, *challenge, *requesterPin, *jwtDigest, *bPermitDigest, key)
+		} else {
+			proof, err = makeBRequesterProof(s, *challenge, *requesterPin, *jwtDigest, key)
+		}
 		if err != nil || json.NewEncoder(stdout).Encode(proof) != nil {
 			return 2
 		}

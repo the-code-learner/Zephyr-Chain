@@ -6,7 +6,8 @@ import {createResearchOnlyBChallengeLedger,createResearchOnlyLabBChallengeLedger
 import assert from 'node:assert/strict';
 import {createResearchOnlyH2EnrolledAttestedClaimGate} from './zephyr-v3-h2-attested-claim-source.mjs';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
-import {bEnrollmentAudience,labBEnrollmentAudience,bRequesterProofMessage,
+import {bEnrollmentAudience,labBEnrollmentAudience,bRequesterProofMessage,bPermitAudience,bRequesterPermitProofMessage,
+  verifyBRequesterPermitPossession,
   requesterSHA256,verifyBRequesterEnrollment,verifyLabBRequesterEnrollment}
   from './zephyr-v3-h2-requester-enrollment.mjs';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
@@ -268,19 +269,29 @@ async function attested(n,changes={}){
  return {protocol,issuedUnix:n,receipt,signatureB64:Buffer.from(signature).toString('base64'),
   verifierPublicKeyB64:Buffer.from(attestorRaw).toString('base64')};
 }
-function enrolledGate(db,clock=liveClock,extra={}){
+function enrolledGate(db,challenge,clock=liveClock,extra={}){
  return createResearchOnlyH2EnrolledAttestedClaimGate({db,independentlyPinnedSource:sourcePin,
   independentlyPinnedDeploymentRequesterSHA256:pin,independentlyPinnedVerifierSHA256:attestorPin,
-  independentlyEnrolledDeploymentScope:scopeOf(),oidcFetcher:fetcher,trustedClockUnix:clock,...extra});
+  independentlyEnrolledDeploymentScope:scopeOf(),independentlyEnrolledChallenge:challenge,
+  oidcFetcher:fetcher,trustedClockUnix:clock,...extra});
 }
 const claimCount=sql=>sql.prepare('SELECT count(*) n FROM zephyr_v3_h2_deployment_permit_claims').get().n;
-function claimBearer(n,changes={}){return 'Bearer '+token({aud:'zephyr-v3-fly-source-smoke-v1',iat:n-1,nbf:n-1,exp:n+240,...changes});}
-test('real crypto and SQL: candidate + independently reviewed B scope/key + attestation atomically fence one permit',async t=>{
+async function permitRequest(n,challenge,evidence,changes={},key=pq.privateKey){
+ const e={...scopeOf(),challenge,permitSHA256:evidence.receipt.permitSHA256};
+ const jwt=token({aud:bPermitAudience(pin,challenge,e.permitSHA256),iat:n-1,nbf:n-1,exp:n+240,...changes});
+ const digest=await requesterSHA256(new TextEncoder().encode(jwt));
+ const sig=await crypto.subtle.sign({name:'ML-DSA-65'},key,bRequesterPermitProofMessage(e,pin,digest));
+ return {authorization:'Bearer '+jwt,proof:{protocol:'zephyr/v3/h2/b-requester-permit-proof/1',
+  ...e,publicKeyB64:Buffer.from(publicRaw).toString('base64'),signatureB64:Buffer.from(sig).toString('base64')},
+  publicEvidence:evidence};
+}
+test('real crypto and SQL: candidate + independently reviewed B challenge/key + new permit proof + attestation atomically fence one permit',async t=>{
  const {db,sql}=actualSQLite(t),n=liveClock();
- const evidence=await attested(n),request={authorization:claimBearer(n),publicEvidence:evidence};
- // The controller uses manual redirects; fetcher enforces it for both paths.
- const claim=enrolledGate(db);
+ const evidence=await attested(n),challenge=expected.challenge;
+ const claim=enrolledGate(db,challenge);
+ const request=await permitRequest(n,challenge,evidence);
  const denied='ZEPHYR_V3_H2_NO_GO_ENROLLMENT_OR_PERMIT_NOT_CLAIMED';
+ const badProof='ZEPHYR_V3_H2_NO_GO_B_PERMIT_POSSESSION';
  assert.equal((await claim(request)).state,denied);
  assert.equal(claimCount(sql),0);
  const lab=createResearchOnlyLabBChallengeLedger({db,expectedScope:{...scopeOf(),ref:'refs/pull/440/merge',workflowSHA:expected.sha},fetcher,clock:liveClock});
@@ -290,24 +301,52 @@ test('real crypto and SQL: candidate + independently reviewed B scope/key + atte
   workflow_ref:'the-code-learner/Zephyr-Chain/.github/workflows/v3-h2-requester-enrollment.yml@'+ref,
   sub:'repo:the-code-learner/Zephyr-Chain:pull_request',iat:n-1,nbf:n-1,exp:n+240});
  assert.equal((await lab.consume({authorization:'Bearer '+labJWT,proof:await proof(labJWT,e)})).state,'LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL');
- assert.equal((await claim(request)).state,denied);
+ assert.equal((await enrolledGate(db,e.challenge)(await permitRequest(n,e.challenge,evidence))).state,denied);
  const prod=createResearchOnlyBChallengeLedger({db,expectedScope:scopeOf(),fetcher,clock:liveClock});
  const issued=await prod.issue();
- assert.equal((await claim(request)).state,denied);
- assert.equal((await prod.consume(await enrolledInput(issued))).state,'CANDIDATE_RECORDED_NO_TRUST_APPROVAL');
+ const realClaim=enrolledGate(db,issued.challenge);
+ const realRequest=await permitRequest(n,issued.challenge,evidence);
+ assert.equal((await realClaim(realRequest)).state,denied);
+ const enrollment=await enrolledInput(issued);
+ assert.equal((await prod.consume(enrollment)).state,'CANDIDATE_RECORDED_NO_TRUST_APPROVAL');
  assert.equal(claimCount(sql),0);
- assert.throws(()=>enrolledGate(db,liveClock,{independentlyEnrolledDeploymentScope:undefined}),/NO_INDEPENDENT_ENROLLED_SCOPE/);
- assert.equal((await claim({...request,authorization:claimBearer(n,{run_attempt:'2'})})).state,'ZEPHYR_V3_H2_NO_GO_GITHUB_B_OIDC');
- const forged={...evidence,receipt:{...evidence.receipt,sourcePacketSHA256:'7'.repeat(64)}};
- assert.equal((await claim({...request,publicEvidence:forged})).state,'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
- const wrong=await attested(n,{deploymentRequesterSHA256:'f'.repeat(64)});
- assert.equal((await enrolledGate(db,liveClock,{independentlyPinnedDeploymentRequesterSHA256:'f'.repeat(64)})({...request,publicEvidence:wrong})).state,denied);
- const outcomes=await Promise.all(Array.from({length:8},()=>claim(request)));
+ assert.throws(()=>enrolledGate(db,issued.challenge,liveClock,{independentlyEnrolledDeploymentScope:undefined}),/NO_INDEPENDENT_ENROLLED_SCOPE/);
+ assert.throws(()=>enrolledGate(db,undefined),/NO_INDEPENDENT_ENROLLED_SCOPE/);
+ // An old valid enrollment JWT/proof, a legacy Fly bearer and a foreign
+ // B key cannot burn the permit. No provider/legacy fallback.
+ assert.equal((await realClaim({...enrollment,publicEvidence:evidence})).state,badProof);
+ assert.equal((await realClaim({authorization:realRequest.authorization,publicEvidence:evidence})).state,'ZEPHYR_V3_H2_NO_GO_BAD_ADMIN_INPUT');
+ assert.equal((await realClaim(await permitRequest(n,issued.challenge,evidence,{aud:'zephyr-v3-fly-source-smoke-v1'}))).state,badProof);
+ assert.equal((await realClaim(await permitRequest(n,issued.challenge,evidence,{run_attempt:'2'}))).state,badProof);
+ const other=await crypto.subtle.generateKey({name:'ML-DSA-65'},true,['sign','verify']);
+ assert.equal((await realClaim(await permitRequest(n,issued.challenge,evidence,{},other.privateKey))).state,badProof);
+ assert.equal((await realClaim({...realRequest,authorization:(await permitRequest(n+1,issued.challenge,evidence)).authorization})).state,badProof);
+ const wrongPermit=await attested(n,{permitSHA256:'7'.repeat(64)});
+ assert.equal((await realClaim({...realRequest,publicEvidence:wrongPermit})).state,badProof);
+ // A previously minted permit JWT cannot claim a later consumption.
+ assert.equal((await realClaim(await permitRequest(n-60,issued.challenge,evidence))).state,denied);
+ // Clock must remain monotonic across the possession -> attestor boundary.
+ let tick=0;
+ const rollback=()=>[n,n+1,n+2,n+3,n+1][Math.min(tick++,4)];
+ assert.equal((await enrolledGate(db,issued.challenge,rollback)(realRequest)).state,'ZEPHYR_V3_H2_NO_GO_TRUSTED_CLOCK_UNCERTAIN');
+ // Even a genuinely signed substitute attestation appearing while
+ // asynchronous possession verification runs must match the signed digest.
+ const mutable={...evidence};
+ const swapGate=enrolledGate(db,issued.challenge,liveClock,{oidcFetcher:async (...args)=>{
+  Object.assign(mutable,wrongPermit);return fetcher(...args);
+ }});
+ assert.equal((await swapGate({...realRequest,publicEvidence:mutable})).state,'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
+ const forged={...evidence,receipt:{...evidence.receipt,sourceEnrollmentSHA256:'8'.repeat(64)}};
+ assert.equal((await realClaim({...realRequest,publicEvidence:forged})).state,'ZEPHYR_V3_H2_NO_GO_UNTRUSTED_OR_EXPIRED_PERMIT');
+ assert.equal((await enrolledGate(db,challenge)(request)).state,denied);
+ assert.equal((await enrolledGate(db,issued.challenge,liveClock,{independentlyPinnedDeploymentRequesterSHA256:'f'.repeat(64)})(realRequest)).state,badProof);
+ assert.equal(claimCount(sql),0);
+ const outcomes=await Promise.all(Array.from({length:8},()=>realClaim(realRequest)));
  assert.equal(outcomes.filter(x=>x.state==='ZEPHYR_V3_H2_CLAIM_RECORDED_NO_FLY_LAUNCH').length,1);
  assert.equal(outcomes.filter(x=>x.state===denied).length,7);
  assert.ok(outcomes.every(x=>x.fly_launch_authorized===false&&x.mainnet_authorized===false));
  assert.equal(claimCount(sql),1);
- assert.equal((await claim(request)).state,denied);
+ assert.equal((await realClaim(realRequest)).state,denied);
 });
 test('database clock independently rejects an expired signed permit despite a lagging provider clock',async t=>{
  const {db,sql}=actualSQLite(t),n=liveClock();
@@ -315,7 +354,18 @@ test('database clock independently rejects an expired signed permit despite a la
  const issued=await prod.issue();
  assert.equal((await prod.consume(await enrolledInput(issued))).state,'CANDIDATE_RECORDED_NO_TRUST_APPROVAL');
  const lag=n-20,evidence=await attested(lag,{validUntilUnix:n-1});
- const result=await enrolledGate(db,()=>lag)({authorization:claimBearer(lag),publicEvidence:evidence});
+ const result=await enrolledGate(db,issued.challenge,()=>lag)(await permitRequest(lag,issued.challenge,evidence));
  assert.equal(result.state,'ZEPHYR_V3_H2_NO_GO_ENROLLMENT_OR_PERMIT_NOT_CLAIMED');
  assert.equal(claimCount(sql),0);
+});
+test('permit proof is a distinct stateless cryptographic purpose and is never enrollment or lab proof',async()=>{
+ const evidence=await attested(now),r=await permitRequest(now,expected.challenge,evidence);
+ const e={...expected,requesterSHA256:pin,permitSHA256:evidence.receipt.permitSHA256};
+ const verified=await verifyBRequesterPermitPossession({authorization:r.authorization,proof:r.proof},e,opts);
+ assert.equal(verified?.permitSHA256,e.permitSHA256);
+ assert.equal(verified?.requesterSHA256,pin);
+ assert.equal(verified?.issuedAtUnix,now-1);
+ assert.equal(verified?.fly_launch_authorized,false);
+ assert.equal(await verifyBRequesterEnrollment({authorization:r.authorization,proof:r.proof},expected,opts),null);
+ assert.equal(await verifyBRequesterPermitPossession({authorization:r.authorization,proof:r.proof},{...e,permitSHA256:'9'.repeat(64)},opts),null);
 });

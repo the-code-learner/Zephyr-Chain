@@ -80,6 +80,31 @@ func TestV3GHFlyBRequesterGoProofUsesOriginalKey(t *testing.T) {
 	if run(prod, &out, &errOut) != 0 {
 		t.Fatal("protected-main proof mode refused exact local scope")
 	}
+	permit := strings.Repeat("d", 64)
+	claim := append([]string{}, prod...)
+	claim[len(args)] = "-mode=prove-b-requester-permit"
+	claim = append(claim, "-b-permit-sha256="+permit)
+	out.Reset()
+	if run(claim, &out, &errOut) != 0 {
+		t.Fatal("protected-main permit proof refused")
+	}
+	var bound bRequesterProof
+	if json.Unmarshal(out.Bytes(), &bound) != nil || bound.Protocol != bRequesterPermitProofProtocol ||
+		bound.PermitSHA256 != permit || bound.PublicKeyB64 != proof.PublicKeyB64 {
+		t.Fatal("permit proof did not use original key and domain")
+	}
+	boundSig, err := base64.StdEncoding.DecodeString(bound.SignatureB64)
+	boundMessage, _ := json.Marshal([]string{bRequesterPermitProofProtocol, s.SHA, s.Run, s.Attempt, challenge, pin, permit, digest})
+	if err != nil || mldsa.Verify(key.PublicKey(), boundMessage, boundSig, nil) != nil ||
+		mldsa.Verify(key.PublicKey(), message, boundSig, nil) == nil {
+		t.Fatal("permit proof not domain-separated from enrollment")
+	}
+	for _, bad := range [][]string{claim[:len(claim)-1], append(append([]string{}, prod...), "-b-permit-sha256="+permit)} {
+		out.Reset()
+		if run(bad, &out, &errOut) == 0 || out.Len() != 0 {
+			t.Fatal("ambiguous permit proof arguments accepted")
+		}
+	}
 	t.Setenv("GITHUB_WORKFLOW_REF", "foreign/workflow")
 	if run(prod, &out, &errOut) == 0 {
 		t.Fatal("foreign workflow accepted")
