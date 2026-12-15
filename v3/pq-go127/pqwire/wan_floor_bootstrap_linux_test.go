@@ -99,21 +99,21 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 		"-history", writeMaterialInput("material-history.json", hw),
 		"-voter-public", writeMaterialInput("material-voter.pub", voter.PublicKey().Bytes()),
 		"-wan-client-public", writeMaterialInput("material-client.pub", client.PublicKey().Bytes())}
-	candidate, err := exec.CommandContext(ctx, filepath.Join(bin, "zephyr-v3-enroll-research"), materialArgs...).Output()
+	materialWire, err := exec.CommandContext(ctx, filepath.Join(bin, "zephyr-v3-enroll-research"), materialArgs...).Output()
 	var material struct {
 		InitialB64      string `json:"initialB64"`
 		HistoryB64      string `json:"historyB64"`
 		ClientPublicB64 string `json:"clientPublicB64"`
 	}
-	if err != nil || json.Unmarshal(candidate, &material) != nil ||
+	if err != nil || json.Unmarshal(materialWire, &material) != nil ||
 		material.InitialB64 != base64.StdEncoding.EncodeToString(wire) ||
 		material.HistoryB64 != base64.StdEncoding.EncodeToString(hw) ||
 		material.ClientPublicB64 != base64.StdEncoding.EncodeToString(client.PublicKey().Bytes()) {
-		t.Fatal("public candidate differs from independently verified fixture", err)
+		t.Fatal("public materialWire differs from independently verified fixture", err)
 	}
 	canonicalMaterial, err := json.Marshal(material)
-	if err != nil || !bytes.Equal(candidate, append(canonicalMaterial, '\n')) {
-		t.Fatal("noncanonical or extra candidate fields")
+	if err != nil || !bytes.Equal(materialWire, append(canonicalMaterial, '\n')) {
+		t.Fatal("noncanonical or extra materialWire fields")
 	}
 	badPin := g.pin
 	badPin.ManifestCommitment[0] ^= 1
@@ -135,7 +135,7 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 		a := append([]string(nil), materialArgs...)
 		a[bad.index] = bad.path
 		if out, err := exec.CommandContext(ctx, filepath.Join(bin, "zephyr-v3-enroll-research"), a...).Output(); err == nil || len(out) != 0 {
-			t.Fatal("invalid public material emitted candidate", bad.index)
+			t.Fatal("invalid public material emitted materialWire", bad.index)
 		}
 	}
 	t.Log("ZAR3_WAN_PUBLIC_MATERIAL_PREPARATION_EXECUTABLE_PASS")
