@@ -122,8 +122,11 @@ async function verify(input,expected,fetcher,clock,lab,diagnostic){
       !/^[A-Za-z0-9._-]{1,120}$/.test(header.kid)||
       !claimsAllowed(claims,e,aud,now,lab))return null;
     stage('JWKS_FETCH');
-    const response=await fetcher(JWKS,{method:'GET',redirect:'error',
+    // Workerd supports manual redirects without the new fetch_redirect_error
+    // flag; never follow a redirect, and accept only direct HTTP 200.
+    const response=await fetcher(JWKS,{method:'GET',redirect:'manual',
       signal:AbortSignal.timeout(6000),headers:{Accept:'application/json'}});
+    stage('JWKS_RESPONSE');
     if(response.status!==200||response.redirected)return null;
     stage('JWKS_DECODE');
     const keys=(await boundedJSON(response)).keys;

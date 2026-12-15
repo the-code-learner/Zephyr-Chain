@@ -28,7 +28,9 @@ function token(changes={},key=rsa.privateKey){
   const payload=b64({alg:'RS256',kid:pub.kid})+'.'+b64({...base,...changes});
   return payload+'.'+sign('RSA-SHA256',Buffer.from(payload),key).toString('base64url');
 }
-const fetcher=async url=>{
+const fetcher=async (url,init)=>{
+  if(init){assert.equal(init.method,'GET');assert.equal(init.redirect,'manual');
+    assert.deepEqual(init.headers,{Accept:'application/json'});}
   assert.equal(url,'https://token.actions.githubusercontent.com/.well-known/jwks');
   return Response.json({keys:[pub]});
 };
@@ -210,4 +212,25 @@ test('lab-only ledger uses same database CAS but never produces a production can
  assert.equal(responses.filter(r=>r.state==='LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL').length,1);
  assert.ok(responses.every(r=>!r.trust_pin_approved&&!r.fly_launch_authorized&&!r.mainnet_authorized));
  assert.equal(sql.prepare('SELECT count(*) n FROM zephyr_v3_b_challenge_consumptions').get().n,1);
+});
+
+
+test('JWKS fetch is workerd-compatible and never follows or accepts redirect responses',async()=>{
+ const jwt=token(),p=await proof(jwt);
+ let calls=0;
+ const direct=async(url,init)=>{calls++;assert.equal(init.redirect,'manual');
+  assert.equal(init.method,'GET');assert.deepEqual(init.headers,{Accept:'application/json'});
+  return fetcher(url,init);};
+ assert.ok(await verify(jwt,p,expected,{...opts,fetcher:direct}));
+ assert.equal(calls,1);
+ for(const status of [301,302,303,307,308,403,429,500]){
+  let requests=0;
+  assert.equal(await verify(jwt,p,expected,{...opts,fetcher:async(url,init)=>{
+   requests++;assert.equal(init.redirect,'manual');
+   return new Response(null,{status,headers:{Location:'https://untrusted.invalid/jwks'}});
+  }}),null);
+  assert.equal(requests,1);
+ }
+ assert.equal(await verify(jwt,p,expected,{...opts,fetcher:async()=>({status:200,redirected:true})}),null);
+ assert.equal(await verify(jwt,p,expected,{...opts,fetcher:async()=>{throw Error('network unavailable');}}),null);
 });
