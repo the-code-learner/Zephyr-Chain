@@ -30,7 +30,7 @@ func newTestStrictTimeoutTimers() *testStrictTimeoutTimers {
 // target and a hard total bound. No retry after an uncertain write.
 // Evidence is published only after execute's strict CAS/readback.
 func (m *testStrictTimeoutTimers) arm(ctx context.Context, r ExperimentalAnchoredValidatorRecord, req testStrictProcessRequest, execute func(testStrictProcessRequest) testStrictProcessResponse) bool {
-	if ctx.Err() != nil || !req.Timeout || req.ReadTimeout || req.CollectTimeout ||
+	if ctx.Err() != nil || !req.Timeout || req.ReadTimeout || req.CollectTimeout || req.Progress ||
 		req.Propose || req.Advance || req.Collect || req.QC != nil || req.Phase != 0 ||
 		len(req.Relay) != 0 || req.Round < r.RoundFloor || req.Round >= MaxExperimentalCertifiedRound ||
 		uint64(len(req.History.Blocks)) != r.Parent.Height || uint64(len(req.Timeouts)) != req.Round {
