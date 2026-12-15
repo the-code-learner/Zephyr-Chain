@@ -534,3 +534,94 @@ func TestV3ReadOnlyCLIWalletTransferReceipt(t *testing.T) {
 		}
 	}
 }
+
+func TestV3ReadOnlyCLIWalletDerivedCompactCheckpoint(t *testing.T) {
+	f := testBuildExecutedCLIProof(t)
+	key := f.genesis.accountKeys[1].PublicKey().Bytes()
+	arg := base64.StdEncoding.EncodeToString(key)
+	code, stdout, stderr := testRunExecutedCLI(t, f.genesis, f.tip, f.proof, "-compact-account-key-b64", arg)
+	if code != 0 {
+		t.Fatalf("derived compact export refused: %s", stderr)
+	}
+	var r executedChainSuccessDocument
+	if err := json.Unmarshal([]byte(stdout), &r); err != nil {
+		t.Fatal(err)
+	}
+	d := r.CompactAccount
+	if d == nil || !d.FullHistoryVerified || d.CompactRootInSignedHeader ||
+		d.IndependentCompactPinVerified || d.MainnetAuthorized || r.MainnetAuthorized ||
+		d.Balance != "115" || d.Nonce != "1" || d.TipHeight != "2" ||
+		d.Count != 3 || len(d.Siblings) != 2 || d.CompactRoot == d.LinearRoot ||
+		d.LinearRoot != r.VerifiedTipStateRoot || d.TipBlockHash != r.VerifiedTipBlockHash ||
+		r.VerifiedAccount != nil || r.VerifiedTransfer != nil {
+		t.Fatal("misrepresented derived compact export")
+	}
+	// Reconstruct the consumer-side descriptor and proof from the public
+	// document; compare it to pins from the separately verified full history.
+	var gp pinDocument
+	var tip executedTipDocument
+	if json.Unmarshal(f.genesis.pin, &gp) != nil || json.Unmarshal(f.tip, &tip) != nil {
+		t.Fatal("fixture pins unavailable")
+	}
+	pin, err := parsePin(gp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(s string) [32]byte {
+		v, err := parseHexDigest(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	checkpoint := pqwire.ExperimentalCheckpoint{
+		Network: pin.Network, Height: tip.Height, ActiveEpoch: tip.ActiveEpoch,
+		BlockHash: decode(tip.BlockHash), ActiveRosterRoot: decode(tip.ActiveRosterRoot),
+	}
+	descriptor := pqwire.ExperimentalCompactCheckpoint{
+		GenesisPin: pin, Tip: checkpoint, LinearStateRoot: decode(tip.AccountRoot),
+		CompactRoot: decode(d.CompactRoot), AccountCount: d.Count,
+	}
+	path := pqwire.ExperimentalCompactAccountProof{
+		Count: d.Count, Index: d.Index, Balance: 115, Nonce: 1,
+	}
+	for _, sibling := range d.Siblings {
+		path.Siblings = append(path.Siblings, decode(sibling))
+	}
+	// Test fixture only: the digest was exported after full verification.
+	// An actual compact-only client must obtain it from independent trust.
+	got, err := pqwire.VerifyPinnedExperimentalV3OnlyCompactAccount(
+		pin, checkpoint, decode(tip.AccountRoot), decode(d.DescriptorCommitment), descriptor, key, path,
+	)
+	if err != nil || got != (pqwire.ExperimentalVerifiedAccount{Exists: true, Balance: 115, Nonce: 1}) {
+		t.Fatal("derived compact export cannot be independently read")
+	}
+	var p executedBlocksDocument
+	if json.Unmarshal(f.proof, &p) != nil {
+		t.Fatal("fixture missing")
+	}
+	p.Blocks[1].Proposal.Signature[0] ^= 1
+	forged, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		proof []byte
+		args  []string
+	}{
+		{forged, []string{"-compact-account-key-b64", arg}},
+		{f.proof, []string{"-compact-account-key-b64", ""}},
+		{f.proof, []string{"-compact-account-key-b64", base64.StdEncoding.EncodeToString(unknown.PublicKey().Bytes())}},
+		{f.proof, []string{"-compact-account-key-b64", arg, "-account-key-b64", arg}},
+		{f.proof, []string{"-compact-account-key-b64", arg, "-transfer-commitment-hex", strings.Repeat("a", 64)}},
+	} {
+		code, stdout, _ := testRunExecutedCLI(t, f.genesis, f.tip, tc.proof, tc.args...)
+		if code == 0 || stdout != "" {
+			t.Fatal("invalid compact request emitted output")
+		}
+	}
+}

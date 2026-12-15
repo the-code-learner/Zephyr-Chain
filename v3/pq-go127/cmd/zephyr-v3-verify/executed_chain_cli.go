@@ -62,6 +62,7 @@ type executedChainSuccessDocument struct {
 
 	VerifiedAccount  *verifiedAccountDocument  `json:"verified_account,omitempty"`
 	VerifiedTransfer *verifiedTransferDocument `json:"verified_transfer,omitempty"`
+	CompactAccount   *compactAccountDocument   `json:"derived_compact_account,omitempty"`
 }
 
 // This command cannot create transactions, keys, validators, ledger state,
@@ -77,7 +78,7 @@ func runExecutedChain(
 	genesisRoster []pqwire.Validator,
 	genesisAccounts []pqwire.ExperimentalAccount,
 	genesisReport successDocument,
-	accountKeyB64, transferHex string,
+	accountKeyB64, transferHex, compactKeyB64 string,
 ) int {
 	refuse := func(reason string) int {
 		fmt.Fprintln(stderr, "refused: "+reason)
@@ -129,7 +130,24 @@ func runExecutedChain(
 	}
 	var account *verifiedAccountDocument
 	var transfer *verifiedTransferDocument
-	if transferHex != "" {
+	var compact *compactAccountDocument
+	if compactKeyB64 != "" {
+		key, err := decodePublicKey(compactKeyB64)
+		if err != nil || base64.StdEncoding.EncodeToString(key) != compactKeyB64 {
+			return refuse("noncanonical compact account key")
+		}
+		d, path, err := pqwire.DerivePinnedExperimentalV3OnlyCompactAccount(
+			genesisCert, genesisPin, council, genesisRoster, genesisAccounts,
+			proof.Blocks, expectedTip, stateRoot, key,
+		)
+		if err != nil {
+			return refuse("cannot derive compact proof from complete independently pinned history")
+		}
+		compact, err = compactAccountReport(d, path, key)
+		if err != nil {
+			return refuse("invalid derived compact checkpoint")
+		}
+	} else if transferHex != "" {
 		commitment, err := parseHexDigest(transferHex)
 		if err != nil || commitment == ([32]byte{}) {
 			return refuse("invalid independent transfer message commitment")
@@ -186,6 +204,7 @@ func runExecutedChain(
 	}
 	report.VerifiedAccount = account
 	report.VerifiedTransfer = transfer
+	report.CompactAccount = compact
 	report.Protocol = "zephyr/v3/ML-DSA-65/experimental/verify-executed-chain-only"
 	report.MainnetAuthorized = false
 	encoder := json.NewEncoder(out)
