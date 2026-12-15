@@ -17,11 +17,18 @@ export async function executeOperatorControl(env,event){
     // input must not select an operation, target, key or provider command.
     const mode=env?.ZEPHYR_OPERATOR_MODE;
     if(!['binding-probe-v1','observe-public-v1'].includes(mode)||
-       !/^[a-zA-Z0-9_-]{1,80}$/.test(env?.ZEPHYR_OPERATOR_INSTANCE||'')||
-       event?.instanceId!==env.ZEPHYR_OPERATOR_INSTANCE||
-       event?.workflowName!=='zephyr-v3-wan-operator-control'||
-       event.schedule!==undefined||
-       !(event.payload===undefined||event.payload===null||keys(event.payload,'')))return refused();
+       !/^[a-zA-Z0-9_-]{1,80}$/.test(env?.ZEPHYR_OPERATOR_INSTANCE||''))return refused();
+    // Only bounded reason codes, never the received event or settings.
+    if(event?.instanceId!==env.ZEPHYR_OPERATOR_INSTANCE)
+      return result('WAN_CONTROL_REFUSED',{reason:'INSTANCE_MISMATCH'});
+    if(event?.workflowName!=='zephyr-v3-wan-operator-control')
+      return result('WAN_CONTROL_REFUSED',{reason:'WORKFLOW_MISMATCH'});
+    if(event.schedule!==undefined)
+      return result('WAN_CONTROL_REFUSED',{reason:'SCHEDULE_FORBIDDEN'});
+    // The management API stores JSON-encoded params as a string.
+    // Accept ONLY the literal empty object, not arbitrary serialized JSON.
+    if(!(event.payload===undefined||event.payload===null||event.payload==='{}'||keys(event.payload,'')))
+      return result('WAN_CONTROL_REFUSED',{reason:'PAYLOAD_FORBIDDEN'});
     const rpc=env.FLOOR_OPERATOR_INTERNAL;
     if(mode==='binding-probe-v1'){
       // The named operator fetch is unconditionally 404, even with live
