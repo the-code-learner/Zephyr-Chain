@@ -515,6 +515,44 @@ async function handleWANPreflight(request,fetcher,now){
     original_run_oidc_verified:true,fly_resources_created:false,provider_access_attempted:false,
     private_rpc_invoked:false,source_sha:c.sha,run_id:c.run,run_attempt:c.attempt,nonce:o.nonce});
 }
+// Read-only rendezvous for an original runner awaiting an independently
+// installed exact launch-material review. Never grants launch authority:
+// the private launcher still requires its own separate switch and digest.
+// No database, service binding, Fly request, or automatic pin installation.
+async function handleWANReview(request,env,fetcher,now){
+  const deny=(status,state)=>reply(status,state);
+  if(request.method!=='POST'||env?.ZEPHYR_V3_WAN_REVIEW_STATUS_ENABLED!=='reviewed-status-v1')
+    return deny(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');
+  if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')
+    return deny(415,'ZEPHYR_V3_FLY_JSON_ONLY');
+  const c=await authenticate(request.headers.get('authorization'),fetcher,Math.floor(now/1000),wanClaimsAllowed);
+  if(!c||Date.now()>=c.expiresAtUnix*1000)return deny(401,'ZEPHYR_V3_FLY_GITHUB_OIDC_REQUIRED');
+  const len=request.headers.get('content-length');
+  if(len!==null&&(!/^[0-9]+$/.test(len)||Number(len)>1024))return deny(413,'ZEPHYR_V3_FLY_BODY_TOO_LARGE');
+  let o;
+  try{o=JSON.parse(await limitedBodyText(request.body,1024));}
+  catch(e){return deny(e?.message==='BODY_LIMIT_EXCEEDED'?413:400,'ZEPHYR_V3_WAN_INPUT_REFUSED');}
+  const keys='materialDigest,nonce,runAttempt,runID,sourceSHA';
+  if(!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).sort().join(',')!==keys||
+     o.sourceSHA!==c.sha||o.sourceSHA==='0'.repeat(40)||o.runID!==c.run||o.runAttempt!==c.attempt||
+     typeof o.nonce!=='string'||!NONCE.test(o.nonce)||typeof o.materialDigest!=='string'||! /^[a-f0-9]{64}$/.test(o.materialDigest))
+    return deny(400,'ZEPHYR_V3_WAN_INPUT_REFUSED');
+  const pending=()=>deny(409,'WAN_REVIEW_NOT_CONFIRMED');
+  const raw=env.ZEPHYR_V3_WAN_REVIEW_STATUS_PIN;
+  if(typeof raw!=='string'||raw.length>512)return pending();
+  let pin;
+  try{pin=JSON.parse(raw);}catch{return pending();}
+  if(!pin||typeof pin!=='object'||Array.isArray(pin)||
+     Object.keys(pin).sort().join(',')!=='expiresAtUnix,materialDigest,nonce,runAttempt,runID,sourceSHA')return pending();
+  // Exact configured scope only. No digest or other pin contents disclosed.
+  const nowUnix=Math.floor(Date.now()/1000);
+  if(!Number.isSafeInteger(pin.expiresAtUnix)||pin.expiresAtUnix<=nowUnix||
+     pin.expiresAtUnix-nowUnix>720||nowUnix>=c.expiresAtUnix||
+     !['sourceSHA','runID','runAttempt','nonce','materialDigest'].every(k=>pin[k]===o[k]))return pending();
+  return reply(200,'WAN_REVIEW_PIN_MATCHED',{
+    independent_review_pin_matched:true,launch_authorized:false,
+    provider_access_attempted:false,private_rpc_invoked:false,fly_resources_created:false});
+}
 const WAN_STATES=Object.freeze({
   'wan-launch':['WAN_MACHINE_CONFIG_CONFIRMED','WAN_MACHINE_CONFIRMED_RESPONSE_EXPIRED','WAN_LAUNCH_UNCERTAIN','WAN_LAUNCH_REFUSED','PEER_RPC_DISABLED'],
   'wan-peer':['PEER_ACTIVE_CONFIRMED','PEER_ACTIVE_RESPONSE_EXPIRED','PEER_REVOKED_CONFIRMED','PEER_RPC_REFUSED','PEER_RPC_DISABLED','PEER_LEASE_REQUIRED','PEER_LEASE_REFUSED','PEER_PREFLIGHT_REFUSED','PEER_ADD_UNCERTAIN','PEER_REVOKE_PENDING','PEER_RECONCILIATION_REFUSED'],
@@ -605,6 +643,7 @@ async function handle(request,env,{fetcher=fetch,now=Date.now(),
     suffix=url.pathname.slice(PREFIX.length);
   }catch{return reply(404,'ZEPHYR_V3_FLY_ROUTE_NOT_FOUND');}
   if(suffix==='wan-preflight')return handleWANPreflight(request,fetcher,now);
+  if(suffix==='wan-review')return handleWANReview(request,env,fetcher,now);
   if(Object.hasOwn(WAN_STATES,suffix))return handleWAN(request,env,suffix,fetcher,now);
   if(suffix==='health'&&request.method==='GET'){
     return reply(200,'ZEPHYR_V3_FLY_SOURCE_CONTROLLER_PREPRODUCTION',
