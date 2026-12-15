@@ -97,7 +97,9 @@ func (r ExperimentalAnchoredValidatorRecord) MarshalBinary() ([]byte, error) {
 }
 
 func ParseExperimentalAnchoredValidatorRecord(raw []byte) (ExperimentalAnchoredValidatorRecord, error) {
-	fail := func() (ExperimentalAnchoredValidatorRecord, error) { return ExperimentalAnchoredValidatorRecord{}, ErrExperimentalFencing }
+	fail := func() (ExperimentalAnchoredValidatorRecord, error) {
+		return ExperimentalAnchoredValidatorRecord{}, ErrExperimentalFencing
+	}
 	if len(raw) != anchoredValidatorWireSize || !bytes.Equal(raw[:4], []byte("ZSA3")) {
 		return fail()
 	}
@@ -133,7 +135,9 @@ func absentValidatorRecord(dir, name string) bool {
 }
 
 func readAnchoredValidator(dir string) (ExperimentalAnchoredValidatorRecord, error) {
-	fail := func() (ExperimentalAnchoredValidatorRecord, error) { return ExperimentalAnchoredValidatorRecord{}, ErrExperimentalFencing }
+	fail := func() (ExperimentalAnchoredValidatorRecord, error) {
+		return ExperimentalAnchoredValidatorRecord{}, ErrExperimentalFencing
+	}
 	if !absentValidatorRecord(dir, localValidatorState) {
 		return fail()
 	}
@@ -364,7 +368,9 @@ func (v *ExperimentalAnchoredValidator) SignPrecommit(ctx context.Context, key *
 // genuine QCs. New parent and reset per-height state commit together.
 // No terminal handover or live BFT unlock is implemented.
 func (v *ExperimentalAnchoredValidator) Advance(ctx context.Context, h ExperimentalValidatorHistory, tip ExperimentalCheckpoint, root [32]byte) (ExperimentalAnchoredValidatorRecord, error) {
-	fail := func() (ExperimentalAnchoredValidatorRecord, error) { return ExperimentalAnchoredValidatorRecord{}, ErrExperimentalFencing }
+	fail := func() (ExperimentalAnchoredValidatorRecord, error) {
+		return ExperimentalAnchoredValidatorRecord{}, ErrExperimentalFencing
+	}
 	if v == nil || v.consumed.Load() || ctx == nil || ctx.Err() != nil ||
 		len(h.Blocks) == 0 || len(h.Blocks) >= MaxExperimentalChainBlocks {
 		return fail()
