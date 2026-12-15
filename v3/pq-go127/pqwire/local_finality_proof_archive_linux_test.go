@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -180,6 +181,35 @@ func TestV3FinalityArchiveSurvivesProcessDeath(t *testing.T) {
 	if !bytes.Equal(want, got) {
 		t.Fatal("archive changed proofs")
 	}
+	// The second height must store only one new block, not a second
+	// genesis or a copy of the preceding block.
+	genesis := input.Proofs[0].History
+	genesis.Blocks = nil
+	genesisWire, _ := json.Marshal(genesis)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 4 {
+		t.Fatal("expected genesis, two blocks and stable lock only", err)
+	}
+	storedGenesis, err := os.ReadFile(filepath.Join(dir, experimentalFinalityGenesisFile))
+	if err != nil || !bytes.Equal(storedGenesis, genesisWire) {
+		t.Fatal("genesis stored more than once or modified", err)
+	}
+	for i, proof := range input.Proofs {
+		want, _ := json.Marshal(proof.History.Blocks[i])
+		stored, err := os.ReadFile(experimentalFinalityProofPath(dir, proof.Tip.Height))
+		if err != nil || !bytes.Equal(stored, want) {
+			t.Fatal("nonincremental block record", i, err)
+		}
+	}
+	// A proposer whose first publication is H2 can bootstrap the
+	// exact verified prefix, without requiring the H1 proposer.
+	bootstrap := t.TempDir()
+	if os.Chmod(bootstrap, 0o700) != nil || RetainExperimentalLocalFinalityProof(bootstrap, g.pin, input.Proofs[1]) != nil {
+		t.Fatal("verified prefix bootstrap")
+	}
+	if _, err := ReadExperimentalLocalFinalityProof(bootstrap, g.pin, input.Proofs[0].Tip); err != nil {
+		t.Fatal("bootstrapped first height unavailable", err)
+	}
 	first := input.Proofs[0]
 	wrong := first.Tip
 	wrong.BlockHash[0] ^= 1
@@ -197,15 +227,33 @@ func TestV3FinalityArchiveSurvivesProcessDeath(t *testing.T) {
 	corrupt := first
 	corrupt.History.Blocks = cloneV3OnlyProposed(first.History.Blocks)
 	corrupt.History.Blocks[0].Executed.Phases.PrecommitQC.Signers[0].Signature[0] ^= 1
-	encoded, err := json.Marshal(corrupt)
+	encoded, err := json.Marshal(corrupt.History.Blocks[0])
 	if err != nil || os.WriteFile(experimentalFinalityProofPath(dir, first.Tip.Height), encoded, 0o600) != nil {
 		t.Fatal("corrupt fixture")
 	}
 	if _, err := ReadExperimentalLocalFinalityProof(dir, g.pin, first.Tip); err == nil {
 		t.Fatal("corrupt QC accepted after reopen")
 	}
-	if _, err := ReadExperimentalLocalFinalityProof(dir, g.pin, input.Proofs[1].Tip); err != nil {
-		t.Fatal("independent retained H2 proof lost", err)
+	if _, err := ReadExperimentalLocalFinalityProof(dir, g.pin, input.Proofs[1].Tip); err == nil {
+		t.Fatal("corrupt predecessor bypassed by H2")
 	}
-	t.Log("ZAR3_PUBLIC_FINALITY_ARCHIVE_SIGKILL_TWO_HEIGHT_READBACK_PASS")
+	// A missing predecessor must likewise fail closed, and a retain
+	// request must not silently fill a hole before an existing block.
+	if os.Remove(experimentalFinalityProofPath(bootstrap, 1)) != nil {
+		t.Fatal("missing-prefix fixture")
+	}
+	if _, err := ReadExperimentalLocalFinalityProof(bootstrap, g.pin, input.Proofs[1].Tip); err == nil {
+		t.Fatal("missing predecessor accepted")
+	}
+	if RetainExperimentalLocalFinalityProof(bootstrap, g.pin, input.Proofs[1]) == nil {
+		t.Fatal("archive hole silently repaired")
+	}
+	legacy := t.TempDir()
+	if os.Chmod(legacy, 0o700) != nil || os.WriteFile(filepath.Join(legacy, "final-00000000000000000001.json"), []byte("{}"), 0o600) != nil {
+		t.Fatal("old format fixture")
+	}
+	if RetainExperimentalLocalFinalityProof(legacy, g.pin, first) == nil {
+		t.Fatal("old snapshot format implicitly migrated")
+	}
+	t.Log("ZFP3_INCREMENTAL_ARCHIVE_SIGKILL_PREFIX_INTEGRITY_PASS")
 }
