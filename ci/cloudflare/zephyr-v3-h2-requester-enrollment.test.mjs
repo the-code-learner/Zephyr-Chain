@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {createResearchOnlyBChallengeLedger,ISSUE_SQL,CONSUME_SQL}
+import {createResearchOnlyBChallengeLedger,createResearchOnlyLabBChallengeLedger,ISSUE_SQL,CONSUME_SQL}
   from './zephyr-v3-h2-requester-enrollment-challenge.mjs';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
@@ -28,7 +28,9 @@ function token(changes={},key=rsa.privateKey){
   const payload=b64({alg:'RS256',kid:pub.kid})+'.'+b64({...base,...changes});
   return payload+'.'+sign('RSA-SHA256',Buffer.from(payload),key).toString('base64url');
 }
-const fetcher=async url=>{
+const fetcher=async (url,init)=>{
+  if(init){assert.equal(init.method,'GET');assert.equal(init.redirect,'manual');
+    assert.deepEqual(init.headers,{Accept:'application/json'});}
   assert.equal(url,'https://token.actions.githubusercontent.com/.well-known/jwks');
   return Response.json({keys:[pub]});
 };
@@ -189,4 +191,46 @@ test('actual SQLite blocks REPLACE, UPSERT, update/delete, expired and absent ch
   assert.throws(()=>sql.exec('DELETE FROM '+table));
   assert.throws(()=>sql.exec('UPDATE '+table+' SET challenge=challenge'));
  }
+});
+
+test('lab-only ledger uses same database CAS but never produces a production candidate',async t=>{
+ const {db,sql}=actualSQLite(t);
+ const ref='refs/pull/440/merge';
+ const scope={...scopeOf(),ref,workflowSHA:expected.sha};
+ const ledger=createResearchOnlyLabBChallengeLedger({db,expectedScope:scope,fetcher,clock:liveClock});
+ const issued=await ledger.issue();
+ assert.equal(issued.state,'CHALLENGE_ISSUED');
+ const e={...scopeOf(),challenge:issued.challenge};
+ const n=liveClock();
+ const jwt=token({aud:labBEnrollmentAudience(pin,e.challenge),ref,event_name:'pull_request',
+  workflow_ref:'the-code-learner/Zephyr-Chain/.github/workflows/v3-h2-requester-enrollment.yml@'+ref,
+  sub:'repo:the-code-learner/Zephyr-Chain:pull_request',iat:n-1,nbf:n-1,exp:n+240});
+ const input={authorization:'Bearer '+jwt,proof:await proof(jwt,e)};
+ const prod=createResearchOnlyBChallengeLedger({db,expectedScope:scopeOf(),fetcher,clock:liveClock});
+ assert.equal((await prod.consume(input)).state,'NO_GO_REQUESTER_PROOF');
+ const responses=await Promise.all(Array.from({length:8},()=>ledger.consume(input)));
+ assert.equal(responses.filter(r=>r.state==='LAB_CANDIDATE_RECORDED_NO_TRUST_APPROVAL').length,1);
+ assert.ok(responses.every(r=>!r.trust_pin_approved&&!r.fly_launch_authorized&&!r.mainnet_authorized));
+ assert.equal(sql.prepare('SELECT count(*) n FROM zephyr_v3_b_challenge_consumptions').get().n,1);
+});
+
+
+test('JWKS fetch is workerd-compatible and never follows or accepts redirect responses',async()=>{
+ const jwt=token(),p=await proof(jwt);
+ let calls=0;
+ const direct=async(url,init)=>{calls++;assert.equal(init.redirect,'manual');
+  assert.equal(init.method,'GET');assert.deepEqual(init.headers,{Accept:'application/json'});
+  return fetcher(url,init);};
+ assert.ok(await verify(jwt,p,expected,{...opts,fetcher:direct}));
+ assert.equal(calls,1);
+ for(const status of [301,302,303,307,308,403,429,500]){
+  let requests=0;
+  assert.equal(await verify(jwt,p,expected,{...opts,fetcher:async(url,init)=>{
+   requests++;assert.equal(init.redirect,'manual');
+   return new Response(null,{status,headers:{Location:'https://untrusted.invalid/jwks'}});
+  }}),null);
+  assert.equal(requests,1);
+ }
+ assert.equal(await verify(jwt,p,expected,{...opts,fetcher:async()=>({status:200,redirected:true})}),null);
+ assert.equal(await verify(jwt,p,expected,{...opts,fetcher:async()=>{throw Error('network unavailable');}}),null);
 });
