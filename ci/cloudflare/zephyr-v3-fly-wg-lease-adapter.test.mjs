@@ -87,6 +87,8 @@ test('lost committed add claim is not resumable, and blocks cleanup',async t=>{
  assert.equal(await a.confirmActive(f.i,f.gateway),false);
  assert.equal(await f.authority().claimActiveRevoke(f.i),false);
  assert.deepEqual(f.state(),[['ADD_UNCERTAIN',2]]);
+ assert.equal(await f.authority().inspectActiveRevocation(f.i),false);
+ assert.equal(await f.authority().confirmReconciledActiveRevocation(f.i),false);
  assert.throws(f.cleanup);
 });
 test('lost activation or remove acknowledgement cannot authorize replay',async t=>{
@@ -159,6 +161,12 @@ test('provider adapter with real SQL lease: exact one-shot add and remove; lost 
 });
 
 test('private orchestration authenticates distinct signed WAN identity, uses real lease, and stays off HTTP',async t=>{
+ await privateOrchestrationFixture(t,false);
+});
+test('read-only reconciliation of lost ACTIVE-origin removal acknowledgement never repeats mutation',async t=>{
+ await privateOrchestrationFixture(t,true);
+});
+async function privateOrchestrationFixture(t,loseRemove){
  if(!globalThis.crypto)globalThis.crypto=webcrypto;
  const f=fixture(t);
  const pair=generateKeyPairSync('rsa',{modulusLength:2048});
@@ -198,7 +206,9 @@ test('private orchestration authenticates distinct signed WAN identity, uses rea
     return reply({data:{addWireGuardPeer:{network:f.i.network,peerip:'fdaa:0:28a6:a7b:ce2:0:a:402',endpointip:'iad1.gateway.6pn.dev',pubkey:f.gateway}}});
   }
   if(q.query===FIXED_6PN_PEER_REMOVE_MUTATION){
-    assert.deepEqual(f.state(),[['REVOKE_PENDING',4]]);removes++;present=false;
+    assert.deepEqual(f.state(),[['REVOKE_PENDING',4]]);removes++;
+    if(loseRemove)throw Error('uncertain provider removal');
+    present=false;
     return reply({data:{removeWireGuardPeer:{organization:{id:org,slug:'personal'}}}});
   }
   throw Error('unexpected provider operation');
@@ -218,10 +228,27 @@ test('private orchestration authenticates distinct signed WAN identity, uses rea
  assert.equal(result.state,'PEER_ACTIVE_CONFIRMED');assert.equal(adds,1);
  assert.deepEqual(f.state(),[['ACTIVE',3]]);assert.throws(f.cleanup);
  assert.notEqual((await manage(auth(),body)).state,'PEER_ACTIVE_CONFIRMED');assert.equal(adds,1);
+ const before=reads;
+ assert.equal((await manage(auth(),{...body,operation:'reconcile-remove'})).state,'PEER_RECONCILIATION_REFUSED');
+ assert.equal(reads,before);
  const remove=await manage(auth(),{...body,operation:'remove'});
- assert.equal(remove.state,'PEER_REVOKED_CONFIRMED');assert.equal(removes,1);
+ assert.equal(removes,1);
+ if(loseRemove){
+   assert.equal(remove.state,'PEER_REVOKE_PENDING');
+   assert.deepEqual(f.state(),[['REVOKE_PENDING',4]]);
+   assert.throws(f.cleanup);
+   assert.equal((await manage(auth(),{...body,operation:'reconcile-remove'})).state,'PEER_REVOKE_PENDING');
+   assert.throws(f.cleanup);
+   // Independent inventory now shows the delayed removal completed.
+   present=false;
+   const result=await manage(auth(),{...body,operation:'reconcile-remove'});
+   assert.equal(result.state,'PEER_REVOKED_CONFIRMED');
+   assert.equal(result.reconciledReadOnly,true);
+   assert.equal(removes,1);
+   assert.equal((await manage(auth(),{...body,operation:'reconcile-remove'})).state,'PEER_RECONCILIATION_REFUSED');
+ }else assert.equal(remove.state,'PEER_REVOKED_CONFIRMED');
  assert.deepEqual(f.state(),[['REVOKED',5]]);f.cleanup();
-});
+}
 
 test('role is immutable; legacy parent cannot acquire a WAN peer lease',async t=>{
  const f=fixture(t,'legacy-source');

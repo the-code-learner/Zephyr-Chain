@@ -863,7 +863,7 @@ export function createResearchOnlyPrivateFloorPeerOrchestration({
     try{
       if(!body||typeof body!=='object'||Array.isArray(body)||
          Object.keys(body).sort().join(',')!=='client_pubkey,nonce,operation,runAttempt,runID,sourceSHA'||
-         !['add','remove'].includes(body.operation)||!canonicalOriginalGHWireGuardPublicKey(body.client_pubkey)||
+         !['add','remove','reconcile-remove'].includes(body.operation)||!canonicalOriginalGHWireGuardPublicKey(body.client_pubkey)||
          body.sourceSHA!==independentlyReviewedSource)
         return denied();
       const c=await verify(authorization,fetcher,clock(),floorPeerClaimsAllowed);
@@ -873,6 +873,24 @@ export function createResearchOnlyPrivateFloorPeerOrchestration({
       if(!live())return denied();
       const {identity}=exactPeerOperationContext(c,body.nonce,body.client_pubkey);
       const authority=createOriginalRunPeerLeaseAuthority(db,identity,{clock});
+      if(body.operation==='reconcile-remove'){
+        // No provider mutation here. Observe a pre-existing, positively
+        // ACTIVE-origin revocation fence BEFORE the complete readback.
+        // An ambiguous add can complete late and is never eligible.
+        if(!await authority.inspectActiveRevocation(identity)||!live())
+          return peerResult('PEER_RECONCILIATION_REFUSED');
+        const {scope}=exactPeerOperationContext(c,body.nonce,body.client_pubkey);
+        const org=await queryFly6PNOrgReadOnly(token,fetcher);
+        if(org.status!==200)return peerResult('PEER_REVOKE_PENDING');
+        const app=await queryFly6PNAppInventoryReadOnly(token,fetcher,scope,'after-create');
+        if(app.status!==200)return peerResult('PEER_REVOKE_PENDING');
+        const after=await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope,
+          org.private_fly_graphql_org_id,{phase:'after-remove',clientKey:body.client_pubkey});
+        if(after.status!==200||!live())return peerResult('PEER_REVOKE_PENDING');
+        if(!await authority.confirmReconciledActiveRevocation(identity))
+          return peerResult('PEER_REVOKE_PENDING');
+        return peerResult('PEER_REVOKED_CONFIRMED',{exactPeerAbsent:true,reconciledReadOnly:true});
+      }
       // Reserve ONLY after provider read-only preflight reaches claimAdd.
       // No automatic re-reservation/retry after an uncertain SQL result.
       const fenced=Object.freeze({
