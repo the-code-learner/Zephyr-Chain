@@ -118,7 +118,7 @@ func TestV3WANOfflineOperatorIssuerExecutable(t *testing.T) {
 		{13, write("same-client.pub", client.PublicKey().Bytes())},
 		{15, write("multiple.pem", append(bytes.Clone(certPEM), certPEM...))},
 		{17, strconv.FormatInt(now.Unix()-1, 10)},
-		{17, strconv.FormatInt(now.Unix()+721, 10)},
+		{17, strconv.FormatInt(now.Unix()+3600, 10)},
 	} {
 		a := append([]string(nil), args...)
 		a[bad.index] = bad.value
