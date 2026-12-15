@@ -7,8 +7,9 @@ import {spawnSync} from 'node:child_process';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {exactPrivate6PNPlan,FIXED_6PN_PEER_MUTATION,FIXED_6PN_PEER_REMOVE_MUTATION} from './zephyr-v3-fly-6pn-private-contract.mjs';
-import {executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove,createResearchOnlyPrivateFloorPeerOrchestration,handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
+import {executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove,createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
 import {reserveOriginalRunPeerLease,createOriginalRunPeerLeaseAuthority} from './zephyr-v3-fly-wg-lease-adapter.mjs';
+import {wanFloorMaterialDigest,exactWanFloorMachinePayload} from './zephyr-v3-wan-floor-machine-contract.mjs';
 const here=fileURLToPath(new URL('.',import.meta.url));
 const bridge=`
 import sys,json,sqlite3,pathlib
@@ -48,7 +49,7 @@ function fixture(t,role='wan-floor'){
  const i={...context,appName:plan.appName,network:plan.network,peerName:plan.peerName,clientPublicKey:Buffer.alloc(32,7).toString('base64')};
  const id='701-1-'+context.nonce.slice(0,16);
  const gateway=Buffer.alloc(32,9).toString('base64');
- call({sql:"INSERT INTO zephyr_v3_fly_jobs (id,source_sha,run_id,attempt,nonce,app_name,state,created_ms,deadline_ms,lab_role,create_app_http,create_machine_http,machine_id) VALUES (?,?,?,?,?,?,'RUNNING',?,?,?,201,201,'1234567890abcdef')",
+ if(role!==null)call({sql:"INSERT INTO zephyr_v3_fly_jobs (id,source_sha,run_id,attempt,nonce,app_name,state,created_ms,deadline_ms,lab_role,create_app_http,create_machine_http,machine_id) VALUES (?,?,?,?,?,?,'RUNNING',?,?,?,201,201,'1234567890abcdef')",
  args:[id,i.sourceSHA,i.runID,i.runAttempt,i.nonce,i.appName,1000000,1500000,role]});
  const opts={clock:()=>clock};
  return {i,id,gateway,db,opts,call,advance(n){clock=n;},lose(){lost=true;},
@@ -293,5 +294,82 @@ test('signed legacy broker cannot delete WAN parent or bypass role fence with mi
   f.call({sql:"UPDATE zephyr_v3_fly_jobs SET state='CLEANUP_PENDING' WHERE id=?",args:[f.id]});
   assert.equal((await invoke(env)).status,role==='legacy-source'?200:403);
   assert.equal(deletes,role==='legacy-source'?1:0);
+ }
+});
+
+test('private launch uses actual SQL exclusive parent and exact Machine readback; uncertainty burns claim',async t=>{
+ if(!globalThis.crypto)globalThis.crypto=webcrypto;
+ const pair=generateKeyPairSync('rsa',{modulusLength:2048});
+ const jwk={...pair.publicKey.export({format:'jwk'}),kid:'wan-launch',use:'sig',alg:'RS256'};
+ const repo='the-code-learner/Zephyr-Chain',org='Organization_PrivateFixture';
+ for(const fault of ['none','lost-claim','lost-app','wrong-config','lost-machine']){
+  const f=fixture(t,null);
+  const context={sourceSHA:f.i.sourceSHA,runID:f.i.runID,runAttempt:f.i.runAttempt,nonce:f.i.nonce};
+  const material={initialB64:Buffer.from('public fixture').toString('base64'),
+   historyB64:Buffer.from('{}').toString('base64'),clientPublicB64:Buffer.alloc(1952,7).toString('base64')};
+  const digest=await wanFloorMaterialDigest(context,material);
+  const expected=await exactWanFloorMachinePayload(context,material,{sourceSHA:context.sourceSHA,materialDigest:digest});
+  const claims={iss:'https://token.actions.githubusercontent.com',aud:'zephyr-v3-fly-floor-peer-v1',
+   repository:repo,repository_id:'1014484821',repository_owner_id:'142033899',repository_visibility:'public',
+   runner_environment:'github-hosted',workflow_ref:repo+'/.github/workflows/v3-fly-floor-wan.yml@refs/heads/main',
+   ref:'refs/heads/main',event_name:'workflow_dispatch',sub:'repo:'+repo+':ref:refs/heads/main',
+   sha:context.sourceSHA,run_id:context.runID,run_attempt:context.runAttempt,iat:1000,nbf:999,exp:1400};
+  const b64=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
+  function auth(overrides={}){
+   const p=b64({alg:'RS256',kid:jwk.kid})+'.'+b64({...claims,...overrides});
+   return 'Bearer '+p+'.'+sign('RSA-SHA256',Buffer.from(p),pair.privateKey).toString('base64url');
+  }
+  const token='FlyV1 fm2_'+'a'.repeat(60),mid='1234567890abcdef';
+  let present=false,appPosts=0,machinePosts=0,providerReads=0;
+  const parent=()=>f.call({sql:'SELECT state,lab_role FROM zephyr_v3_fly_jobs',args:[],read:true});
+  const reply=(x,status=200)=>new Response(JSON.stringify(x),{status});
+  const fetcher=async(url,opt)=>{
+   if(url==='https://token.actions.githubusercontent.com/.well-known/jwks')return reply({keys:[jwk]});
+   providerReads++;assert.equal(opt.headers.Authorization,token);assert.equal(opt.redirect,'manual');
+   if(url==='https://api.machines.dev/v1/apps?org_slug=personal')
+    return reply({total_apps:present?1:0,apps:present?[{name:f.i.appName,network:f.i.network}]:[]});
+   if(url==='https://api.fly.io/graphql'){
+    const q=JSON.parse(opt.body).query;
+    if(q==='query { organization(slug: "personal") { id slug paidPlan } }')
+     return reply({data:{organization:{id:org,slug:'personal',paidPlan:false}}});
+    assert.equal(q,'query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }');
+    return reply({data:{organization:{id:org,slug:'personal',wireGuardPeers:{totalCount:0,nodes:[]}}}});
+   }
+   if(url==='https://api.machines.dev/v1/apps'&&opt.method==='POST'){
+    assert.deepEqual(parent(),[['CREATING_APP','wan-floor']]);appPosts++;present=true;
+    assert.deepEqual(JSON.parse(opt.body),{name:f.i.appName,org_slug:'personal',network:f.i.network});
+    if(fault==='lost-app')throw Error('lost app response');
+    return reply({name:f.i.appName},201);
+   }
+   const base='https://api.machines.dev/v1/apps/'+f.i.appName+'/machines';
+   if(url===base&&opt.method==='POST'){
+    assert.deepEqual(parent(),[['APP_CREATED','wan-floor']]);machinePosts++;
+    assert.deepEqual(JSON.parse(opt.body),expected);
+    if(fault==='lost-machine')throw Error('lost machine response');
+    return reply({id:mid},201);
+   }
+   assert.equal(url,base+'/'+mid);assert.equal(opt.method,'GET');
+   const config=structuredClone(expected.config);
+   if(fault==='wrong-config')config.services=[{protocol:'tcp',internal_port:19473}];
+   return reply({id:mid,name:expected.name,region:expected.region,state:'started',config});
+  };
+  const launch=createResearchOnlyPrivateWanFloorLauncher({db:f.db,token,independentlyReviewedSource:context.sourceSHA,
+   independentlyReviewedMaterialDigest:digest,fetcher,...f.opts});
+  const body={...context,material};
+  assert.equal((await launch(auth({aud:'zephyr-v3-fly-source-smoke-v1'}),body)).state,'WAN_LAUNCH_REFUSED');
+  assert.equal((await launch(auth(),{...body,material:{...material,historyB64:'YQ=='}})).state,'WAN_LAUNCH_REFUSED');
+  assert.equal(providerReads,0);assert.deepEqual(parent(),[]);
+  if(fault==='lost-claim')f.lose();
+  const result=await launch(auth(),body);
+  assert.equal(result.state,fault==='none'?'WAN_MACHINE_CONFIG_CONFIRMED':'WAN_LAUNCH_UNCERTAIN');
+  assert.equal(appPosts,fault==='lost-claim'?0:1);
+  assert.equal(machinePosts,['none','wrong-config','lost-machine'].includes(fault)?1:0);
+  assert.deepEqual(parent(),[[fault==='none'?'RUNNING':['wrong-config','lost-machine'].includes(fault)?'APP_CREATED':'CREATING_APP','wan-floor']]);
+  assert.equal(result.actualTunnelVerified,false);
+  assert.equal(result.executedBFTFinalityVerified,false);
+  assert.equal(await f.reserve(),fault==='none');
+  const counts=[appPosts,machinePosts];
+  assert.notEqual((await launch(auth(),body)).state,'WAN_MACHINE_CONFIG_CONFIRMED');
+  assert.deepEqual([appPosts,machinePosts],counts);
  }
 });

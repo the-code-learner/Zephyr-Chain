@@ -7,6 +7,7 @@ on:
       - 'ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql'
       - 'ci/cloudflare/zephyr-v3-fly-wg-lease-adapter*'
       - 'ci/cloudflare/zephyr-v3-fly-wan-role-d1.sql'
+      - 'ci/cloudflare/zephyr-v3-wan-floor-*'
       - 'ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
@@ -18,6 +19,7 @@ on:
       - 'ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql'
       - 'ci/cloudflare/zephyr-v3-fly-wg-lease-adapter*'
       - 'ci/cloudflare/zephyr-v3-fly-wan-role-d1.sql'
+      - 'ci/cloudflare/zephyr-v3-wan-floor-*'
       - 'ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
@@ -68,3 +70,8 @@ jobs:
 
       - name: Parse private named Worker RPC entrypoint (no deployment)
         run: node --check ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs
+
+      - name: Validate fixed private WAN Machine payload and guest bootstrap syntax
+        run: |
+          node --test ci/cloudflare/zephyr-v3-wan-floor-machine-contract.test.mjs
+          sh -n ci/cloudflare/zephyr-v3-wan-floor-bootstrap.sh

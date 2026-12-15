@@ -5,10 +5,11 @@
 // ONLY the immutable Zephyr V3 source-only crypto smoke API calls are allowed.
 // No production V3, BFT/QC signer, P-256, mainnet, CORTEX route or database writes.
 import {machinePayload,directMachinePayload,appName,claimsAllowed,exactRunPrivateNetwork} from './zephyr-v3-fly-controller.mjs';
-import {exactPrivate6PNPlan,exactPrivatePeerMutationSpec,exactPrivatePeerRemovalSpec,
+import {exactPrivate6PNPlan,exactPrivateAppCreateBody,exactPrivatePeerMutationSpec,exactPrivatePeerRemovalSpec,
   exactPrivatePeerClientWireGuardParameters,verifyPrivatePeerRemovalReceipt}
   from './zephyr-v3-fly-6pn-private-contract.mjs';
 import {reserveOriginalRunPeerLease,createOriginalRunPeerLeaseAuthority} from './zephyr-v3-fly-wg-lease-adapter.mjs';
+import {exactWanFloorMachinePayload} from './zephyr-v3-wan-floor-machine-contract.mjs';
 
 const PREFIX='/_zephyr/v3/fly/v1/';
 const AUDIENCE='zephyr-v3-fly-source-smoke-v1';
@@ -926,4 +927,102 @@ async function legacyJobAllowsCommand(db,c,body){
     if(body.method==='POST'&&body.path==='')return row.state==='CREATING_APP';
     return body.method==='POST'&&row.state==='APP_CREATED';
   }catch{return false;}
+}
+
+// Separate private launch RPC. Not an HTTP route. Only this invocation
+// can create its exact app/Machine after a positive exclusive SQL claim.
+// No automatic retry, adoption of an existing Machine or cleanup.
+function sameCanonicalValue(a,b){
+  if(a===b)return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+  const keys=Object.keys(a).sort(),other=Object.keys(b).sort();
+  return keys.length===other.length&&keys.every((k,i)=>k===other[i]&&sameCanonicalValue(a[k],b[k]));
+}
+function exactWanMachineReadback(m,id,expected){
+  if(!m||m.id!==id||m.name!==expected.name||m.region!==expected.region||
+     !['created','starting','started'].includes(m.state)||!m.config||
+     typeof m.config!=='object'||Array.isArray(m.config))return false;
+  // Only documented harmless omissions from the requested config.
+  // Unknown provider normalization must be reviewed, not ignored.
+  const actual={...m.config};
+  if(actual.auto_destroy===undefined)actual.auto_destroy=false;
+  if(actual.services===undefined)actual.services=[];
+  return sameCanonicalValue(actual,expected.config);
+}
+async function wanRest(token,fetcher,method,path,body){
+  const init={method,redirect:'manual',signal:AbortSignal.timeout(18000),
+    headers:{Authorization:token,Accept:'application/json'}};
+  if(body!==null){init.headers['Content-Type']='application/json';init.body=JSON.stringify(body);}
+  const r=await fetcher(API+path,init);
+  if(r.redirected)throw Error('WAN_PROVIDER_REDIRECT');
+  let packet=null;
+  if(r.status>=200&&r.status<300)packet=JSON.parse(await limited(r.body,262144));
+  return {status:r.status,packet};
+}
+export function createResearchOnlyPrivateWanFloorLauncher({
+  db,token,independentlyReviewedSource,independentlyReviewedMaterialDigest,fetcher=fetch,clock=Date.now
+}={}){
+  if(typeof db?.prepare!=='function'||typeof token!=='string'||
+     !token.startsWith('FlyV1 fm2_')||token.length<30||token.length>2048||
+     !SHA.test(independentlyReviewedSource||'')||independentlyReviewedSource==='0'.repeat(40)||
+     !/^[a-f0-9]{64}$/.test(independentlyReviewedMaterialDigest||'')||
+     typeof fetcher!=='function'||typeof clock!=='function')
+    throw Error('WAN_LAUNCH_CONFIGURATION_REQUIRED');
+  return async function launch(authorization,body){
+    let claimed=false;
+    const uncertain=()=>peerResult('WAN_LAUNCH_UNCERTAIN');
+    const refused=()=>peerResult('WAN_LAUNCH_REFUSED');
+    try{
+      if(!body||typeof body!=='object'||Array.isArray(body)||
+         Object.keys(body).sort().join(',')!=='material,nonce,runAttempt,runID,sourceSHA'||
+         body.sourceSHA!==independentlyReviewedSource)return refused();
+      const c=await verify(authorization,fetcher,clock(),floorPeerClaimsAllowed);
+      if(!c||!contextBody(body,c)||c.sha!==independentlyReviewedSource)return refused();
+      const context={sourceSHA:c.sha,runID:c.run,runAttempt:c.attempt,nonce:body.nonce};
+      const plan=exactPrivate6PNPlan(context);
+      const payload=await exactWanFloorMachinePayload(context,body.material,{
+        sourceSHA:independentlyReviewedSource,materialDigest:independentlyReviewedMaterialDigest});
+      const start=clock(),deadline=start+720000;
+      const live=()=>Number.isSafeInteger(c.expiresAtUnix)&&clock()<c.expiresAtUnix*1000&&clock()<deadline;
+      if(!Number.isSafeInteger(start)||start<=0||!live())return refused();
+      const org=await queryFly6PNOrgReadOnly(token,fetcher);
+      if(org.status!==200)return refused();
+      if((await inspectExactScopedNetwork(token,fetcher,c,body.nonce,'before-create',org.private_fly_graphql_org_id)).status!==200||!live())
+        return refused();
+      const id=c.run+'-'+c.attempt+'-'+body.nonce.slice(0,16);
+      const identity=[id,c.sha,c.run,c.attempt,body.nonce,plan.appName];
+      async function change(sql,args){
+        const result=await db.prepare(sql).bind(...args).run();
+        return result?.success===true&&result?.meta?.changes===1;
+      }
+      const where=" WHERE id=? AND source_sha=? AND run_id=? AND attempt=? AND nonce=? AND app_name=? AND lab_role='wan-floor'";
+      // Existing global active-job UNIQUE index protects the organization.
+      // Loss of the INSERT acknowledgement permits no provider mutation.
+      claimed=true;
+      if(!await change("INSERT INTO zephyr_v3_fly_jobs (id,source_sha,run_id,attempt,nonce,app_name,lab_role,state,created_ms,deadline_ms) VALUES (?,?,?,?,?,?,'wan-floor','CREATING_APP',?,?)",
+        [...identity,start,deadline])||!live())return uncertain();
+      const created=await wanRest(token,fetcher,'POST','',exactPrivateAppCreateBody(plan));
+      if(created.status!==201||created.packet?.name!==plan.appName)return uncertain();
+      // Independent complete app/peer inventory, not merely a creation receipt.
+      if((await inspectExactScopedNetwork(token,fetcher,c,body.nonce,'after-create',org.private_fly_graphql_org_id)).status!==200)
+        return uncertain();
+      if(!await change("UPDATE zephyr_v3_fly_jobs SET state='APP_CREATED',create_app_http=201,checked_ms=?"+where+" AND state='CREATING_APP'",
+        [clock(),...identity])||!live())return uncertain();
+      // Only this positively acknowledged original claim may reach POST.
+      const base='/'+plan.appName+'/machines';
+      const machine=await wanRest(token,fetcher,'POST',base,payload);
+      const mid=machine.packet?.id;
+      if(![200,201].includes(machine.status)||!MID.test(mid||''))return uncertain();
+      const saved=await wanRest(token,fetcher,'GET',base+'/'+mid,null);
+      if(saved.status!==200||!exactWanMachineReadback(saved.packet,mid,payload))return uncertain();
+      if((await inspectExactScopedNetwork(token,fetcher,c,body.nonce,'after-create',org.private_fly_graphql_org_id)).status!==200)
+        return uncertain();
+      // This is a provider/configuration observation only, NOT guest
+      // readiness, authenticated responder identity or an actual tunnel.
+      if(!await change("UPDATE zephyr_v3_fly_jobs SET state='RUNNING',machine_id=?,create_machine_http=?,machine_state=?,checked_ms=?"+where+" AND state='APP_CREATED' AND create_app_http=201",
+        [mid,machine.status,saved.packet.state,clock(),...identity]))return uncertain();
+      if(!live())return peerResult('WAN_MACHINE_CONFIRMED_RESPONSE_EXPIRED');
+      return peerResult('WAN_MACHINE_CONFIG_CONFIRMED',{machineCreatedVerified:true,guestReadyVerified:false});
+    }catch{return claimed?uncertain():refused();}
+  };
 }
