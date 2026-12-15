@@ -1,0 +1,28 @@
+name: V3 original runner WAN OIDC identity preflight (NO Fly)
+on:
+  workflow_dispatch:
+    inputs:
+      run_preflight:
+        description: Explicitly request original-run identity preflight only (no Fly access)
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: v3-original-run-wan-identity
+  cancel-in-progress: false
+jobs:
+  original-run-identity:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exact original GH identity against deployed controller (no provider or RPC access)
+        run: bash scripts/v3-wan-original-run-preflight.sh
