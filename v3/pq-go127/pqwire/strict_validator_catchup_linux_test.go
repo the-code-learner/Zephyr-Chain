@@ -97,6 +97,24 @@ func TestV3PristineOrdinaryCatchupSameIdentity(t *testing.T) {
 				Phases: ExperimentalTwoPhaseCommit{PrevoteQC: pv, PrecommitQC: pc}},
 			Proposal: candidate.Proposal,
 		})
+		// Delivery admission must reject malformed evidence before
+		// calling the fail-stop runtime, even at the correct height.
+		delivery := testStrictProcessRequest{History: h, Deliver: true, Tip: tip, Root: nextRoot}
+		invalid := delivery
+		invalid.History.Blocks = cloneV3OnlyProposed(h.Blocks)
+		invalid.History.Blocks[len(h.Blocks)-1].Executed.Phases.PrecommitQC.Signers[0].Signature[0] ^= 1
+		wrongRoot := delivery
+		wrongRoot.Root[0] ^= 1
+		mixed := delivery
+		mixed.Advance = true
+		if !admitTestStrictCertifiedDelivery(records[0], delivery) ||
+			admitTestStrictCertifiedDelivery(records[0], invalid) ||
+			admitTestStrictCertifiedDelivery(records[0], wrongRoot) ||
+			admitTestStrictCertifiedDelivery(records[0], mixed) ||
+			admitTestStrictCertifiedDelivery(initial, delivery) ||
+			verifyAnchoredFloor(ctx, stores[0], records[0]) != nil {
+			t.Fatal("delivery admission or unchanged floor")
+		}
 		for i := 0; i < 3; i++ {
 			records[i], err = runtimes[i].Advance(ctx, h, tip, nextRoot, ExperimentalAnchoredOrdinary)
 			if err != nil {

@@ -37,8 +37,14 @@ func admitTestStrictCertifiedDelivery(current ExperimentalAnchoredValidatorRecor
 		last.Executed.Phases.PrecommitQC.Round < s.LastPrecommitRound {
 		return false
 	}
-	return VerifyPinnedExperimentalV3OnlyChain(req.History.Genesis, current.GenesisPin, req.History.Council,
-		req.History.Validators, req.History.Accounts, req.History.Blocks, req.Tip, req.Root) == nil
+	anchor := ExperimentalLocalValidatorProposalAnchor{JournalDigest: current.Journal.Digest, GenesisPin: current.GenesisPin, Parent: current.Parent, ParentStateRoot: current.ParentRoot}
+	candidate := ExperimentalUncommittedV3Proposal{Header: h, Transfers: last.Executed.Transfers, Proposal: last.Proposal}
+	history := req.History
+	target, _, err := verifyLocalValidatorProposalWithActivation(current.Journal, anchor, history.Genesis, history.Council,
+		history.Validators, history.Accounts, history.Blocks[:len(history.Blocks)-1], candidate, false)
+	return err == nil && target == req.Tip.BlockHash &&
+		VerifyPinnedExperimentalV3OnlyChain(history.Genesis, current.GenesisPin, history.Council,
+			history.Validators, history.Accounts, history.Blocks, req.Tip, req.Root) == nil
 }
 
 // The proposer disseminates the certified ordinary block to each
