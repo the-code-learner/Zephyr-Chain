@@ -90,8 +90,15 @@ def configure(iface, assigned, target):
                 and ipaddress.IPv6Address(addresses[0]["local"]) == local.ip)
         phase = "route-readback"
         entries = routes()
-        require(len(entries) == 1 and entries[0].get("dev") == iface
-                and ipaddress.IPv6Network(entries[0]["dst"]) == remote)
+        # iproute2 omits "dev" when the device is already a display filter.
+        # Check the only route on the owned interface, then independently
+        # read the exact destination without that filter to prove its device.
+        require(len(entries) == 1 and ipaddress.IPv6Network(entries[0]["dst"]) == remote)
+        phase = "exact-route-device-readback"
+        exact = ip_json("-6", "route", "show", "table", "main", "exact", str(remote))
+        require(len(exact) == 1 and exact[0].get("dev") == iface
+                and ipaddress.IPv6Network(exact[0]["dst"]) == remote
+                and ipaddress.IPv6Address(exact[0]["prefsrc"]) == local.ip)
         phase = "route-selection"
         selected = ip_json("-6", "route", "get", str(remote.network_address), "from", str(local.ip))
         require(len(selected) == 1 and selected[0].get("dev") == iface)
