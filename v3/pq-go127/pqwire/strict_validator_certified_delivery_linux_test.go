@@ -10,7 +10,7 @@ import (
 // Ordinary certified block delivery is separate from signing. Refuse
 // mixed operations and malformed proof before opening a signing handle.
 func validTestStrictDeliveryShape(req testStrictProcessRequest) bool {
-	return req.Deliver && !req.ReadAdvance && !req.Advance && !req.Propose && !req.Collect && !req.Certify &&
+	return req.Deliver && !req.ReadFinal && !req.RecoverFinal && !req.ReadAdvance && !req.Advance && !req.Propose && !req.Collect && !req.Certify &&
 		!req.Timeout && !req.ReadTimeout && !req.ReadReady && !req.CollectTimeout && !req.Progress &&
 		req.Round == 0 && req.Phase == 0 && req.QC == nil && len(req.Relay) == 0 && len(req.Timeouts) == 0 &&
 		req.Proposal.Header == (ExperimentalBlockHeader{}) && len(req.Proposal.Transfers) == 0 &&
@@ -71,6 +71,11 @@ func (p *testStrictPeer) deliverCertified(ctx context.Context, runtime *Experime
 	})
 	req := testStrictProcessRequest{History: history, Deliver: true, Tip: tip, Root: h.StateRoot}
 	if !admitTestStrictCertifiedDelivery(current, req) {
+		return result
+	}
+	// Retain the verified proof before any delivery attempt. This
+	// cache is read-only to peers and deliberately volatile.
+	if !p.retainFinal(req) {
 		return result
 	}
 	// The phase driver emits PREVOTE receipts followed by PRECOMMIT
@@ -135,7 +140,7 @@ func (p *testStrictPeer) deliverCertified(ctx context.Context, runtime *Experime
 // Pure query shape. The caller supplies only the expected successor
 // checkpoint, state root and predecessor digest. No authority to write.
 func validTestStrictAdvanceRead(req testStrictProcessRequest) bool {
-	return req.ReadAdvance && !req.Deliver && !req.Advance && !req.Propose && !req.Collect && !req.Certify &&
+	return req.ReadAdvance && !req.ReadFinal && !req.RecoverFinal && !req.Deliver && !req.Advance && !req.Propose && !req.Collect && !req.Certify &&
 		!req.Timeout && !req.ReadTimeout && !req.ReadReady && !req.CollectTimeout && !req.Progress &&
 		req.Round == 0 && req.Phase == 0 && req.QC == nil && len(req.Relay) == 0 && len(req.Timeouts) == 0 &&
 		req.TimeoutTarget == ([32]byte{}) && req.AdvanceFrom != ([32]byte{}) && req.Tip.Height > 0 &&
