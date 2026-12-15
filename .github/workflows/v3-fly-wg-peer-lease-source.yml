@@ -5,6 +5,7 @@ on:
     paths:
       - 'ci/cloudflare/zephyr-v3-fly-d1.sql'
       - 'ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql'
+      - 'ci/cloudflare/zephyr-v3-fly-wg-lease-adapter*'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
       - '.github/workflows/v3-fly-wg-peer-lease-source.yml'
       - 'docs/v3-gh-fly-6pn-peer-lease.md'
@@ -12,6 +13,7 @@ on:
     branches: [main]
     paths:
       - 'ci/cloudflare/zephyr-v3-fly-wg-peer-lease-d1.sql'
+      - 'ci/cloudflare/zephyr-v3-fly-wg-lease-adapter*'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
       - '.github/workflows/v3-fly-wg-peer-lease-source.yml'
   workflow_dispatch:
@@ -54,3 +56,6 @@ jobs:
           python3 -m py_compile ci/cloudflare/test_zephyr_v3_wg_peer_lease.py
           python3 ci/cloudflare/test_zephyr_v3_wg_peer_lease.py -v
           echo 'PASS: original-run peer cannot re-arm or be double-admitted; provider crypto/WAN and mainnet remain UNPROVEN.'
+
+      - name: Exercise actual lease adapter against real SQLite across fresh connections
+        run: node --test ci/cloudflare/zephyr-v3-fly-wg-lease-adapter.test.mjs
