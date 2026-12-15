@@ -9,6 +9,7 @@ import (
 	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"os"
@@ -53,6 +54,12 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatal("build standalone floor", err, string(output))
+	}
+	validatorBinary := filepath.Join(dir, "validator-research")
+	build = exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", validatorBinary, "../cmd/zephyr-v3-validator-research")
+	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatal("build standalone validator", err, string(output))
 	}
 	client, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
@@ -139,16 +146,89 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 	if _, err := newClient(wrong).Load(ctx, g.pin, voter.PublicKey().Bytes()); err == nil {
 		t.Fatal("wrong client admitted")
 	}
-	runtime, err := OpenExperimentalStrictValidatorRuntime(ctx, journalDir, voter, initial, store)
-	if err != nil {
-		t.Fatal(err)
-	}
+	voterSeed, clientSeed := voter.Bytes(), client.Bytes()
+	voterPath, clientSeedPath := write("voter.seed", voterSeed), write("floor-client.seed", clientSeed)
+	clear(voterSeed)
+	clear(clientSeed)
+	serverPath := write("responder.pub", server.PublicKey().Bytes())
 	block := f.proposed[0]
 	candidate := ExperimentalUncommittedV3Proposal{Header: block.Executed.Header, Transfers: block.Executed.Transfers,
 		Transition: block.Executed.Transition, Proposal: block.Proposal}
-	next, vote, err := runtime.VoteAdmitted(ctx, history, candidate, PurposePrevote, nil, ExperimentalAnchoredHandover)
+	// Real fixture timeout certificates; not proof of timer expiry.
+	var prefix []ExperimentalRoundTimeoutCertificate
+	for round := uint64(0); round < candidate.Proposal.Round; round++ {
+		target, err := ExperimentalRoundTimeoutTarget(parent, root, round)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var votes []Evidence
+		for _, k := range f.validatorA[:3] {
+			e, err := SignExperimental(k, PurposeRoundTimeout, parent.Network, parent.ActiveEpoch, 1, round, target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			votes = append(votes, e)
+		}
+		q, err := BuildExperimentalRoundTimeoutCertificate(parent, root, round, f.rosterA, votes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefix = append(prefix, q)
+	}
+	invoke := func(phase Purpose, qc *ExperimentalPhaseCertificate, proof []ExperimentalRoundTimeoutCertificate, want string) (ExperimentalAnchoredValidatorRecord, Evidence) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, validatorBinary, "-journal-dir", journalDir, "-expected", expected,
+			"-voter-seed", voterPath, "-client-seed", clientSeedPath, "-server-public", serverPath,
+			"-floor-address", addr, "-floor-hostname", "localhost", "-tls-root", certPath)
+		raw, err := json.Marshal(struct {
+			Operation string
+			Mode      ExperimentalAnchoredMode
+			History   ExperimentalValidatorHistory
+			Proposal  ExperimentalUncommittedV3Proposal
+			Phase     Purpose
+			QC        *ExperimentalPhaseCertificate
+			Timeouts  []ExperimentalRoundTimeoutCertificate
+		}{"vote", ExperimentalAnchoredHandover, history, candidate, phase, qc, proof})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Stdin = bytes.NewReader(raw)
+		cmd.Stderr = os.Stderr
+		output, err := cmd.Output()
+		if err != nil {
+			t.Fatal("standalone validator operation", err)
+		}
+		var reply struct {
+			Status string
+			Record []byte
+			Vote   []byte
+		}
+		if json.Unmarshal(output, &reply) != nil || reply.Status != want {
+			t.Fatal("validator reply", string(output))
+		}
+		if want != "ok" {
+			if len(reply.Record) != 0 || len(reply.Vote) != 0 {
+				t.Fatal("refusal emitted evidence")
+			}
+			return ExperimentalAnchoredValidatorRecord{}, Evidence{}
+		}
+		record, err := ParseExperimentalAnchoredValidatorRecord(reply.Record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vote, err := ParseBinary(reply.Vote)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record, vote
+	}
+	_, _ = invoke(PurposePrevote, nil, nil, "rejected")
+	if verifyAnchoredFloor(ctx, store, initial) != nil {
+		t.Fatal("invalid prefix changed floor")
+	}
+	next, vote := invoke(PurposePrevote, nil, prefix, "ok")
 	local := NewExperimentalLocalAnchoredFloorStore(floorDir)
-	if err != nil || next.Journal.Revision != 2 || vote.VerifyCryptographic(g.network, 0, PurposePrevote) != nil ||
+	if next.Journal.Revision != 2 || vote.VerifyCryptographic(g.network, 0, PurposePrevote) != nil ||
 		verifyAnchoredFloor(ctx, local, next) != nil {
 		t.Fatal("binary-backed vote", err)
 	}
@@ -231,14 +311,11 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 	if _, err := OpenExperimentalStrictValidatorRuntime(ctx, journalDir, voter, initial, store); err == nil {
 		t.Fatal("stale signer opening accepted")
 	}
-	runtime, err = OpenExperimentalStrictValidatorRuntime(ctx, journalDir, voter, next, store)
-	if err != nil {
-		t.Fatal("exact signer reopen", err)
-	}
+	// The actual validator binary reopens the exact acknowledged record.
 	// The fixture QC is a genuine ML-DSA quorum for this target.
 	qc := block.Executed.Phases.PrevoteQC
-	final, precommit, err := runtime.VoteAdmitted(ctx, history, candidate, PurposePrecommit, &qc, ExperimentalAnchoredHandover)
-	if err != nil || final.Journal.Revision != 3 || final.PreviousDigest != next.Digest ||
+	final, precommit := invoke(PurposePrecommit, &qc, prefix, "ok")
+	if final.Journal.Revision != 3 || final.PreviousDigest != next.Digest ||
 		final.Journal.PreviousDigest != next.Journal.Digest ||
 		precommit.VerifyCryptographic(g.network, 0, PurposePrecommit) != nil || verifyAnchoredFloor(ctx, local, final) != nil {
 		t.Fatal("original identity precommit after floor restart", err)
@@ -247,5 +324,5 @@ func TestV3StandaloneFloorBinaryOriginalIdentityRestart(t *testing.T) {
 		t.Fatal("graceful floor shutdown")
 	}
 	child = nil
-	t.Log("ZFR3_STANDALONE_BINARY_SAME_ENDPOINT_IDENTITY_SIGKILL_REPLAY_REFUSAL_PASS")
+	t.Log("ZFR3_TWO_STANDALONE_BINARIES_CERTIFIED_VOTE_FLOOR_RESTART_PASS")
 }
