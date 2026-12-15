@@ -339,7 +339,7 @@ func OpenExperimentalAnchoredValidator(dir string, expected ExperimentalAnchored
 	return v, nil
 }
 
-func (v *ExperimentalAnchoredValidator) sign(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, phase Purpose, qc *ExperimentalPhaseCertificate, pending bool) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
+func (v *ExperimentalAnchoredValidator) sign(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, phase Purpose, qc *ExperimentalPhaseCertificate, pending, handover bool) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
 	fail := func() (ExperimentalAnchoredValidatorRecord, Evidence, error) {
 		return ExperimentalAnchoredValidatorRecord{}, Evidence{}, ErrExperimentalFencing
 	}
@@ -355,7 +355,7 @@ func (v *ExperimentalAnchoredValidator) sign(ctx context.Context, key *mldsa.Pri
 			return ErrExperimentalFencing
 		}
 		a := ExperimentalLocalValidatorProposalAnchor{JournalDigest: r.Journal.Digest, GenesisPin: r.GenesisPin, Parent: r.Parent, ParentStateRoot: r.ParentRoot}
-		target, roster, err := verifyLocalValidatorProposalWithActivation(r.Journal, a, h.Genesis, h.Council, h.Validators, h.Accounts, h.Blocks, c, pending)
+		target, roster, err := verifyLocalValidatorProposalMode(r.Journal, a, h.Genesis, h.Council, h.Validators, h.Accounts, h.Blocks, c, pending, handover)
 		if err != nil {
 			return ErrExperimentalFencing
 		}
@@ -403,22 +403,33 @@ func (v *ExperimentalAnchoredValidator) sign(ctx context.Context, key *mldsa.Pri
 }
 
 func (v *ExperimentalAnchoredValidator) SignPrevote(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
-	return v.sign(ctx, key, h, c, PurposePrevote, nil, false)
+	return v.sign(ctx, key, h, c, PurposePrevote, nil, false, false)
 }
 
 func (v *ExperimentalAnchoredValidator) SignPrecommit(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, qc ExperimentalPhaseCertificate) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
-	return v.sign(ctx, key, h, c, PurposePrecommit, &qc, false)
+	return v.sign(ctx, key, h, c, PurposePrecommit, &qc, false, false)
 }
 
 // SignActivationPrevote and SignActivationPrecommit require the exact
 // persisted terminal handover parent and the authenticated NEW roster.
 // There is no implicit fallback from the ordinary verified vote API.
 func (v *ExperimentalAnchoredValidator) SignActivationPrevote(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
-	return v.sign(ctx, key, h, c, PurposePrevote, nil, true)
+	return v.sign(ctx, key, h, c, PurposePrevote, nil, true, false)
 }
 
 func (v *ExperimentalAnchoredValidator) SignActivationPrecommit(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, qc ExperimentalPhaseCertificate) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
-	return v.sign(ctx, key, h, c, PurposePrecommit, &qc, true)
+	return v.sign(ctx, key, h, c, PurposePrecommit, &qc, true, false)
+}
+
+// Handover votes require the old roster and a separately authenticated
+// transition approval quorum. A pending activation cannot skip its first
+// ordinary block by chaining a second transition.
+func (v *ExperimentalAnchoredValidator) SignHandoverPrevote(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
+	return v.sign(ctx, key, h, c, PurposePrevote, nil, false, true)
+}
+
+func (v *ExperimentalAnchoredValidator) SignHandoverPrecommit(ctx context.Context, key *mldsa.PrivateKey, h ExperimentalValidatorHistory, c ExperimentalUncommittedV3Proposal, qc ExperimentalPhaseCertificate) (ExperimentalAnchoredValidatorRecord, Evidence, error) {
+	return v.sign(ctx, key, h, c, PurposePrecommit, &qc, false, true)
 }
 
 // Advance uses the stored parent rather than a new caller-selected
