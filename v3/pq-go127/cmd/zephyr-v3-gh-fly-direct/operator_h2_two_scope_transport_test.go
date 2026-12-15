@@ -22,7 +22,7 @@ import (
 	"github.com/zephyr-chain/zephyr-chain/v3/pq-go127/pqwire"
 )
 
-func TestV3GHFlyDistinctABActualHybridTLSAndPinnedResponder(t *testing.T) {
+func TestV3GHFlyTwoScopeDistinctABActualHybridTLSAndPinnedResponder(t *testing.T) {
 	source := scope{SHA: strings.Repeat("a", 40), Run: "12345", Attempt: "1", RequireGHRunnerPolka: true}
 	bundle, originalScope, sourceKey := testOriginalExecutedH1H2TLSFixture(t, source)
 	source.PinnedGHKeyHash = originalScope.PinnedGHKeyHash
@@ -263,6 +263,43 @@ func TestV3GHFlyDistinctABActualHybridTLSAndPinnedResponder(t *testing.T) {
 		return read(conn, &r)
 	}); c == nil || s == nil {
 		t.Fatal("captured B transport signature replayed across TLS sessions")
+	}
+	// Use a genuine alternate grant for the same responder and permit.
+	// The server independently pins that valid alternate grant. The
+	// request signature nevertheless binds the ORIGINAL grant, using
+	// the correct exporter of this very connection. Reject substitution
+	// because of the grant binding, not a bad exporter or signature key.
+	alternateGrant, err := signTwoScopeResponderGrant(unsignedTrust, unsignedReq, operator, now.Unix(), now.Unix()+60, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternateTrust, alternateReq := trust, req
+	alternateTrust.ResponderGrantSHA256 = sha256.Sum256(alternateGrant)
+	alternateReq.ResponderGrant = alternateGrant
+	if c, s := exchange(alternateTrust, responder, clock, probe(alternateTrust, requester, alternateReq, clock)); c != nil || s != nil {
+		t.Fatal("genuine independently pinned alternate grant failed")
+	}
+	if c, s := exchange(alternateTrust, responder, clock, func(conn *tls.Conn) error {
+		exporter, err := hybrid(conn, true)
+		if err != nil {
+			return err
+		}
+		mixed := alternateReq
+		if _, err := rand.Read(mixed.Nonce[:]); err != nil {
+			return err
+		}
+		mixed.Signature, err = signTwoScopeTransport(requester, g, trust.Deployment.PinnedGHKeyHash,
+			twoScopeTransportTarget("request", g, trust.ResponderSHA256, mixed.Nonce, exporter, [32]byte{}))
+		if err != nil {
+			return err
+		}
+		if err := json.NewEncoder(conn).Encode(mixed); err != nil {
+			return err
+		}
+		var response twoScopeTransportResponse
+		return read(conn, &response)
+	}); c == nil || s == nil {
+		t.Fatal("valid alternate grant substituted into original-grant TLS transcript")
 	}
 	wrongPermit := trust
 	wrongPermit.PermitSHA256[0] ^= 1
