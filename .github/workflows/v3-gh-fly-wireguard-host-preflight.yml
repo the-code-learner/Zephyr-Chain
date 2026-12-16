@@ -7,6 +7,8 @@ on:
       - 'scripts/v3-gh-fly-wireguard-host-preflight.sh'
       - 'scripts/v3-gh-fly-wireguard-two-netns-lab.sh'
       - 'scripts/v3-wan-wireguard-single-floor-route.py'
+      - 'scripts/v3-wan-wireguard-host-born.py'
+      - 'scripts/v3-wan-wireguard-host-born-lab.sh'
       - '.github/workflows/v3-gh-fly-wireguard-host-preflight.yml'
       - 'docs/v3-gh-fly-wireguard-research.md'
   push:
@@ -15,6 +17,8 @@ on:
       - 'scripts/v3-gh-fly-wireguard-host-preflight.sh'
       - 'scripts/v3-gh-fly-wireguard-two-netns-lab.sh'
       - 'scripts/v3-wan-wireguard-single-floor-route.py'
+      - 'scripts/v3-wan-wireguard-host-born.py'
+      - 'scripts/v3-wan-wireguard-host-born-lab.sh'
       - '.github/workflows/v3-gh-fly-wireguard-host-preflight.yml'
       - 'docs/v3-gh-fly-wireguard-research.md'
   workflow_dispatch:
@@ -73,3 +77,7 @@ jobs:
       - name: TWO netns prove kernel WireGuard recovery, TWO mutual PQ sessions and FOUR live x509/downgrade/replay/tamper refusals (NO Fly)
         shell: bash
         run: bash scripts/v3-gh-fly-wireguard-two-netns-lab.sh
+
+      - name: Real host-born WireGuard socket with isolated signer namespace (NO Fly)
+        shell: bash
+        run: bash scripts/v3-wan-wireguard-host-born-lab.sh
