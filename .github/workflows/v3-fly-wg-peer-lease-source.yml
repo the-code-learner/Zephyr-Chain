@@ -104,3 +104,6 @@ jobs:
         run: |
           node --check scripts/v3-wan-original-run-floor-observation.mjs
           node --test ci/cloudflare/zephyr-v3-wan-floor-observation-lifecycle.test.mjs
+
+      - name: Validate reviewed peer route lifecycle with real transport and fixture adapters (NO Fly)
+        run: node --test ci/cloudflare/zephyr-v3-wan-floor-peer-lifecycle.test.mjs
