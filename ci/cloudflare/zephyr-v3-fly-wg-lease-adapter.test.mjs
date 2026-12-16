@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {exactPrivate6PNPlan,FIXED_6PN_PEER_MUTATION,FIXED_6PN_PEER_REMOVE_MUTATION} from './zephyr-v3-fly-6pn-private-contract.mjs';
-import {executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove,createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,createResearchOnlyPrivateWanFloorOperatorRecovery,createResearchOnlyPrivateWanFloorOperatorIdentity,createResearchOnlyPrivateWanFloorIncidentInspection,handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
+import {executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove,createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,createResearchOnlyPrivateWanFloorOperatorRecovery,createResearchOnlyPrivateWanFloorOperatorIdentity,createResearchOnlyPrivateWanFloorIncidentInspection,createResearchOnlyPrivateWanEmptyIncidentCleanup,handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
 import {reserveOriginalRunPeerLease,createOriginalRunPeerLeaseAuthority} from './zephyr-v3-fly-wg-lease-adapter.mjs';
 import {wanFloorMaterialDigest,exactWanFloorMachinePayload} from './zephyr-v3-wan-floor-machine-contract.mjs';
 const here=fileURLToPath(new URL('.',import.meta.url));
@@ -643,5 +643,69 @@ test('operator incident inspection is exact read-only, before or after expiry, n
   assert.equal(result.mainnetAuthorized,false);
   assert.equal(JSON.stringify(result).includes('secret'),false);
   assert.deepEqual(f.call({sql:'SELECT state,create_app_http,create_machine_http,machine_id FROM zephyr_v3_fly_jobs',args:[],read:true}),before);
+ }
+});
+
+test('expired empty incident cleanup never force deletes or retries; exact app, empty inventories and CAS required',async t=>{
+ for(const mode of ['none','live','wrong-pin','extra-arg','wrong-org','wrong-network','machine','volume','pagination','peer','absent','lost-claim','lost-delete','delayed-delete','absent-before-claim']){
+  const f=fixture(t);
+  if(mode==='peer')assert.equal(await f.reserve(),true);
+  else f.call({sql:"UPDATE zephyr_v3_fly_jobs SET state='CREATING_APP',create_app_http=NULL,create_machine_http=NULL,machine_id=NULL,machine_state=NULL,checked_ms=NULL WHERE id=?",args:[f.id]});
+  if(mode!=='live')f.advance(1900000);
+  const context={sourceSHA:f.i.sourceSHA,runID:f.i.runID,runAttempt:f.i.runAttempt,nonce:mode==='wrong-pin'?'c'.repeat(32):f.i.nonce};
+  const token='FlyV1 fm2_'+'a'.repeat(60),org='Organization_PrivateFixture',base='https://api.machines.dev/v1/apps/'+f.i.appName;
+  let present=!['absent','absent-before-claim'].includes(mode),deletes=0,reads=0;
+  const parent=()=>f.call({sql:'SELECT state,create_app_http,create_machine_http,machine_id,cleanup_http FROM zephyr_v3_fly_jobs',args:[],read:true});
+  const reply=(x,status=200,headers={})=>new Response(JSON.stringify(x),{status,headers});
+  const fetcher=async(url,opt)=>{
+   reads++;assert.equal(opt.headers.Authorization,token);assert.equal(opt.redirect,'manual');
+   if(url==='https://api.fly.io/graphql'){
+    assert.equal(opt.method,'POST');const q=JSON.parse(opt.body).query;
+    if(q==='query { organization(slug: "personal") { id slug paidPlan } }')return reply({data:{organization:{id:org,slug:'personal',paidPlan:false}}});
+    assert.equal(q,'query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }');
+    return reply({data:{organization:{id:org,slug:'personal',wireGuardPeers:{totalCount:0,nodes:[]}}}});
+   }
+   if(opt.method==='DELETE'){
+    assert.equal(url,base);assert.equal(opt.body,undefined);
+    assert.deepEqual(parent(),[['CLEANUP_PENDING',null,null,null,null]]);
+    deletes++;
+    if(mode==='lost-delete')throw Error('lost provider acknowledgement');
+    if(mode!=='delayed-delete')present=false;
+    return new Response(null,{status:202});
+   }
+   assert.equal(opt.method,'GET');
+   if(url==='https://api.machines.dev/v1/apps?org_slug=personal'){
+    const apps=present?[{name:f.i.appName,network:f.i.network}]:[];
+    return reply({total_apps:apps.length,apps});
+   }
+   if(url===base+'/machines')return reply(mode==='machine'?[{id:'1234567890abcdef'}]:[]);
+   if(url===base+'/volumes')return reply(mode==='volume'?[{id:'vol_fixture'}]:[],200,mode==='pagination'?{'fly-next-cursor':'more'}:{});
+   assert.equal(url,base);
+   return reply(present?{name:f.i.appName,organization:{slug:mode==='wrong-org'?'other':'personal'},network:mode==='wrong-network'?'default':f.i.network}:{},present?200:404);
+  };
+  const make=reconcile=>createResearchOnlyPrivateWanEmptyIncidentCleanup({db:f.db,token,independentlyPinnedContext:context,reconcile,fetcher,...f.opts});
+  const original=parent();
+  assert.equal((await make(true)()).state,'WAN_EMPTY_INCIDENT_CLEANUP_REFUSED');
+  assert.equal(reads,0);
+  if(mode==='lost-claim')f.lose();
+  const r=await make(false)(...(mode==='extra-arg'?[{appName:f.i.appName}]:[]));
+  if(mode==='none'){
+    assert.equal(r.state,'WAN_EMPTY_INCIDENT_CLEANED_CONFIRMED');assert.equal(deletes,1);
+    assert.deepEqual(parent(),[['CLEANED',null,null,null,404]]);
+  }else if(['lost-claim','lost-delete','delayed-delete'].includes(mode)){
+    assert.equal(r.state,'WAN_EMPTY_INCIDENT_CLEANUP_PENDING');assert.equal(deletes,mode==='lost-claim'?0:1);
+    assert.deepEqual(parent(),[['CLEANUP_PENDING',null,null,null,null]]);
+    assert.equal((await make(false)()).state,'WAN_EMPTY_INCIDENT_CLEANUP_REFUSED');
+    assert.equal((await make(true)()).state,'WAN_EMPTY_INCIDENT_CLEANUP_PENDING');
+    // Later separately observed absence, never repeat DELETE.
+    present=false;
+    assert.equal((await make(true)()).state,'WAN_EMPTY_INCIDENT_CLEANED_CONFIRMED');
+    assert.deepEqual(parent(),[['CLEANED',null,null,null,404]]);
+    assert.equal(deletes,mode==='lost-claim'?0:1);
+  }else{
+    assert.equal(r.state,'WAN_EMPTY_INCIDENT_CLEANUP_REFUSED',mode);
+    assert.equal(deletes,0);assert.deepEqual(parent(),original);
+  }
+  assert.equal(r.mainnetAuthorized,false);
  }
 });

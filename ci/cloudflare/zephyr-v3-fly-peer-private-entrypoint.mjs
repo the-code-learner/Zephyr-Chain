@@ -4,7 +4,9 @@
 // Cloudflare's service-binding capability is the origin boundary, not
 // a URL, spoofable header, or caller-provided identity string.
 import {WorkerEntrypoint} from 'cloudflare:workers';
-import {createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,createResearchOnlyPrivateWanFloorOperatorRecovery,createResearchOnlyPrivateWanFloorOperatorIdentity,createResearchOnlyPrivateWanFloorIncidentInspection} from './zephyr-v3-shared-fly-broker.mjs';
+import {createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,createResearchOnlyPrivateWanFloorOperatorRecovery,createResearchOnlyPrivateWanFloorOperatorIdentity,createResearchOnlyPrivateWanFloorIncidentInspection,createResearchOnlyPrivateWanEmptyIncidentCleanup} from './zephyr-v3-shared-fly-broker.mjs';
+
+import {matchEmptyIncidentAuthorization} from './zephyr-v3-wan-floor-operator-control.mjs';
 
 const disabled=()=>({state:'PEER_RPC_DISABLED',actualTunnelVerified:false,
   executedBFTFinalityVerified:false,mainnetAuthorized:false});
@@ -79,6 +81,12 @@ export class ZephyrV3FloorOperatorEntrypoint extends WorkerEntrypoint {
       return await inspect();
     }catch{return disabled();}
   }
+  async cleanupEmptyFloorIncident(...args){
+    return runEmptyIncident(this.env,args,false);
+  }
+  async reconcileEmptyFloorIncident(...args){
+    return runEmptyIncident(this.env,args,true);
+  }
   async recoverExpiredFloor(...args){
     if(args.length!==0||this.env.ZEPHYR_V3_WAN_OPERATOR_RECOVERY_ENABLED!=='reviewed-operator-recovery-v1')
       return disabled();
@@ -92,4 +100,16 @@ export class ZephyrV3FloorOperatorEntrypoint extends WorkerEntrypoint {
       return await recover();
     }catch{return disabled();}
   }
+}
+
+// Module-private dispatch; no generic mutating RPC or caller-selected target.
+async function runEmptyIncident(env,args,reconcile){
+  try{
+    if(args.length!==1)return disabled();
+    const context=matchEmptyIncidentAuthorization(env,args[0],reconcile);
+    if(!context)return disabled();
+    const clean=createResearchOnlyPrivateWanEmptyIncidentCleanup({db:env.FLY_V3_DB,
+      token:env.FLY_READONLY_TOKEN,independentlyPinnedContext:context,reconcile});
+    return await clean();
+  }catch{return disabled();}
 }
