@@ -55,9 +55,9 @@ sudo -n ip netns exec "$floor" wg set wg0 private-key "$other" listen-port 51820
 sudo -n ip -n "$floor" link set wg0 up
 sudo -n ip netns exec "$floor" python3 "$PWD/scripts/v3-wan-wireguard-single-floor-route.py" wg0 fdaa:4321:0:1::2/120 fdaa:4321:0:1::1/128
 # The underlay socket is born in birth; signer receives ONLY the moved WG device.
-sudo -n ip netns exec "$birth" python3 "$PWD/scripts/v3-wan-wireguard-host-born.py" "$signer" "$iface" "$key" "$(cat "$tmp/client.pub")" "$(cat "$tmp/floor.pub")" 192.0.2.2:51820 fdaa:4321:0:1::1/120 fdaa:4321:0:1::2/128
+sudo -n python3 "$PWD/scripts/v3-wan-wireguard-host-born.py" "$signer" "$iface" "$key" "$(cat "$tmp/client.pub")" "$(cat "$tmp/floor.pub")" 192.0.2.2:51820 fdaa:4321:0:1::1/120 fdaa:4321:0:1::2/128 "$birth"
 owned_signer=1
-if sudo -n ip netns exec "$birth" python3 "$PWD/scripts/v3-wan-wireguard-host-born.py" "$signer" "$iface" "$key" "$(cat "$tmp/client.pub")" "$(cat "$tmp/floor.pub")" 192.0.2.2:51820 fdaa:4321:0:1::1/120 fdaa:4321:0:1::2/128; then exit 1; fi
+if sudo -n python3 "$PWD/scripts/v3-wan-wireguard-host-born.py" "$signer" "$iface" "$key" "$(cat "$tmp/client.pub")" "$(cat "$tmp/floor.pub")" 192.0.2.2:51820 fdaa:4321:0:1::1/120 fdaa:4321:0:1::2/128 "$birth"; then exit 1; fi
 if sudo -n ip -n "$signer" route get 192.0.2.2 >/dev/null 2>&1; then exit 1; fi
 if sudo -n ip -n "$signer" -6 route get fdaa:4321:0:1::3 >/dev/null 2>&1; then exit 1; fi
 cat > "$tmp/server.py" <<'PY'

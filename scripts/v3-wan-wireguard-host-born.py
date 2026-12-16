@@ -36,7 +36,7 @@ def public_key(s):
     require(len(raw) == 32 and any(raw) and base64.b64encode(raw).decode() == s)
 
 
-def attach(ns, iface, keyfile, original, gateway, endpoint, assigned, target):
+def attach(ns, iface, keyfile, original, gateway, endpoint, assigned, target, lab_birth=None):
     require(os.geteuid() == 0)
     require(re.fullmatch(r"z3n[0-9a-f]{12}", ns))
     require(re.fullmatch(r"z3w[0-9a-f]{12}", iface))
@@ -63,15 +63,28 @@ def attach(ns, iface, keyfile, original, gateway, endpoint, assigned, target):
             and re.fullmatch(r"fdaa:[0-9a-f:]+/128", target)
             and remote.network_address != local.ip
             and remote.network_address in ipaddress.IPv6Network((local.ip, 48), strict=False))
+    # Create named namespaces from the initial mount namespace. In the
+    # fixture only, select the existing birth network via ip -n; nesting
+    # ip netns add inside ip netns exec creates an inaccessible mount.
+    birth = []
+    if lab_birth is not None:
+        require(lab_birth == "z3b" + ns[3:])
+        require({x["ifname"] for x in ip_json("-n", lab_birth, "link", "show")}
+                == {"lo", "za" + ns[3:]})
+        require(not any(x.get("dst") == "default" for x in
+                        ip_json("-n", lab_birth, "route", "show", "table", "main")))
+        require(not any(x.get("dst") == "default" for x in
+                        ip_json("-n", lab_birth, "-6", "route", "show", "table", "main")))
+        birth = ["-n", lab_birth]
     require(ns not in [line.split()[0] for line in cmd("ip", "netns", "list").splitlines()])
-    require(not any(x.get("ifname") == iface for x in ip_json("link", "show")))
+    require(not any(x.get("ifname") == iface for x in ip_json(*birth, "link", "show")))
     owned_ns = owned_iface = moved = False
     try:
         cmd("ip", "netns", "add", ns)
         owned_ns = True
-        cmd("ip", "link", "add", "dev", iface, "type", "wireguard")
+        cmd("ip", *birth, "link", "add", "dev", iface, "type", "wireguard")
         owned_iface = True
-        cmd("ip", "link", "set", "dev", iface, "netns", ns)
+        cmd("ip", *birth, "link", "set", "dev", iface, "netns", ns)
         moved = True
         cmd("ip", "-n", ns, "link", "set", "lo", "up")
         cmd("ip", "netns", "exec", ns, "wg", "set", iface, "private-key", keyfile,
@@ -87,10 +100,10 @@ def attach(ns, iface, keyfile, original, gateway, endpoint, assigned, target):
         routes = ip_json("-n", ns, "-6", "route", "show", "table", "main")
         require(len(routes) == 1 and routes[0].get("dev") == iface
                 and ipaddress.IPv6Network(routes[0]["dst"]) == remote)
-        require(not any(x.get("ifname") == iface for x in ip_json("link", "show")))
+        require(not any(x.get("ifname") == iface for x in ip_json(*birth, "link", "show")))
     except Exception:
         if owned_iface and not moved:
-            subprocess.run(["ip", "link", "delete", "dev", iface], check=False,
+            subprocess.run(["ip", *birth, "link", "delete", "dev", iface], check=False,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if owned_ns:
             subprocess.run(["ip", "netns", "delete", ns], check=False,
@@ -100,7 +113,7 @@ def attach(ns, iface, keyfile, original, gateway, endpoint, assigned, target):
 
 if __name__ == "__main__":
     try:
-        require(len(sys.argv) == 9)
+        require(len(sys.argv) in (9, 10))
         attach(*sys.argv[1:])
         print("ZEPHYR_V3_HOST_BORN_WG_EXACT_SIGNER_NAMESPACE_CONFIGURED")
     except Exception:
