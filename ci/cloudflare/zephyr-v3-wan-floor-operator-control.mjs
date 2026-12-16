@@ -49,15 +49,18 @@ const PREFLIGHT_REASONS=new Set(['CHECK_UNVERIFIED','INPUT_INVALID','ROW_NOT_ELI
 const ORG_EVIDENCE_VALUES={
   rest:new Set(['ORG_MISSING','ORG_NULL','ORG_STRING_MATCH','ORG_STRING_OTHER','ORG_MALFORMED','SLUG_MATCH','SLUG_MISSING','SLUG_NULL','SLUG_EMPTY','SLUG_OTHER','SLUG_MALFORMED']),
   graphql:new Set(['NOT_REQUIRED','MATCH','ID_UNVERIFIED','HTTP_UNVERIFIED','GRAPHQL_ERRORS','SHAPE_UNVERIFIED','APP_MISMATCH','ID_MISMATCH','SLUG_MISMATCH','TRANSPORT_UNVERIFIED']),
+  alias:new Set(['NOT_APPLICABLE','REST_SLUG_INVALID','HTTP_UNVERIFIED','SHAPE_UNVERIFIED','GRAPHQL_ERRORS','APP_MISMATCH',
+    'ID_MISMATCH','PERSONAL_UNVERIFIED','RAW_SLUG_MISMATCH','NUMERIC_ID_MISMATCH','TRANSPORT_UNVERIFIED']),
   network:new Set(['MISSING','MATCH','OTHER']),
   apps:new Set(['VERIFIED','UNVERIFIED']),peers:new Set(['VERIFIED','UNVERIFIED']),
   machines:new Set(['NOT_CHECKED','EMPTY','NONEMPTY','PAGINATION_UNVERIFIED','UNVERIFIED']),
   volumes:new Set(['NOT_CHECKED','EMPTY','NONEMPTY','PAGINATION_UNVERIFIED','UNVERIFIED'])
 };
 function validOrgEvidence(e){
-  return keys(e,'apps,graphql,machines,network,peers,rest,volumes')&&
+  return keys(e,'alias,apps,graphql,machines,network,peers,rest,volumes')&&
     Object.entries(ORG_EVIDENCE_VALUES).every(([k,allowed])=>allowed.has(e[k]))&&
     e.rest!=='SLUG_MATCH'&&e.graphql!=='NOT_REQUIRED'&&
+    ((e.rest==='SLUG_OTHER'&&e.graphql==='MATCH')?e.alias!=='NOT_APPLICABLE':e.alias==='NOT_APPLICABLE')&&
     (e.apps==='VERIFIED'&&e.network!=='OTHER'?
       e.machines!=='NOT_CHECKED'&&e.volumes!=='NOT_CHECKED':
       e.machines==='NOT_CHECKED'&&e.volumes==='NOT_CHECKED');
