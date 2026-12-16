@@ -16,7 +16,7 @@ export async function executeOperatorControl(env,event){
     // An authenticated account API may instantiate the Workflow, but its
     // input must not select an operation, target, key or provider command.
     const mode=env?.ZEPHYR_OPERATOR_MODE;
-    if(!['binding-probe-v1','observe-public-v1'].includes(mode)||
+    if(!['binding-probe-v1','observe-public-v1','inspect-incident-v1'].includes(mode)||
        !/^[a-zA-Z0-9_-]{1,80}$/.test(env?.ZEPHYR_OPERATOR_INSTANCE||''))return refused();
     // Only bounded reason codes, never the received event or settings.
     if(event?.instanceId!==env.ZEPHYR_OPERATOR_INSTANCE)
@@ -57,9 +57,22 @@ export async function executeOperatorControl(env,event){
       return result('WAN_OPERATOR_BINDING_DENIAL_VERIFIED',{operatorFetchDenied:true});
     }
     const raw=env.ZEPHYR_OPERATOR_EXPECTED_CONTEXT;
-    if(typeof raw!=='string'||raw.length>512||typeof rpc?.observePublicIdentity!=='function')return refused();
+    if(typeof raw!=='string'||raw.length>512)return refused();
     const p=exactPrivate6PNPlan(JSON.parse(raw));
     if(p.sourceSHA==='0'.repeat(40))return refused();
+    if(mode==='inspect-incident-v1'){
+      if(typeof rpc?.inspectFloorIncident!=='function')return refused();
+      const r=await rpc.inspectFloorIncident();
+      if(r?.actualTunnelVerified!==false||r?.executedBFTFinalityVerified!==false||r?.mainnetAuthorized!==false)return uncertain();
+      if(r.state==='PEER_RPC_DISABLED')return result('WAN_INCIDENT_INSPECTION_DISABLED');
+      if(!['WAN_INCIDENT_APP_ABSENT_SNAPSHOT','WAN_INCIDENT_APP_PRESENT_SNAPSHOT'].includes(r.state)||
+         r.providerScopedInventoryObserved!==true||r.administrativeFenceRetained!==true||r.cleanupVerified!==false||
+         !Number.isSafeInteger(r.machineCount)||r.machineCount<0||r.machineCount>200||
+         (r.state==='WAN_INCIDENT_APP_ABSENT_SNAPSHOT'&&r.machineCount!==0))return uncertain();
+      return result(r.state,{providerScopedInventoryObserved:true,machineCount:r.machineCount,
+        administrativeFenceRetained:true,cleanupVerified:false});
+    }
+    if(typeof rpc?.observePublicIdentity!=='function')return refused();
     // Exactly one explicit call; never invoke recovery or auto-sign.
     const r=await rpc.observePublicIdentity();
     if(r?.actualTunnelVerified!==false||r?.executedBFTFinalityVerified!==false||r?.mainnetAuthorized!==false)return uncertain();

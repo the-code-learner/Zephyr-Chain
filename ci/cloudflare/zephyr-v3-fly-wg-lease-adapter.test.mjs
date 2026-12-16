@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {generateKeyPairSync,sign,webcrypto} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {exactPrivate6PNPlan,FIXED_6PN_PEER_MUTATION,FIXED_6PN_PEER_REMOVE_MUTATION} from './zephyr-v3-fly-6pn-private-contract.mjs';
-import {executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove,createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,createResearchOnlyPrivateWanFloorOperatorRecovery,createResearchOnlyPrivateWanFloorOperatorIdentity,handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
+import {executeExactOriginalRunPeerAdd,executeExactOriginalRunPeerRemove,createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,createResearchOnlyPrivateWanFloorOperatorRecovery,createResearchOnlyPrivateWanFloorOperatorIdentity,createResearchOnlyPrivateWanFloorIncidentInspection,handleZephyrV3FlyBroker} from './zephyr-v3-shared-fly-broker.mjs';
 import {reserveOriginalRunPeerLease,createOriginalRunPeerLeaseAuthority} from './zephyr-v3-fly-wg-lease-adapter.mjs';
 import {wanFloorMaterialDigest,exactWanFloorMachinePayload} from './zephyr-v3-wan-floor-machine-contract.mjs';
 const here=fileURLToPath(new URL('.',import.meta.url));
@@ -600,5 +600,48 @@ test('operator public identity exact machine, fixed public exec and fail-closed 
   }
   assert.equal(execs,['expired','peer','extra-arg','wrong-config','foreign-machine'].includes(fault)?0:1,fault);
   assert.equal(result.mainnetAuthorized,false);
+ }
+});
+
+test('operator incident inspection is exact read-only, before or after expiry, never releases uncertain creation',async t=>{
+ for(const mode of ['absent','present-empty','present-machine','wrong-network','partial','changed','extra-arg','wrong-pin','peer']){
+  const f=fixture(t);
+  if(mode==='peer')assert.equal(await f.reserve(),true);
+  else f.call({sql:"UPDATE zephyr_v3_fly_jobs SET state='CREATING_APP',create_app_http=NULL,create_machine_http=NULL,machine_id=NULL WHERE id=?",args:[f.id]});
+  const context={sourceSHA:f.i.sourceSHA,runID:f.i.runID,runAttempt:f.i.runAttempt,nonce:mode==='wrong-pin'?'c'.repeat(32):f.i.nonce};
+  const token='FlyV1 fm2_'+'a'.repeat(60),org='Organization_PrivateFixture',base='https://api.machines.dev/v1/apps/'+f.i.appName;
+  let reads=0,appReads=0;
+  const present=mode.startsWith('present')||mode==='wrong-network'||mode==='changed';
+  const reply=(x,status=200)=>new Response(JSON.stringify(x),{status});
+  const fetcher=async(url,opt)=>{
+   reads++;assert.equal(opt.headers.Authorization,token);assert.equal(opt.redirect,'manual');
+   if(url==='https://api.fly.io/graphql'){
+    assert.equal(opt.method,'POST');
+    const q=JSON.parse(opt.body).query;
+    if(q==='query { organization(slug: "personal") { id slug paidPlan } }')
+      return reply({data:{organization:{id:org,slug:'personal',paidPlan:false}}});
+    assert.equal(q,'query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }');
+    return reply({data:{organization:{id:org,slug:'personal',wireGuardPeers:{totalCount:0,nodes:[]}}}});
+   }
+   assert.equal(opt.method,'GET');
+   if(url==='https://api.machines.dev/v1/apps?org_slug=personal'){
+    const apps=present?[{name:f.i.appName,network:mode==='wrong-network'?'default':f.i.network}]:[];
+    return reply({total_apps:mode==='partial'?1:apps.length,apps});
+   }
+   if(url===base+'/machines')return reply(mode==='present-machine'?[{id:'1234567890abcdef',config:{secret:'do not expose'}}]:[]);
+   assert.equal(url,base);appReads++;
+   return reply(present&&!(mode==='changed'&&appReads===2)?{name:f.i.appName}:{},present&&!(mode==='changed'&&appReads===2)?200:404);
+  };
+  const before=f.call({sql:'SELECT state,create_app_http,create_machine_http,machine_id FROM zephyr_v3_fly_jobs',args:[],read:true});
+  const inspect=createResearchOnlyPrivateWanFloorIncidentInspection({db:f.db,token,independentlyPinnedContext:context,fetcher,...f.opts});
+  const result=await inspect(...(mode==='extra-arg'?[{appName:f.i.appName}]:[]));
+  const ok=['absent','present-empty','present-machine'].includes(mode);
+  assert.equal(result.state,ok?(mode==='absent'?'WAN_INCIDENT_APP_ABSENT_SNAPSHOT':'WAN_INCIDENT_APP_PRESENT_SNAPSHOT'):
+    ['extra-arg','wrong-pin','peer'].includes(mode)?'WAN_INCIDENT_INSPECTION_REFUSED':'WAN_INCIDENT_INSPECTION_UNVERIFIED',mode);
+  if(ok){assert.equal(result.machineCount,mode==='present-machine'?1:0);assert.equal(result.cleanupVerified,false);assert.equal(result.administrativeFenceRetained,true);}
+  if(['extra-arg','wrong-pin','peer'].includes(mode))assert.equal(reads,0);
+  assert.equal(result.mainnetAuthorized,false);
+  assert.equal(JSON.stringify(result).includes('secret'),false);
+  assert.deepEqual(f.call({sql:'SELECT state,create_app_http,create_machine_http,machine_id FROM zephyr_v3_fly_jobs',args:[],read:true}),before);
  }
 });

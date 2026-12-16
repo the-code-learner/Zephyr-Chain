@@ -4,7 +4,7 @@
 // Cloudflare's service-binding capability is the origin boundary, not
 // a URL, spoofable header, or caller-provided identity string.
 import {WorkerEntrypoint} from 'cloudflare:workers';
-import {createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,createResearchOnlyPrivateWanFloorOperatorRecovery,createResearchOnlyPrivateWanFloorOperatorIdentity} from './zephyr-v3-shared-fly-broker.mjs';
+import {createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,createResearchOnlyPrivateWanFloorOperatorRecovery,createResearchOnlyPrivateWanFloorOperatorIdentity,createResearchOnlyPrivateWanFloorIncidentInspection} from './zephyr-v3-shared-fly-broker.mjs';
 
 const disabled=()=>({state:'PEER_RPC_DISABLED',actualTunnelVerified:false,
   executedBFTFinalityVerified:false,mainnetAuthorized:false});
@@ -67,6 +67,16 @@ export class ZephyrV3FloorOperatorEntrypoint extends WorkerEntrypoint {
       const observe=createResearchOnlyPrivateWanFloorOperatorIdentity({db:this.env.FLY_V3_DB,token:this.env.FLY_READONLY_TOKEN,
         independentlyPinnedContext:p.context,independentlyReviewedMaterialDigest:p.materialDigest});
       return await observe();
+    }catch{return disabled();}
+  }
+  async inspectFloorIncident(...args){
+    if(args.length!==0||this.env.ZEPHYR_V3_WAN_INCIDENT_INSPECTION_ENABLED!=='reviewed-incident-readonly-v1')return disabled();
+    try{
+      const pin=this.env.ZEPHYR_V3_WAN_INCIDENT_PIN;
+      if(typeof pin!=='string'||pin.length>512)return disabled();
+      const inspect=createResearchOnlyPrivateWanFloorIncidentInspection({
+        db:this.env.FLY_V3_DB,token:this.env.FLY_READONLY_TOKEN,independentlyPinnedContext:JSON.parse(pin)});
+      return await inspect();
     }catch{return disabled();}
   }
   async recoverExpiredFloor(...args){
