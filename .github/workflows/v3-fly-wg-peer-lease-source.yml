@@ -94,3 +94,6 @@ jobs:
 
       - name: Validate offline operator public material review (NO provider)
         run: node --test ci/cloudflare/zephyr-v3-wan-floor-material-review.test.mjs
+
+      - name: Original-run mutation transport bounded one-shot and teardown contract (NO Fly)
+        run: node --test ci/cloudflare/zephyr-v3-wan-floor-mutation-https.test.mjs

@@ -1,0 +1,53 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createOriginalWANMutationTransport} from './zephyr-v3-wan-floor-mutation-https.mjs';
+import {wanFloorMaterialDigest} from './zephyr-v3-wan-floor-machine-contract.mjs';
+const c={sourceSHA:'a'.repeat(40),runID:'701',runAttempt:'1',nonce:'b'.repeat(32)};
+const env={GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted',GITHUB_REPOSITORY:'the-code-learner/Zephyr-Chain',GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_WORKFLOW_REF:'the-code-learner/Zephyr-Chain/.github/workflows/v3-fly-floor-wan.yml@refs/heads/main',GITHUB_SHA:c.sourceSHA,GITHUB_RUN_ID:c.runID,GITHUB_RUN_ATTEMPT:c.runAttempt,ACTIONS_ID_TOKEN_REQUEST_URL:'https://pipelines.actions.githubusercontent.com/oidc',ACTIONS_ID_TOKEN_REQUEST_TOKEN:'r'.repeat(48)};
+const material={initialB64:'YQ==',historyB64:'e30=',clientPublicB64:Buffer.alloc(1952,5).toString('base64')};
+const review={sourceSHA:c.sourceSHA,materialDigest:await wanFloorMaterialDigest(c,material)};
+const scope={SourceSHA:c.sourceSHA,RunID:c.runID,RunAttempt:c.runAttempt,Nonce:c.nonce,Address:'[fdaa:1234:5678::2]:19473'};
+const key=Buffer.alloc(32,7).toString('base64'),gateway=Buffer.alloc(32,8).toString('base64');
+const json=(p,status=200)=>new Response(JSON.stringify(p),{status,headers:{'content-type':'application/json'}});
+const packet=(state,extra)=>({state,protocol:'zephyr/v3/fly/source-only',source_only:true,fly_signer_authenticated:false,independent_operators_verified:false,direct_peer_hybrid_tls_verified:false,executed_bft_finality_verified:false,mainnet_authorized:false,...extra});
+const make=fetcher=>createOriginalWANMutationTransport({context:c,env,checkoutSHA:c.sourceSHA,fetcher});
+test('exact original launch, add, remove and cleanup each use fresh OIDC and bounded exact responses',async()=>{
+ const ops=[];
+ const t=make(async(url,o)=>{
+  assert.equal(o.redirect,'error');
+  if(o.method==='GET'){assert.equal(new URL(url).searchParams.get('audience'),'zephyr-v3-fly-floor-peer-v1');return json({value:'a'.repeat(300)+'.b.c'});}
+  const b=JSON.parse(o.body);for(const k of Object.keys(c))assert.equal(b[k],c[k]);
+  ops.push([url.split('/').at(-1),b.operation]);
+  if(url.endsWith('/wan-launch'))return json(packet('WAN_MACHINE_CONFIG_CONFIRMED',{machine_created_verified:true,guest_ready_verified:false}));
+  if(b.operation==='add')return json(packet('PEER_ACTIVE_CONFIRMED',{parameters:{clientAssignedIPv6:'fdaa:1234:5678:0:0:0:0:1/120',gatewayWireGuardPublicKey:gateway,gatewayEndpoint:'iad.gateway.6pn.dev:51820',allowedIPs:'fdaa:1234:5678::/48',independentPeerReadbackVerified:true}}));
+  if(b.operation==='remove')return json(packet('PEER_REVOKED_CONFIRMED',{exact_peer_absent:true}));
+  return json(packet('WAN_CLEANED_CONFIRMED',{app_deleted_verified:true,exact_peer_absent:true}));
+ });
+ await assert.rejects(()=>t.addPeer(scope,key));
+ await assert.rejects(()=>t.launch(material,{...review,reviewPinMatched:true}));
+ assert.equal((await t.launch(material,review)).guestReadyVerified,false);
+ await assert.rejects(()=>t.launch(material,review));
+ await assert.rejects(()=>t.addPeer({...scope,Address:'[fdaa:broken]:19473'},key));
+ assert.equal((await t.addPeer(scope,key)).allowedIPs,'fdaa:1234:5678::2/128');
+ await assert.rejects(()=>t.cleanup());
+ assert.equal((await t.removePeer()).exactPeerAbsent,true);
+ assert.equal((await t.cleanup()).appDeletedVerified,true);
+ assert.deepEqual(ops,[['wan-launch',undefined],['wan-peer','add'],['wan-peer','remove'],['wan-cleanup','cleanup']]);
+});
+test('lost mutation response never retries; explicit cleanup and reconciliation only',async()=>{
+ let posts=0;
+ const t=make(async(url,o)=>{
+  if(o.method==='GET')return json({value:'a'.repeat(300)+'.b.c'});
+  posts++;if(posts===1)throw Error('raw response lost');
+  if(posts===2)return json({},503);
+  return json(packet('WAN_CLEANED_CONFIRMED',{app_deleted_verified:true,exact_peer_absent:true}));
+ });
+ await assert.rejects(()=>t.launch(material,review),/WAN_MUTATION_REFUSED_OR_UNCERTAIN/);
+ await assert.rejects(()=>t.launch(material,review));
+ await assert.rejects(()=>t.addPeer(scope,key));
+ await assert.rejects(()=>t.cleanup({reconcile:true}));
+ await assert.rejects(()=>t.cleanup());
+ await assert.rejects(()=>t.cleanup());
+ assert.equal((await t.cleanup({reconcile:true})).exactPeerAbsent,true);
+ assert.equal(posts,3);
+});
