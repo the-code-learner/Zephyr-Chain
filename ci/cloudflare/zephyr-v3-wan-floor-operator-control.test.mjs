@@ -75,3 +75,25 @@ test('named RPC zero-byte stream accepted only with actual EOF and exact 404',as
  assert.equal((await invoke(async()=>{throw Error('provider data must not escape');})).reason,'PROBE_RPC_EXCEPTION');
  assert.equal((await invoke(async()=>({status:404,body:{getReader(){throw Error('unreadable');}}}))).reason,'PROBE_BODY_UNVERIFIED');
 });
+
+test('operator incident control is exact no-argument read-only mode; no raw provider fields or cleanup claims',async()=>{
+ let calls=0;
+ const receipt={state:'WAN_INCIDENT_APP_PRESENT_SNAPSHOT',...flags,providerScopedInventoryObserved:true,machineCount:1,
+   administrativeFenceRetained:true,cleanupVerified:false,raw:'never copy'};
+ let current=receipt;
+ const env={ZEPHYR_OPERATOR_MODE:'inspect-incident-v1',ZEPHYR_OPERATOR_INSTANCE:event.instanceId,
+  ZEPHYR_OPERATOR_EXPECTED_CONTEXT:JSON.stringify(context),
+  FLOOR_OPERATOR_INTERNAL:{inspectFloorIncident:async(...args)=>{assert.deepEqual(args,[]);calls++;return current;},
+    observePublicIdentity:async()=>assert.fail('wrong RPC'),recoverExpiredFloor:async()=>assert.fail('recovery forbidden')}};
+ assert.equal((await executeOperatorControl(env,{...event,payload:{app:'other'}})).state,'WAN_CONTROL_REFUSED');
+ assert.equal(calls,0);
+ const good=await executeOperatorControl(env,event);
+ assert.equal(good.state,receipt.state);assert.equal(good.machineCount,1);assert.equal(good.raw,undefined);
+ assert.equal(good.cleanupVerified,false);assert.equal(good.administrativeFenceRetained,true);
+ for(const bad of [{...receipt,cleanupVerified:true},{...receipt,machineCount:-1},{...receipt,administrativeFenceRetained:false},
+  {...receipt,state:'WAN_INCIDENT_APP_ABSENT_SNAPSHOT'}, {...receipt,mainnetAuthorized:true}]){
+  current=bad;assert.equal((await executeOperatorControl(env,event)).state,'WAN_CONTROL_UNVERIFIED');
+ }
+ current={state:'PEER_RPC_DISABLED',...flags};
+ assert.equal((await executeOperatorControl(env,event)).state,'WAN_INCIDENT_INSPECTION_DISABLED');
+});
