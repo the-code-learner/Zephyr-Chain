@@ -44,6 +44,24 @@ const PREFLIGHT_REASONS=new Set(['CHECK_UNVERIFIED','INPUT_INVALID','ROW_NOT_ELI
   'APP_READ_UNVERIFIED','APP_ORG_UNVERIFIED','APP_NETWORK_UNVERIFIED','APP_INVENTORY_UNVERIFIED',
   'PEER_INVENTORY_UNVERIFIED','MACHINE_LIST_UNVERIFIED','MACHINE_PAGINATION_UNVERIFIED','MACHINE_LIST_NONEMPTY',
   'VOLUME_LIST_UNVERIFIED','VOLUME_PAGINATION_UNVERIFIED','VOLUME_LIST_NONEMPTY']);
+// Only finite classifications cross the private RPC boundary; no raw
+// response fields, organization names, IDs, errors, or arbitrary strings.
+const ORG_EVIDENCE_VALUES={
+  rest:new Set(['ORG_MISSING','ORG_NULL','ORG_STRING_MATCH','ORG_STRING_OTHER','ORG_MALFORMED','SLUG_MATCH','SLUG_MISSING','SLUG_NULL','SLUG_EMPTY','SLUG_OTHER','SLUG_MALFORMED']),
+  graphql:new Set(['NOT_REQUIRED','MATCH','ID_UNVERIFIED','HTTP_UNVERIFIED','GRAPHQL_ERRORS','SHAPE_UNVERIFIED','APP_MISMATCH','ID_MISMATCH','SLUG_MISMATCH','TRANSPORT_UNVERIFIED']),
+  network:new Set(['MISSING','MATCH','OTHER']),
+  apps:new Set(['VERIFIED','UNVERIFIED']),peers:new Set(['VERIFIED','UNVERIFIED']),
+  machines:new Set(['NOT_CHECKED','EMPTY','NONEMPTY','PAGINATION_UNVERIFIED','UNVERIFIED']),
+  volumes:new Set(['NOT_CHECKED','EMPTY','NONEMPTY','PAGINATION_UNVERIFIED','UNVERIFIED'])
+};
+function validOrgEvidence(e){
+  return keys(e,'apps,graphql,machines,network,peers,rest,volumes')&&
+    Object.entries(ORG_EVIDENCE_VALUES).every(([k,allowed])=>allowed.has(e[k]))&&
+    e.rest!=='SLUG_MATCH'&&e.graphql!=='NOT_REQUIRED'&&
+    (e.apps==='VERIFIED'&&e.network!=='OTHER'?
+      e.machines!=='NOT_CHECKED'&&e.volumes!=='NOT_CHECKED':
+      e.machines==='NOT_CHECKED'&&e.volumes==='NOT_CHECKED');
+}
 export async function executeOperatorControl(env,event){
   const refused=()=>result('WAN_CONTROL_REFUSED');
   const uncertain=()=>result('WAN_CONTROL_UNVERIFIED');
@@ -103,8 +121,11 @@ export async function executeOperatorControl(env,event){
       if(r.administrativeFenceRetained!==true||r.cleanupVerified!==false)return uncertain();
       if(r.state==='WAN_EMPTY_INCIDENT_PREFLIGHT_READY'&&r.reason===undefined)
         return result(r.state,{administrativeFenceRetained:true,cleanupVerified:false});
-      if(r.state==='WAN_EMPTY_INCIDENT_PREFLIGHT_REFUSED'&&PREFLIGHT_REASONS.has(r.reason))
-        return result(r.state,{reason:r.reason,administrativeFenceRetained:true,cleanupVerified:false});
+      if(r.state==='WAN_EMPTY_INCIDENT_PREFLIGHT_REFUSED'&&PREFLIGHT_REASONS.has(r.reason)){
+        if(r.orgEvidence!==undefined&&(r.reason!=='APP_ORG_UNVERIFIED'||!validOrgEvidence(r.orgEvidence)))return uncertain();
+        return result(r.state,{reason:r.reason,administrativeFenceRetained:true,cleanupVerified:false,
+          ...(r.orgEvidence?{orgEvidence:Object.fromEntries(Object.keys(ORG_EVIDENCE_VALUES).map(k=>[k,r.orgEvidence[k]]))}:{})});
+      }
       return uncertain();
     }
     if(mode==='cleanup-empty-incident-v1'||mode==='reconcile-empty-incident-v1'){

@@ -162,7 +162,18 @@ test('diagnostic capability is independent, read-only and refuses cleanup switch
  for(const bad of [{...receipt,reason:'raw provider error'},{...receipt,cleanupVerified:true},{...receipt,administrativeFenceRetained:false},{...receipt,mainnetAuthorized:true}]){
    current=bad;assert.equal((await executeOperatorControl(env,event)).state,'WAN_CONTROL_UNVERIFIED');
  }
+ const orgEvidence={rest:'SLUG_OTHER',graphql:'MATCH',network:'MATCH',apps:'VERIFIED',peers:'VERIFIED',machines:'EMPTY',volumes:'NONEMPTY'};
+ current={...receipt,orgEvidence};
+ assert.deepEqual(await executeOperatorControl(env,event),current);
+ for(const evidence of [{...orgEvidence,raw:'private'},{...orgEvidence,rest:'private-slug'},
+   {...orgEvidence,graphql:'private-id'},{...orgEvidence,apps:'UNVERIFIED'},
+   {...orgEvidence,machines:'NOT_CHECKED'}]){
+   current={...receipt,orgEvidence:evidence};
+   assert.equal((await executeOperatorControl(env,event)).state,'WAN_CONTROL_UNVERIFIED');
+ }
+ current={...receipt,reason:'ORG_UNVERIFIED',orgEvidence};
+ assert.equal((await executeOperatorControl(env,event)).state,'WAN_CONTROL_UNVERIFIED');
  current={state:'WAN_EMPTY_INCIDENT_PREFLIGHT_READY',administrativeFenceRetained:true,cleanupVerified:false,...flags};
  assert.deepEqual(await executeOperatorControl(env,event),current);
- assert.equal(calls,6);
+ assert.equal(calls,13);
 });

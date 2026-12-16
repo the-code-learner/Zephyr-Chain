@@ -372,27 +372,46 @@ async function queryFly6PNOrgReadOnly(token,fetcher){
 // GraphQL app->organization edge with the already verified global org ID.
 // Never override explicit contradictory or malformed REST data.
 const V3_APP_ORG_QUERY='query($name: String!) { app(name: $name) { name organization { id slug } } }';
-async function exactAppOrganizationVerified(packet,plan,expectedOrgID,token,fetcher){
-  if(packet?.name!==plan.appName||!flyGlobalOrgID(expectedOrgID))return false;
+function restAppOrgKind(packet,plan){
   const org=packet.organization;
-  if(org!==undefined&&org!==null&&(typeof org!=='object'||Array.isArray(org)))return false;
-  const slug=org?.slug;
-  if(slug===plan.orgSlug)return true;
-  if(slug!==undefined&&slug!==null&&slug!=='')return false;
+  if(org===undefined)return 'ORG_MISSING';
+  if(org===null)return 'ORG_NULL';
+  if(typeof org==='string')return org===plan.orgSlug?'ORG_STRING_MATCH':'ORG_STRING_OTHER';
+  if(typeof org!=='object'||Array.isArray(org))return 'ORG_MALFORMED';
+  const slug=org.slug;
+  if(slug===plan.orgSlug)return 'SLUG_MATCH';
+  if(slug===undefined)return 'SLUG_MISSING';
+  if(slug===null)return 'SLUG_NULL';
+  if(slug==='')return 'SLUG_EMPTY';
+  return typeof slug==='string'?'SLUG_OTHER':'SLUG_MALFORMED';
+}
+const missingRestOrg=kind=>['ORG_MISSING','ORG_NULL','SLUG_MISSING','SLUG_NULL','SLUG_EMPTY'].includes(kind);
+async function queryExactAppOrgEvidence(plan,expectedOrgID,token,fetcher){
+  if(!flyGlobalOrgID(expectedOrgID))return 'ID_UNVERIFIED';
   try{
     const r=await fetcher('https://api.fly.io/graphql',{
       method:'POST',redirect:'manual',signal:AbortSignal.timeout(6000),
       headers:{Authorization:token,Accept:'application/json','Content-Type':'application/json'},
       body:JSON.stringify({query:V3_APP_ORG_QUERY,variables:{name:plan.appName}})
     });
-    if(r.redirected||r.status!==200)return false;
-    const p=JSON.parse(await limited(r.body,4096));
+    if(r.redirected||r.status!==200)return 'HTTP_UNVERIFIED';
+    let p;
+    try{p=JSON.parse(await limited(r.body,4096));}catch{return 'SHAPE_UNVERIFIED';}
     const exactKeys=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===k;
-    return !!(exactKeys(p,'data')&&exactKeys(p.data,'app')&&
-      exactKeys(p.data.app,'name,organization')&&p.data.app.name===plan.appName&&
-      exactKeys(p.data.app.organization,'id,slug')&&p.data.app.organization.id===expectedOrgID&&
-      p.data.app.organization.slug===plan.orgSlug);
-  }catch{return false;}
+    if(p&&Object.hasOwn(p,'errors'))return 'GRAPHQL_ERRORS';
+    if(!exactKeys(p,'data')||!exactKeys(p.data,'app')||!exactKeys(p.data.app,'name,organization')||
+       !exactKeys(p.data.app.organization,'id,slug'))return 'SHAPE_UNVERIFIED';
+    if(p.data.app.name!==plan.appName)return 'APP_MISMATCH';
+    if(p.data.app.organization.id!==expectedOrgID)return 'ID_MISMATCH';
+    if(p.data.app.organization.slug!==plan.orgSlug)return 'SLUG_MISMATCH';
+    return 'MATCH';
+  }catch{return 'TRANSPORT_UNVERIFIED';}
+}
+async function exactAppOrganizationVerified(packet,plan,expectedOrgID,token,fetcher){
+  if(packet?.name!==plan.appName||!flyGlobalOrgID(expectedOrgID))return false;
+  const kind=restAppOrgKind(packet,plan);
+  if(kind==='SLUG_MATCH')return true;
+  return missingRestOrg(kind)&&await queryExactAppOrgEvidence(plan,expectedOrgID,token,fetcher)==='MATCH';
 }
 
 // Also obtain a strictly bounded, read-only snapshot of the personal org's
@@ -1372,12 +1391,13 @@ export function createResearchOnlyPrivateWanEmptyIncidentCleanup({
   const claimedState=" AND state='CLEANUP_PENDING' AND checked_ms>=deadline_ms";
   // Inspection shares the exact pre-CAS predicates, but cannot write SQL
   // or perform a provider mutation. Never propagate raw provider errors.
-  const refused=(reason='CHECK_UNVERIFIED')=>inspectOnly?
-    peerResult('WAN_EMPTY_INCIDENT_PREFLIGHT_REFUSED',{reason,administrativeFenceRetained:true,cleanupVerified:false}):
+  const refused=(reason='CHECK_UNVERIFIED',orgEvidence)=>inspectOnly?
+    peerResult('WAN_EMPTY_INCIDENT_PREFLIGHT_REFUSED',{reason,administrativeFenceRetained:true,cleanupVerified:false,
+      ...(orgEvidence?{orgEvidence}:{})}):
     peerResult('WAN_EMPTY_INCIDENT_CLEANUP_REFUSED');
   const pending=()=>peerResult('WAN_EMPTY_INCIDENT_CLEANUP_PENDING');
   return async function cleanup(...args){
-    let claimed=false,stage='INPUT_INVALID';
+    let claimed=false,stage='INPUT_INVALID',orgEvidence;
     try{
       if(args.length!==0)return refused(stage);
       const start=clock();
@@ -1401,7 +1421,35 @@ export function createResearchOnlyPrivateWanEmptyIncidentCleanup({
         const r=await wanRest(token,fetcher,'GET',path,null);
         if(r.status!==200||r.packet?.name!==scope.app)return false;
         stage='APP_ORG_UNVERIFIED';
-        if(!await exactAppOrganizationVerified(r.packet,plan,org.private_fly_graphql_org_id,token,fetcher))return false;
+        if(inspectOnly){
+          const rest=restAppOrgKind(r.packet,plan);
+          // Diagnose conflicts as well as absent fields, but never treat a
+          // matching GraphQL response as permission to override a conflict.
+          const graphql=rest==='SLUG_MATCH'?'NOT_REQUIRED':
+            await queryExactAppOrgEvidence(plan,org.private_fly_graphql_org_id,token,fetcher);
+          if(rest!=='SLUG_MATCH'&&!(missingRestOrg(rest)&&graphql==='MATCH')){
+            const network=!Object.hasOwn(r.packet,'network')?'MISSING':
+              r.packet.network===scope.network?'MATCH':'OTHER';
+            const apps=(await queryFly6PNAppInventoryReadOnly(token,fetcher,scope,'after-create')).status===200?'VERIFIED':'UNVERIFIED';
+            const peers=(await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope,org.private_fly_graphql_org_id,null)).status===200?'VERIFIED':'UNVERIFIED';
+            // Further exact-app reads only after positive scoped app
+            // inventory, and never when REST explicitly conflicts on network.
+            let machines='NOT_CHECKED',volumes='NOT_CHECKED';
+            if(apps==='VERIFIED'&&network!=='OTHER'){
+              const observeList=async suffix=>{
+                try{return await emptyList(suffix)?'EMPTY':
+                  stage.endsWith('_LIST_NONEMPTY')?'NONEMPTY':
+                  stage.endsWith('_PAGINATION_UNVERIFIED')?'PAGINATION_UNVERIFIED':'UNVERIFIED';}
+                catch{return 'UNVERIFIED';}
+              };
+              machines=await observeList('/machines');
+              volumes=await observeList('/volumes');
+            }
+            orgEvidence={rest,graphql,network,apps,peers,machines,volumes};
+            stage='APP_ORG_UNVERIFIED';
+            return false;
+          }
+        }else if(!await exactAppOrganizationVerified(r.packet,plan,org.private_fly_graphql_org_id,token,fetcher))return false;
         stage='APP_NETWORK_UNVERIFIED';
         return !Object.hasOwn(r.packet,'network')||r.packet.network===scope.network;
       };
@@ -1429,7 +1477,7 @@ export function createResearchOnlyPrivateWanEmptyIncidentCleanup({
       };
       let deleteStatus=null;
       if(!reconcile){
-        if(!await empty())return refused(stage);
+        if(!await empty())return refused(stage,orgEvidence);
         stage='CHECK_UNVERIFIED';
         if(clock()<start)return refused(stage);
         if(inspectOnly){
