@@ -1057,8 +1057,10 @@ export function createResearchOnlyPrivateWanFloorLauncher({
      typeof fetcher!=='function'||typeof clock!=='function')
     throw Error('WAN_LAUNCH_CONFIGURATION_REQUIRED');
   return async function launch(authorization,body){
-    let claimed=false;
-    const uncertain=()=>peerResult('WAN_LAUNCH_UNCERTAIN');
+    let claimed=false,reason='CLAIM_UNVERIFIED';
+    // Finite diagnostic only; no provider identifiers, response body,
+    // error text, token, or successful operation can be inferred from it.
+    const uncertain=()=>peerResult('WAN_LAUNCH_UNCERTAIN',{reason});
     const refused=()=>peerResult('WAN_LAUNCH_REFUSED');
     try{
       if(!body||typeof body!=='object'||Array.isArray(body)||
@@ -1089,36 +1091,54 @@ export function createResearchOnlyPrivateWanFloorLauncher({
       claimed=true;
       if(!await change("INSERT INTO zephyr_v3_fly_jobs (id,source_sha,run_id,attempt,nonce,app_name,lab_role,state,created_ms,deadline_ms) VALUES (?,?,?,?,?,?,'wan-floor','CREATING_APP',?,?)",
         [...identity,start,deadline])||!live())return uncertain();
+      reason='APP_CREATE_REQUEST_UNVERIFIED';
       const created=await wanRest(token,fetcher,'POST','',exactPrivateAppCreateBody(plan));
       // Fly Machines Create App documents HTTP 201 with {id,created_at}.
       // Despite its name, id identifies the new app by name, NOT Get App's
       // internal id. Never accept a generic success or old mocked name.
       const receipt=created.packet;
-      if(created.status!==201||!receipt||typeof receipt!=='object'||Array.isArray(receipt)||
-         receipt.id!==plan.appName||!Number.isSafeInteger(receipt.created_at)||receipt.created_at<=0||
-         (Object.hasOwn(receipt,'name')&&receipt.name!==plan.appName))return uncertain();
+      reason='APP_CREATE_HTTP_UNVERIFIED';
+      if(created.status!==201)return uncertain();
+      reason='APP_CREATE_RECEIPT_SHAPE';
+      if(!receipt||typeof receipt!=='object'||Array.isArray(receipt))return uncertain();
+      reason=Object.hasOwn(receipt,'id')?'APP_CREATE_ID_OTHER':'APP_CREATE_ID_MISSING';
+      if(receipt.id!==plan.appName)return uncertain();
+      reason=!Object.hasOwn(receipt,'created_at')?'APP_CREATE_TIMESTAMP_MISSING':
+        typeof receipt.created_at==='string'?'APP_CREATE_TIMESTAMP_STRING':'APP_CREATE_TIMESTAMP_OTHER';
+      if(!Number.isSafeInteger(receipt.created_at)||receipt.created_at<=0)return uncertain();
+      reason='APP_CREATE_NAME_CONFLICT';
+      if(Object.hasOwn(receipt,'name')&&receipt.name!==plan.appName)return uncertain();
       // Confirm the exact app in a separate read before proceeding. Its
       // private network is independently checked by the full inventory.
+      reason='APP_READBACK_UNVERIFIED';
       const appReadback=await wanRest(token,fetcher,'GET','/'+plan.appName,null);
-      if(appReadback.status!==200||appReadback.packet?.name!==plan.appName||
-         !await exactAppOrganizationVerified(appReadback.packet,plan,org.private_fly_graphql_org_id,token,fetcher)||
-         (Object.hasOwn(appReadback.packet,'network')&&appReadback.packet.network!==plan.network))return uncertain();
+      if(appReadback.status!==200||appReadback.packet?.name!==plan.appName)return uncertain();
+      reason='APP_ORG_UNVERIFIED';
+      if(!await exactAppOrganizationVerified(appReadback.packet,plan,org.private_fly_graphql_org_id,token,fetcher))return uncertain();
+      reason='APP_NETWORK_UNVERIFIED';
+      if(Object.hasOwn(appReadback.packet,'network')&&appReadback.packet.network!==plan.network)return uncertain();
       // Independent complete app/peer inventory, not merely a creation receipt.
+      reason='APP_SCOPED_INVENTORY_UNVERIFIED';
       if((await inspectExactScopedNetwork(token,fetcher,c,body.nonce,'after-create',org.private_fly_graphql_org_id)).status!==200)
         return uncertain();
+      reason='APP_CAS_UNVERIFIED';
       if(!await change("UPDATE zephyr_v3_fly_jobs SET state='APP_CREATED',create_app_http=201,checked_ms=?"+where+" AND state='CREATING_APP'",
         [clock(),...identity])||!live())return uncertain();
       // Only this positively acknowledged original claim may reach POST.
       const base='/'+plan.appName+'/machines';
+      reason='MACHINE_CREATE_UNVERIFIED';
       const machine=await wanRest(token,fetcher,'POST',base,payload);
       const mid=machine.packet?.id;
       if(![200,201].includes(machine.status)||!MID.test(mid||''))return uncertain();
+      reason='MACHINE_READBACK_UNVERIFIED';
       const saved=await wanRest(token,fetcher,'GET',base+'/'+mid,null);
       if(saved.status!==200||!exactWanMachineReadback(saved.packet,mid,payload))return uncertain();
+      reason='MACHINE_SCOPED_INVENTORY_UNVERIFIED';
       if((await inspectExactScopedNetwork(token,fetcher,c,body.nonce,'after-create',org.private_fly_graphql_org_id)).status!==200)
         return uncertain();
       // This is a provider/configuration observation only, NOT guest
       // readiness, authenticated responder identity or an actual tunnel.
+      reason='MACHINE_CAS_UNVERIFIED';
       if(!await change("UPDATE zephyr_v3_fly_jobs SET state='RUNNING',machine_id=?,create_machine_http=?,machine_state=?,checked_ms=?"+where+" AND state='APP_CREATED' AND create_app_http=201",
         [mid,machine.status,saved.packet.state,clock(),...identity]))return uncertain();
       if(!live())return peerResult('WAN_MACHINE_CONFIRMED_RESPONSE_EXPIRED');

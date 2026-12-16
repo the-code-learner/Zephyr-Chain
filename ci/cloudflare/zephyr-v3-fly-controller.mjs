@@ -558,6 +558,7 @@ const WAN_STATES=Object.freeze({
   'wan-peer':['PEER_ACTIVE_CONFIRMED','PEER_ACTIVE_RESPONSE_EXPIRED','PEER_REVOKED_CONFIRMED','PEER_RPC_REFUSED','PEER_RPC_DISABLED','PEER_LEASE_REQUIRED','PEER_LEASE_REFUSED','PEER_PREFLIGHT_REFUSED','PEER_ADD_UNCERTAIN','PEER_REVOKE_PENDING','PEER_RECONCILIATION_REFUSED'],
   'wan-cleanup':['WAN_CLEANED_CONFIRMED','WAN_CLEANUP_PENDING','WAN_CLEANUP_REFUSED','PEER_RPC_DISABLED']
 });
+const WAN_LAUNCH_FAILURE_REASONS=new Set(["CLAIM_UNVERIFIED","APP_CREATE_REQUEST_UNVERIFIED","APP_CREATE_HTTP_UNVERIFIED","APP_CREATE_RECEIPT_SHAPE","APP_CREATE_ID_MISSING","APP_CREATE_ID_OTHER","APP_CREATE_TIMESTAMP_MISSING","APP_CREATE_TIMESTAMP_STRING","APP_CREATE_TIMESTAMP_OTHER","APP_CREATE_NAME_CONFLICT","APP_READBACK_UNVERIFIED","APP_ORG_UNVERIFIED","APP_NETWORK_UNVERIFIED","APP_SCOPED_INVENTORY_UNVERIFIED","APP_CAS_UNVERIFIED","MACHINE_CREATE_UNVERIFIED","MACHINE_READBACK_UNVERIFIED","MACHINE_SCOPED_INVENTORY_UNVERIFIED","MACHINE_CAS_UNVERIFIED"]);
 async function handleWAN(request,env,suffix,fetcher,now){
   const deny=(status,state)=>reply(status,state);
   // No public capability discovery or access to the operator recovery RPC.
@@ -629,6 +630,10 @@ async function handleWAN(request,env,suffix,fetcher,now){
       gatewayEndpoint:p.gatewayEndpoint,allowedIPs:p.allowedIPs,independentPeerReadbackVerified:true
     }});
   }
+  // Only an authenticated original launch can receive a finite failure
+  // category. Never forward provider payload, IDs, strings, or unknown keys.
+  if(suffix==='wan-launch'&&result.state==='WAN_LAUNCH_UNCERTAIN'&&WAN_LAUNCH_FAILURE_REASONS.has(result.reason))
+    return reply(503,result.state,{launch_failure_reason:result.reason});
   // No raw provider/RPC response, retry, or inferred successful operation.
   if(['WAN_MACHINE_CONFIG_CONFIRMED','WAN_CLEANED_CONFIRMED','PEER_REVOKED_CONFIRMED','PEER_ACTIVE_CONFIRMED'].includes(result.state))
     return deny(503,'ZEPHYR_V3_WAN_RPC_OUTCOME_UNCERTAIN');

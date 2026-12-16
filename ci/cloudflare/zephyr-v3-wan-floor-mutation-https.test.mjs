@@ -84,3 +84,15 @@ test('concurrent or repeated add cannot overwrite original cleanup key; uncertai
  await assert.rejects(()=>transport.cleanup({reconcile:true}));
  assert.deepEqual(operations,[[undefined,undefined],['add',originalKey],['remove',originalKey],['reconcile-remove',originalKey],['cleanup',undefined]]);
 });
+
+test('only exact allowlisted launch failure evidence is emitted; no retry or raw body',async()=>{
+ for(const [extra,expected] of [[{launch_failure_reason:'APP_CREATE_TIMESTAMP_STRING'},['APP_CREATE_TIMESTAMP_STRING']],[{launch_failure_reason:'raw private error'},[]],[{launch_failure_reason:'APP_CREATE_TIMESTAMP_STRING',raw:'private'},[]]]){
+  const seen=[];let posts=0;
+  const t=createOriginalWANMutationTransport({context:c,env,checkoutSHA:c.sourceSHA,diagnostic:x=>seen.push(x),fetcher:async(url,o)=>{
+   if(o.method==='GET')return json({value:'a'.repeat(300)+'.b.c'});
+   posts++;return json(packet('WAN_LAUNCH_UNCERTAIN',extra),503);
+  }});
+  await assert.rejects(()=>t.launch(material,review),/WAN_MUTATION_REFUSED_OR_UNCERTAIN/);
+  await assert.rejects(()=>t.launch(material,review));assert.deepEqual(seen,expected);assert.equal(posts,1);
+ }
+});
