@@ -1329,11 +1329,11 @@ export function createResearchOnlyPrivateWanFloorIncidentInspection({
 // app/Machine receipt, NO Machine ID and NO peer lease. Never force-delete.
 // A separate read-only reconciliation can complete only the prior claim.
 export function createResearchOnlyPrivateWanEmptyIncidentCleanup({
-  db,token,independentlyPinnedContext,reconcile=false,fetcher=fetch,clock=Date.now
+  db,token,independentlyPinnedContext,reconcile=false,inspectOnly=false,fetcher=fetch,clock=Date.now
 }={}){
   if(typeof db?.prepare!=='function'||typeof token!=='string'||
      !token.startsWith('FlyV1 fm2_')||token.length<30||token.length>2048||
-     typeof reconcile!=='boolean'||typeof fetcher!=='function'||typeof clock!=='function')
+     typeof reconcile!=='boolean'||typeof inspectOnly!=='boolean'||(inspectOnly&&reconcile)||typeof fetcher!=='function'||typeof clock!=='function')
     throw Error('WAN_EMPTY_INCIDENT_CONFIGURATION_REQUIRED');
   const plan=exactPrivate6PNPlan(independentlyPinnedContext);
   if(plan.sourceSHA==='0'.repeat(40))throw Error('WAN_EMPTY_INCIDENT_CONFIGURATION_REQUIRED');
@@ -1343,35 +1343,56 @@ export function createResearchOnlyPrivateWanEmptyIncidentCleanup({
   const where=" WHERE id=? AND source_sha=? AND run_id=? AND attempt=? AND nonce=? AND app_name=? AND lab_role='wan-floor' AND deadline_ms<=? AND create_app_http IS NULL AND create_machine_http IS NULL AND machine_id IS NULL AND machine_state IS NULL AND destroy_app_http IS NULL AND cleanup_http IS NULL AND NOT EXISTS (SELECT 1 FROM zephyr_v3_fly_wg_peer_leases l WHERE l.app_job_id=zephyr_v3_fly_jobs.id)";
   const fresh=" AND state='CREATING_APP' AND checked_ms IS NULL";
   const claimedState=" AND state='CLEANUP_PENDING' AND checked_ms>=deadline_ms";
-  const refused=()=>peerResult('WAN_EMPTY_INCIDENT_CLEANUP_REFUSED');
+  // Inspection shares the exact pre-CAS predicates, but cannot write SQL
+  // or perform a provider mutation. Never propagate raw provider errors.
+  const refused=(reason='CHECK_UNVERIFIED')=>inspectOnly?
+    peerResult('WAN_EMPTY_INCIDENT_PREFLIGHT_REFUSED',{reason,administrativeFenceRetained:true,cleanupVerified:false}):
+    peerResult('WAN_EMPTY_INCIDENT_CLEANUP_REFUSED');
   const pending=()=>peerResult('WAN_EMPTY_INCIDENT_CLEANUP_PENDING');
   return async function cleanup(...args){
-    let claimed=false;
+    let claimed=false,stage='INPUT_INVALID';
     try{
-      if(args.length!==0)return refused();
+      if(args.length!==0)return refused(stage);
       const start=clock();
-      if(!Number.isSafeInteger(start)||start<=0)return refused();
+      if(!Number.isSafeInteger(start)||start<=0)return refused(stage);
+      stage='ROW_NOT_ELIGIBLE';
       const read=s=>db.prepare("SELECT lab_role,state,machine_id,NULL AS client_pubkey FROM zephyr_v3_fly_jobs"+where+s).bind(...identity,start).first();
       const job=await read(reconcile?claimedState:fresh);
-      if(job?.lab_role!=='wan-floor'||job.state!==(reconcile?'CLEANUP_PENDING':'CREATING_APP')||job.machine_id!==null)return refused();
+      if(job?.lab_role!=='wan-floor'||job.state!==(reconcile?'CLEANUP_PENDING':'CREATING_APP')||job.machine_id!==null)return refused(stage);
+      stage='ORG_UNVERIFIED';
       const org=await queryFly6PNOrgReadOnly(token,fetcher);
-      if(org.status!==200)return refused();
+      if(org.status!==200)return refused(stage);
       const path='/'+scope.app;
-      const inventory=async phase=>(await queryFly6PNAppInventoryReadOnly(token,fetcher,scope,phase)).status===200&&
-        (await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope,org.private_fly_graphql_org_id,null)).status===200;
+      const inventory=async phase=>{
+        stage='APP_INVENTORY_UNVERIFIED';
+        if((await queryFly6PNAppInventoryReadOnly(token,fetcher,scope,phase)).status!==200)return false;
+        stage='PEER_INVENTORY_UNVERIFIED';
+        return (await queryFly6PNPeerInventoryReadOnly(token,fetcher,scope,org.private_fly_graphql_org_id,null)).status===200;
+      };
       const exactPresent=async()=>{
+        stage='APP_READ_UNVERIFIED';
         const r=await wanRest(token,fetcher,'GET',path,null);
-        return r.status===200&&r.packet?.name===scope.app&&r.packet?.organization?.slug===plan.orgSlug&&
-          (!Object.hasOwn(r.packet,'network')||r.packet.network===scope.network);
+        if(r.status!==200||r.packet?.name!==scope.app)return false;
+        stage='APP_ORG_UNVERIFIED';
+        if(r.packet?.organization?.slug!==plan.orgSlug)return false;
+        stage='APP_NETWORK_UNVERIFIED';
+        return !Object.hasOwn(r.packet,'network')||r.packet.network===scope.network;
       };
       // No limit/cursor query: ask for the entire inventory and reject
       // any next-page marker. An empty page is NOT proof of emptiness.
       const emptyList=async suffix=>{
+        const prefix=suffix==='/machines'?'MACHINE':'VOLUME';
+        stage=prefix+'_LIST_UNVERIFIED';
         const r=await fetcher(API+path+suffix,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(6000),
           headers:{Authorization:token,Accept:'application/json'}});
-        if(r.redirected||r.status!==200||r.headers.has('fly-next-cursor')||r.headers.has('link'))return false;
+        if(r.redirected||r.status!==200)return false;
+        if(r.headers.has('fly-next-cursor')||r.headers.has('link')){
+          stage=prefix+'_PAGINATION_UNVERIFIED';return false;
+        }
         const p=JSON.parse(await limited(r.body,65536));
-        return Array.isArray(p)&&p.length===0;
+        if(!Array.isArray(p))return false;
+        if(p.length!==0){stage=prefix+'_LIST_NONEMPTY';return false;}
+        return true;
       };
       const empty=async()=>await exactPresent()&&await inventory('after-create')&&
         await emptyList('/machines')&&await emptyList('/volumes')&&await exactPresent();
@@ -1381,7 +1402,15 @@ export function createResearchOnlyPrivateWanEmptyIncidentCleanup({
       };
       let deleteStatus=null;
       if(!reconcile){
-        if(!await empty()||clock()<start)return refused();
+        if(!await empty())return refused(stage);
+        stage='CHECK_UNVERIFIED';
+        if(clock()<start)return refused(stage);
+        if(inspectOnly){
+          // Recheck the same eligibility after the provider snapshot.
+          stage='ROW_NOT_ELIGIBLE';
+          if(!await read(fresh))return refused(stage);
+          return peerResult('WAN_EMPTY_INCIDENT_PREFLIGHT_READY',{administrativeFenceRetained:true,cleanupVerified:false});
+        }
         claimed=true;
         const mark=clock();
         if(!Number.isSafeInteger(mark)||mark<start||!await change("UPDATE zephyr_v3_fly_jobs SET state='CLEANUP_PENDING',checked_ms=?"+where+fresh,[mark,...identity,start]))return pending();
@@ -1400,6 +1429,6 @@ export function createResearchOnlyPrivateWanEmptyIncidentCleanup({
       const end=clock();
       if(!Number.isSafeInteger(end)||end<start||!await change("UPDATE zephyr_v3_fly_jobs SET state='CLEANED',destroy_app_http=?,cleanup_http=404,checked_ms=?"+where+claimedState+" AND checked_ms<=?",[deleteStatus,end,...identity,start,end]))return pending();
       return peerResult('WAN_EMPTY_INCIDENT_CLEANED_CONFIRMED',{appDeletedVerified:true,exactPeerAbsent:true,reconciledReadOnly:reconcile});
-    }catch{return claimed?pending():refused();}
+    }catch{return claimed?pending():refused(stage);}
   };
 }

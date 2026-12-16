@@ -687,6 +687,17 @@ test('expired empty incident cleanup never force deletes or retries; exact app, 
   const original=parent();
   assert.equal((await make(true)()).state,'WAN_EMPTY_INCIDENT_CLEANUP_REFUSED');
   assert.equal(reads,0);
+  const inspect=createResearchOnlyPrivateWanEmptyIncidentCleanup({db:f.db,token,independentlyPinnedContext:context,inspectOnly:true,fetcher,...f.opts});
+  const diagnostic=await inspect(...(mode==='extra-arg'?[{appName:f.i.appName}]:[]));
+  const reasons={live:'ROW_NOT_ELIGIBLE','wrong-pin':'ROW_NOT_ELIGIBLE','extra-arg':'INPUT_INVALID',
+    'wrong-org':'APP_ORG_UNVERIFIED','wrong-network':'APP_NETWORK_UNVERIFIED',machine:'MACHINE_LIST_NONEMPTY',
+    volume:'VOLUME_LIST_NONEMPTY',pagination:'VOLUME_PAGINATION_UNVERIFIED',peer:'ROW_NOT_ELIGIBLE',
+    absent:'APP_READ_UNVERIFIED','absent-before-claim':'APP_READ_UNVERIFIED'};
+  assert.equal(diagnostic.state,reasons[mode]?'WAN_EMPTY_INCIDENT_PREFLIGHT_REFUSED':'WAN_EMPTY_INCIDENT_PREFLIGHT_READY',mode);
+  assert.equal(diagnostic.reason,reasons[mode],mode);
+  assert.equal(diagnostic.cleanupVerified,false);
+  assert.equal(diagnostic.administrativeFenceRetained,true);
+  assert.deepEqual(parent(),original);assert.equal(deletes,0);
   if(mode==='lost-claim')f.lose();
   const r=await make(false)(...(mode==='extra-arg'?[{appName:f.i.appName}]:[]));
   if(mode==='none'){

@@ -6,7 +6,7 @@
 import {WorkerEntrypoint} from 'cloudflare:workers';
 import {createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,createResearchOnlyPrivateWanFloorOperatorRecovery,createResearchOnlyPrivateWanFloorOperatorIdentity,createResearchOnlyPrivateWanFloorIncidentInspection,createResearchOnlyPrivateWanEmptyIncidentCleanup} from './zephyr-v3-shared-fly-broker.mjs';
 
-import {matchEmptyIncidentAuthorization} from './zephyr-v3-wan-floor-operator-control.mjs';
+import {matchEmptyIncidentAuthorization,matchEmptyIncidentPreflightAuthorization} from './zephyr-v3-wan-floor-operator-control.mjs';
 
 const disabled=()=>({state:'PEER_RPC_DISABLED',actualTunnelVerified:false,
   executedBFTFinalityVerified:false,mainnetAuthorized:false});
@@ -78,6 +78,16 @@ export class ZephyrV3FloorOperatorEntrypoint extends WorkerEntrypoint {
       if(typeof pin!=='string'||pin.length>512)return disabled();
       const inspect=createResearchOnlyPrivateWanFloorIncidentInspection({
         db:this.env.FLY_V3_DB,token:this.env.FLY_READONLY_TOKEN,independentlyPinnedContext:JSON.parse(pin)});
+      return await inspect();
+    }catch{return disabled();}
+  }
+  async preflightEmptyFloorIncident(...args){
+    try{
+      if(args.length!==1)return disabled();
+      const context=matchEmptyIncidentPreflightAuthorization(this.env,args[0]);
+      if(!context)return disabled();
+      const inspect=createResearchOnlyPrivateWanEmptyIncidentCleanup({db:this.env.FLY_V3_DB,
+        token:this.env.FLY_READONLY_TOKEN,independentlyPinnedContext:context,inspectOnly:true});
       return await inspect();
     }catch{return disabled();}
   }
