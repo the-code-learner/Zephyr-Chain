@@ -655,7 +655,7 @@ test('operator incident inspection is exact read-only, before or after expiry, n
 
 test('expired empty incident cleanup never force deletes or retries; exact app, empty inventories and CAS required',async t=>{
  for(const mode of ['none','live','wrong-pin','extra-arg','wrong-org','wrong-network','machine','volume','pagination','peer','absent','lost-claim','lost-delete','delayed-delete','absent-before-claim',
-  'missing-org','empty-org','null-org','malformed-org','missing-org-wrong-id','missing-org-wrong-name','missing-org-wrong-slug','missing-org-errors','missing-org-http']){
+  'missing-org','empty-org','null-org','malformed-org','missing-org-wrong-id','missing-org-wrong-name','missing-org-wrong-slug','missing-org-errors','missing-org-http','string-org','wrong-org-volume','wrong-org-network']){
   const f=fixture(t);
   if(mode==='peer')assert.equal(await f.reserve(),true);
   else f.call({sql:"UPDATE zephyr_v3_fly_jobs SET state='CREATING_APP',create_app_http=NULL,create_machine_http=NULL,machine_id=NULL,machine_state=NULL,checked_ms=NULL WHERE id=?",args:[f.id]});
@@ -689,15 +689,15 @@ test('expired empty incident cleanup never force deletes or retries; exact app, 
    }
    assert.equal(opt.method,'GET');
    if(url==='https://api.machines.dev/v1/apps?org_slug=personal'){
-    const apps=present?[{name:f.i.appName,network:f.i.network}]:[];
+    const apps=present?[{name:f.i.appName,network:mode==='wrong-org-network'?'default':f.i.network}]:[];
     return reply({total_apps:apps.length,apps});
    }
    if(url===base+'/machines')return reply(mode==='machine'?[{id:'1234567890abcdef'}]:[]);
-   if(url===base+'/volumes')return reply(mode==='volume'?[{id:'vol_fixture'}]:[],200,mode==='pagination'?{'fly-next-cursor':'more'}:{});
+   if(url===base+'/volumes')return reply(['volume','wrong-org-volume'].includes(mode)?[{id:'vol_fixture'}]:[],200,mode==='pagination'?{'fly-next-cursor':'more'}:{});
    assert.equal(url,base);
    const owner=mode.startsWith('missing-org')?{}:mode==='empty-org'?{organization:{slug:''}}:
-     mode==='null-org'?{organization:null}:mode==='malformed-org'?{organization:'personal'}:
-     {organization:{slug:mode==='wrong-org'?'other':'personal'}};
+     mode==='null-org'?{organization:null}:mode==='string-org'?{organization:'personal'}:mode==='malformed-org'?{organization:42}:
+     {organization:{slug:mode.startsWith('wrong-org')?'other':'personal'}};
    return reply(present?{name:f.i.appName,...owner,network:mode==='wrong-network'?'default':f.i.network}:{},present?200:404);
   };
   const make=reconcile=>createResearchOnlyPrivateWanEmptyIncidentCleanup({db:f.db,token,independentlyPinnedContext:context,reconcile,fetcher,...f.opts});
@@ -712,13 +712,24 @@ test('expired empty incident cleanup never force deletes or retries; exact app, 
     absent:'APP_READ_UNVERIFIED','absent-before-claim':'APP_READ_UNVERIFIED',
     'malformed-org':'APP_ORG_UNVERIFIED','missing-org-wrong-id':'APP_ORG_UNVERIFIED',
     'missing-org-wrong-name':'APP_ORG_UNVERIFIED','missing-org-wrong-slug':'APP_ORG_UNVERIFIED',
-    'missing-org-errors':'APP_ORG_UNVERIFIED','missing-org-http':'APP_ORG_UNVERIFIED'};
+    'missing-org-errors':'APP_ORG_UNVERIFIED','missing-org-http':'APP_ORG_UNVERIFIED',
+    'string-org':'APP_ORG_UNVERIFIED','wrong-org-volume':'APP_ORG_UNVERIFIED','wrong-org-network':'APP_ORG_UNVERIFIED'};
   assert.equal(diagnostic.state,reasons[mode]?'WAN_EMPTY_INCIDENT_PREFLIGHT_REFUSED':'WAN_EMPTY_INCIDENT_PREFLIGHT_READY',mode);
   assert.equal(diagnostic.reason,reasons[mode],mode);
   assert.equal(diagnostic.cleanupVerified,false);
   assert.equal(diagnostic.administrativeFenceRetained,true);
   assert.deepEqual(parent(),original);assert.equal(deletes,0);
-  assert.equal(orgProofReads,mode.startsWith('missing-org-')?1:['missing-org','empty-org','null-org'].includes(mode)?2:0);
+  const orgFailed=reasons[mode]==='APP_ORG_UNVERIFIED';
+  assert.equal(orgProofReads,orgFailed?1:['missing-org','empty-org','null-org'].includes(mode)?2:0);
+  if(orgFailed){
+    const graph={'missing-org-wrong-id':'ID_MISMATCH','missing-org-wrong-name':'APP_MISMATCH',
+      'missing-org-wrong-slug':'SLUG_MISMATCH','missing-org-errors':'GRAPHQL_ERRORS','missing-org-http':'HTTP_UNVERIFIED'};
+    assert.deepEqual(diagnostic.orgEvidence,{rest:mode.startsWith('missing-org')?'ORG_MISSING':
+      mode==='string-org'?'ORG_STRING_MATCH':mode==='malformed-org'?'ORG_MALFORMED':'SLUG_OTHER',
+      graphql:graph[mode]||'MATCH',network:'MATCH',apps:mode==='wrong-org-network'?'UNVERIFIED':'VERIFIED',
+      peers:'VERIFIED',machines:mode==='wrong-org-network'?'NOT_CHECKED':'EMPTY',
+      volumes:mode==='wrong-org-network'?'NOT_CHECKED':mode==='wrong-org-volume'?'NONEMPTY':'EMPTY'});
+  }else assert.equal(diagnostic.orgEvidence,undefined);
   if(mode==='lost-claim')f.lose();
   const r=await make(false)(...(mode==='extra-arg'?[{appName:f.i.appName}]:[]));
   if(['none','missing-org','empty-org','null-org'].includes(mode)){
@@ -737,6 +748,8 @@ test('expired empty incident cleanup never force deletes or retries; exact app, 
   }else{
     assert.equal(r.state,'WAN_EMPTY_INCIDENT_CLEANUP_REFUSED',mode);
     assert.equal(deletes,0);assert.deepEqual(parent(),original);
+    // Diagnostic GRAPHQL success must not override explicit REST conflict.
+    if(mode.startsWith('wrong-org')||['string-org','malformed-org'].includes(mode))assert.equal(orgProofReads,1);
   }
   assert.equal(r.mainnetAuthorized,false);
  }
