@@ -9,6 +9,7 @@ on:
       - 'ci/cloudflare/zephyr-v3-fly-wan-role-d1.sql'
       - 'ci/cloudflare/zephyr-v3-wan-floor-*'
       - 'scripts/v3-wan-review-public-material.mjs'
+      - 'scripts/v3-wan-original-run-floor-observation.mjs'
       - 'ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
@@ -22,6 +23,7 @@ on:
       - 'ci/cloudflare/zephyr-v3-fly-wan-role-d1.sql'
       - 'ci/cloudflare/zephyr-v3-wan-floor-*'
       - 'scripts/v3-wan-review-public-material.mjs'
+      - 'scripts/v3-wan-original-run-floor-observation.mjs'
       - 'ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs'
       - 'ci/cloudflare/zephyr-v3-shared-fly-broker.mjs'
       - 'ci/cloudflare/test_zephyr_v3_wg_peer_lease.py'
@@ -97,3 +99,8 @@ jobs:
 
       - name: Original-run mutation transport bounded one-shot and teardown contract (NO Fly)
         run: node --test ci/cloudflare/zephyr-v3-wan-floor-mutation-https.test.mjs
+
+      - name: Validate explicit launch observation cleanup lifecycle without Fly
+        run: |
+          node --check scripts/v3-wan-original-run-floor-observation.mjs
+          node --test ci/cloudflare/zephyr-v3-wan-floor-observation-lifecycle.test.mjs

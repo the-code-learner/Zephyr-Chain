@@ -17,6 +17,11 @@ on:
         required: true
         type: boolean
         default: false
+      run_floor_observation:
+        description: Explicitly request reviewed remote floor launch and bounded observation window (Fly cost; no peer)
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -24,7 +29,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   original-run-identity:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == true && inputs.run_review_probe == false && inputs.run_valid_material_review == false
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == true && inputs.run_review_probe == false && inputs.run_valid_material_review == false && inputs.run_floor_observation == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -38,7 +43,7 @@ jobs:
         run: bash scripts/v3-wan-original-run-preflight.sh
 
   original-run-review:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == false && inputs.run_review_probe == true && inputs.run_valid_material_review == false
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == false && inputs.run_review_probe == true && inputs.run_valid_material_review == false && inputs.run_floor_observation == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -52,9 +57,9 @@ jobs:
         run: node scripts/v3-wan-original-run-review-probe.mjs
 
   original-run-valid-lab-review:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == false && inputs.run_review_probe == false && inputs.run_valid_material_review == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == false && inputs.run_review_probe == false && ((inputs.run_valid_material_review == true && inputs.run_floor_observation == false) || (inputs.run_valid_material_review == false && inputs.run_floor_observation == true))
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     permissions:
       contents: read
       id-token: write
@@ -94,7 +99,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Await separate public digest review on the same runner (no provider or RPC)
+        if: inputs.run_valid_material_review == true
         run: node scripts/v3-wan-original-run-material-review.mjs poll "$RUNNER_TEMP/zephyr-wan-valid-review/public"
+      - name: Explicit reviewed floor launch and bounded observation then cleanup (Fly)
+        if: inputs.run_floor_observation == true
+        run: node scripts/v3-wan-original-run-floor-observation.mjs "$RUNNER_TEMP/zephyr-wan-valid-review/public"
       - name: Remove disposable private and public work directories
         if: always()
         shell: bash
