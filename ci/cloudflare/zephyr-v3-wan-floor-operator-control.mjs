@@ -16,7 +16,7 @@ export async function executeOperatorControl(env,event){
     // An authenticated account API may instantiate the Workflow, but its
     // input must not select an operation, target, key or provider command.
     const mode=env?.ZEPHYR_OPERATOR_MODE;
-    if(!['binding-probe-v1','observe-public-v1','inspect-incident-v1'].includes(mode)||
+    if(!['binding-probe-v1','observe-public-v1','inspect-incident-v1','cleanup-empty-incident-v1','reconcile-empty-incident-v1'].includes(mode)||
        !/^[a-zA-Z0-9_-]{1,80}$/.test(env?.ZEPHYR_OPERATOR_INSTANCE||''))return refused();
     // Only bounded reason codes, never the received event or settings.
     if(event?.instanceId!==env.ZEPHYR_OPERATOR_INSTANCE)
@@ -60,6 +60,16 @@ export async function executeOperatorControl(env,event){
     if(typeof raw!=='string'||raw.length>512)return refused();
     const p=exactPrivate6PNPlan(JSON.parse(raw));
     if(p.sourceSHA==='0'.repeat(40))return refused();
+    if(mode==='cleanup-empty-incident-v1'||mode==='reconcile-empty-incident-v1'){
+      if(typeof rpc?.cleanupEmptyFloorIncident!=='function')return refused();
+      const r=await rpc.cleanupEmptyFloorIncident();
+      if(r?.actualTunnelVerified!==false||r?.executedBFTFinalityVerified!==false||r?.mainnetAuthorized!==false)return uncertain();
+      if(r.state==='PEER_RPC_DISABLED')return result('WAN_EMPTY_INCIDENT_CLEANUP_DISABLED');
+      if(r.state==='WAN_EMPTY_INCIDENT_CLEANUP_PENDING'||r.state==='WAN_EMPTY_INCIDENT_CLEANUP_REFUSED')return result(r.state);
+      if(r.state!=='WAN_EMPTY_INCIDENT_CLEANED_CONFIRMED'||r.appDeletedVerified!==true||r.exactPeerAbsent!==true||
+         r.reconciledReadOnly!==(mode==='reconcile-empty-incident-v1'))return uncertain();
+      return result(r.state,{appDeletedVerified:true,exactPeerAbsent:true,reconciledReadOnly:r.reconciledReadOnly});
+    }
     if(mode==='inspect-incident-v1'){
       if(typeof rpc?.inspectFloorIncident!=='function')return refused();
       const r=await rpc.inspectFloorIncident();

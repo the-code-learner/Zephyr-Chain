@@ -97,3 +97,20 @@ test('operator incident control is exact no-argument read-only mode; no raw prov
  current={state:'PEER_RPC_DISABLED',...flags};
  assert.equal((await executeOperatorControl(env,event)).state,'WAN_INCIDENT_INSPECTION_DISABLED');
 });
+
+test('operator empty incident cleanup mode passes only exact positive receipt, never arbitrary caller target',async()=>{
+ const receipt={state:'WAN_EMPTY_INCIDENT_CLEANED_CONFIRMED',...flags,appDeletedVerified:true,exactPeerAbsent:true,reconciledReadOnly:false};
+ let current=receipt,calls=0;
+ const env={ZEPHYR_OPERATOR_MODE:'cleanup-empty-incident-v1',ZEPHYR_OPERATOR_INSTANCE:event.instanceId,
+  ZEPHYR_OPERATOR_EXPECTED_CONTEXT:JSON.stringify(context),FLOOR_OPERATOR_INTERNAL:{
+    cleanupEmptyFloorIncident:async(...args)=>{assert.deepEqual(args,[]);calls++;return current;},
+    inspectFloorIncident:async()=>assert.fail('wrong RPC'),recoverExpiredFloor:async()=>assert.fail('wrong RPC')}};
+ assert.equal((await executeOperatorControl(env,{...event,payload:{app:'other'}})).state,'WAN_CONTROL_REFUSED');
+ assert.equal(calls,0);
+ assert.deepEqual(await executeOperatorControl(env,event),receipt);
+ for(const bad of [{...receipt,appDeletedVerified:false},{...receipt,exactPeerAbsent:false},{...receipt,reconciledReadOnly:true},{...receipt,mainnetAuthorized:true}]){
+   current=bad;assert.equal((await executeOperatorControl(env,event)).state,'WAN_CONTROL_UNVERIFIED');
+ }
+ current={...receipt,reconciledReadOnly:true};
+ assert.deepEqual(await executeOperatorControl({...env,ZEPHYR_OPERATOR_MODE:'reconcile-empty-incident-v1'},event),current);
+});
