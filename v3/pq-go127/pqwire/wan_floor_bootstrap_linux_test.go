@@ -443,6 +443,61 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 	if err != nil || marshalErr != nil || !bytes.Equal(verifiedScope, append(expectedScopeJSON, '\n')) {
 		t.Fatal("public verifier rejected actual guest identity", err)
 	}
+	// Exercise the exact public bundle verification before any floor
+	// channel on the routed fixture. The issuer seed is already absent.
+	if node := os.Getenv("ZEPHYR_WAN_REVIEW_NODE"); node != "" && wrapper != "" {
+		contextWire := []byte(fmt.Sprintf(`{"sourceSHA":"%s","runID":"%s","runAttempt":"%s","nonce":"%s"}`, scope.SourceSHA, scope.RunID, scope.RunAttempt, scope.Nonce))
+		prefix := fmt.Sprintf(`{"domain":"zephyr/v3/research/wan-floor-material/1","sourceSHA":"%s","runID":"%s","runAttempt":"%s","nonce":"%s",`, scope.SourceSHA, scope.RunID, scope.RunAttempt, scope.Nonce)
+		digest := fmt.Sprintf("%x", sha256.Sum256(append([]byte(prefix), bytes.TrimSpace(materialWire)[1:]...)))
+		type publicBundle struct {
+			Scope              ExperimentalWANFloorScope `json:"scope"`
+			MaterialDigest     string                    `json:"materialDigest"`
+			ResponderPublicB64 string                    `json:"responderPublicB64"`
+			CertificatePEMB64  string                    `json:"certificatePEMB64"`
+			ProofB64           string                    `json:"proofB64"`
+		}
+		bundle := publicBundle{scope, digest, base64.StdEncoding.EncodeToString(pub),
+			base64.StdEncoding.EncodeToString(certPEM), base64.StdEncoding.EncodeToString(proofWire)}
+		contextFile := write("bundle-context.json", contextWire)
+		verify := func(p, b string) *exec.Cmd {
+			return exec.CommandContext(ctx, node, "../../../scripts/v3-wan-verify-operator-bundle.mjs",
+				enroll, contextFile, filepath.Join(localDir, "material.json"), p, b, digest)
+		}
+		bundlePath := publicJSON("operator-bundle.json", bundle)
+		out, err := verify(operatorPath, bundlePath).Output()
+		var receipt struct {
+			Scope                     ExperimentalWANFloorScope `json:"scope"`
+			MaterialDigest            string                    `json:"materialDigest"`
+			OperatorSignatureVerified bool                      `json:"operatorSignatureVerified"`
+			ActualTunnelVerified      bool                      `json:"actualTunnelVerified"`
+			ExecutedBFTFinality        bool                      `json:"executedBFTFinalityVerified"`
+			MainnetAuthorized         bool                      `json:"mainnetAuthorized"`
+		}
+		if err != nil || json.Unmarshal(out, &receipt) != nil || receipt.Scope != scope ||
+			receipt.MaterialDigest != digest || !receipt.OperatorSignatureVerified ||
+			receipt.ActualTunnelVerified || receipt.ExecutedBFTFinality || receipt.MainnetAuthorized {
+			t.Fatal("public operator bundle verification", err)
+		}
+		badScope := bundle
+		badScope.Scope.Address = "[fdaa:7e70:3::3]:19473"
+		badDigest := bundle
+		badDigest.MaterialDigest = strings.Repeat("f", 64)
+		badProof := bundle
+		badBytes := bytes.Clone(proofWire)
+		badBytes[len(badBytes)/2] ^= 1
+		badProof.ProofB64 = base64.StdEncoding.EncodeToString(badBytes)
+		for _, invalid := range []*exec.Cmd{
+			verify(write("bundle-wrong.pin", bytes.Repeat([]byte{1}, 32)), bundlePath),
+			verify(operatorPath, publicJSON("bundle-wrong-scope.json", badScope)),
+			verify(operatorPath, publicJSON("bundle-wrong-digest.json", badDigest)),
+			verify(operatorPath, publicJSON("bundle-wrong-proof.json", badProof)),
+		} {
+			if out, err := invalid.Output(); err == nil || len(out) != 0 {
+				t.Fatal("invalid public operator bundle emitted receipt")
+			}
+		}
+		t.Log("ZAR3_WAN_PUBLIC_OPERATOR_BUNDLE_REAL_VERIFICATION_PASS")
+	}
 	t.Log("ZAR3_WAN_PUBLIC_PREPARE_ISSUE_VERIFY_EXECUTABLE_PASS")
 	values := signed.Values
 	now := time.Now()

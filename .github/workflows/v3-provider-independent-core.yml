@@ -6,6 +6,7 @@ on:
       - 'ci/v3-provider-independent-deps.py'
       - 'scripts/v3-wan-prepare-local-enrollment.sh'
       - 'scripts/v3-wan-review-public-material.mjs'
+      - 'scripts/v3-wan-verify-operator-bundle.mjs'
       - 'ci/cloudflare/zephyr-v3-wan-floor-runner-contract.mjs'
       - 'ci/cloudflare/zephyr-v3-wan-floor-machine-contract.mjs'
       - '.github/workflows/v3-provider-independent-core.yml'
@@ -17,6 +18,7 @@ on:
       - 'ci/v3-provider-independent-deps.py'
       - 'scripts/v3-wan-prepare-local-enrollment.sh'
       - 'scripts/v3-wan-review-public-material.mjs'
+      - 'scripts/v3-wan-verify-operator-bundle.mjs'
       - 'ci/cloudflare/zephyr-v3-wan-floor-runner-contract.mjs'
       - 'ci/cloudflare/zephyr-v3-wan-floor-machine-contract.mjs'
       - '.github/workflows/v3-provider-independent-core.yml'
@@ -139,5 +141,6 @@ jobs:
           grep -F 'ZFR3_TWO_NETWORK_NAMESPACES_ROUTED_CERTIFIED_PREVOTE_PASS' "$work/routed.log"
           grep -F 'ZAR3_WAN_TWO_NETWORK_NAMESPACES_IPV6_ISSUER_PREVOTE_PRECOMMIT_PASS' "$work/routed.log"
           grep -F 'ZAR3_WAN_OFFLINE_OPERATOR_REAL_EXECUTABLE_RECONSTRUCTION_PASS' "$work/routed.log"
+          grep -F 'ZAR3_WAN_PUBLIC_OPERATOR_BUNDLE_REAL_VERIFICATION_PASS' "$work/routed.log"
           [[ -z "$(sudo ip netns pids "$floor")" ]]
           python3 ../../ci/v3-provider-independent-deps.py --cache "$work/modules"
