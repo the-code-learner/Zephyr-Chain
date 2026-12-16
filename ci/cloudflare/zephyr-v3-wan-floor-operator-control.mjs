@@ -9,6 +9,22 @@ function b64(value,max,exact){
   if(typeof value!=='string'||value.length>max||! /^[A-Za-z0-9+/]+={0,2}$/.test(value))return false;
   try{const raw=atob(value);return btoa(raw)===value&&(exact===undefined||raw.length===exact);}catch{return false;}
 }
+// The private caller may attest its independently configured scope, never
+// select the provider target. Match both pins and the operation BEFORE I/O.
+export function matchEmptyIncidentAuthorization(env,assertion,reconcile){
+  try{
+    if(typeof reconcile!=='boolean'||env?.ZEPHYR_V3_WAN_EMPTY_INCIDENT_CLEANUP_ENABLED!=='reviewed-empty-incident-v1'||
+       env.ZEPHYR_V3_WAN_LAUNCH_ENABLED==='reviewed-launch-v1'||
+       env.ZEPHYR_V3_FLOOR_PEER_RPC_ENABLED==='reviewed-source-only-v1')return null;
+    const raw=env.ZEPHYR_V3_WAN_EMPTY_INCIDENT_PIN;
+    if(typeof raw!=='string'||raw.length>512)return null;
+    const pin=JSON.parse(raw);
+    if(!keys(pin,'context,reconcile')||pin.reconcile!==reconcile)return null;
+    const expected=exactPrivate6PNPlan(pin.context), supplied=exactPrivate6PNPlan(assertion);
+    if(expected.sourceSHA==='0'.repeat(40)||!['sourceSHA','runID','runAttempt','nonce'].every(k=>expected[k]===supplied[k]))return null;
+    return Object.freeze({...pin.context});
+  }catch{return null;}
+}
 export async function executeOperatorControl(env,event){
   const refused=()=>result('WAN_CONTROL_REFUSED');
   const uncertain=()=>result('WAN_CONTROL_UNVERIFIED');
@@ -61,8 +77,11 @@ export async function executeOperatorControl(env,event){
     const p=exactPrivate6PNPlan(JSON.parse(raw));
     if(p.sourceSHA==='0'.repeat(40))return refused();
     if(mode==='cleanup-empty-incident-v1'||mode==='reconcile-empty-incident-v1'){
-      if(typeof rpc?.cleanupEmptyFloorIncident!=='function')return refused();
-      const r=await rpc.cleanupEmptyFloorIncident();
+      const assertion={sourceSHA:p.sourceSHA,runID:p.runID,runAttempt:p.runAttempt,nonce:p.nonce};
+      const reconcile=mode==='reconcile-empty-incident-v1';
+      // Distinct RPC methods: a reconciliation cannot fall through to DELETE.
+      if(reconcile?typeof rpc?.reconcileEmptyFloorIncident!=='function':typeof rpc?.cleanupEmptyFloorIncident!=='function')return refused();
+      const r=reconcile?await rpc.reconcileEmptyFloorIncident(assertion):await rpc.cleanupEmptyFloorIncident(assertion);
       if(r?.actualTunnelVerified!==false||r?.executedBFTFinalityVerified!==false||r?.mainnetAuthorized!==false)return uncertain();
       if(r.state==='PEER_RPC_DISABLED')return result('WAN_EMPTY_INCIDENT_CLEANUP_DISABLED');
       if(r.state==='WAN_EMPTY_INCIDENT_CLEANUP_PENDING'||r.state==='WAN_EMPTY_INCIDENT_CLEANUP_REFUSED')return result(r.state);
