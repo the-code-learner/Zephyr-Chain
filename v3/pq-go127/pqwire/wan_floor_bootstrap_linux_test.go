@@ -470,7 +470,7 @@ func testV3WANFloorBootstrapIdentity(t *testing.T, wrapper, listen string) {
 			MaterialDigest            string                    `json:"materialDigest"`
 			OperatorSignatureVerified bool                      `json:"operatorSignatureVerified"`
 			ActualTunnelVerified      bool                      `json:"actualTunnelVerified"`
-			ExecutedBFTFinality        bool                      `json:"executedBFTFinalityVerified"`
+			ExecutedBFTFinality       bool                      `json:"executedBFTFinalityVerified"`
 			MainnetAuthorized         bool                      `json:"mainnetAuthorized"`
 		}
 		if err != nil || json.Unmarshal(out, &receipt) != nil || receipt.Scope != scope ||
