@@ -302,7 +302,8 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
  const pair=generateKeyPairSync('rsa',{modulusLength:2048});
  const jwk={...pair.publicKey.export({format:'jwk'}),kid:'wan-launch',use:'sig',alg:'RS256'};
  const repo='the-code-learner/Zephyr-Chain',org='Organization_PrivateFixture';
- for(const fault of ['none','lost-claim','lost-app','wrong-config','lost-machine']){
+ for(const fault of ['none','lost-claim','lost-app','wrong-config','lost-machine','old-name-only',
+   'wrong-receipt-id','missing-created-at','wrong-created-at','contradictory-name','wrong-app-readback','wrong-org-readback','wrong-network-readback','absent-app-readback']){
   const f=fixture(t,null);
   const context={sourceSHA:f.i.sourceSHA,runID:f.i.runID,runAttempt:f.i.runAttempt,nonce:f.i.nonce};
   const material={initialB64:Buffer.from('public fixture').toString('base64'),
@@ -339,7 +340,20 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
     assert.deepEqual(parent(),[['CREATING_APP','wan-floor']]);appPosts++;present=true;
     assert.deepEqual(JSON.parse(opt.body),{name:f.i.appName,org_slug:'personal',network:f.i.network});
     if(fault==='lost-app')throw Error('lost app response');
-    return reply({name:f.i.appName},201);
+    const receipt={id:f.i.appName,created_at:1000100};
+    if(fault==='old-name-only')return reply({name:f.i.appName},201);
+    if(fault==='wrong-receipt-id')receipt.id='another-app';
+    if(fault==='missing-created-at')delete receipt.created_at;
+    if(fault==='wrong-created-at')receipt.created_at='1000100';
+    if(fault==='contradictory-name')receipt.name='another-app';
+    return reply(receipt,201);
+   }
+   if(url==='https://api.machines.dev/v1/apps/'+f.i.appName&&opt.method==='GET'){
+    assert.deepEqual(parent(),[['CREATING_APP','wan-floor']]);
+    if(fault==='absent-app-readback')return reply({},404);
+    return reply({name:fault==='wrong-app-readback'?'another-app':f.i.appName,
+      organization:{slug:fault==='wrong-org-readback'?'another-org':'personal'},
+      network:fault==='wrong-network-readback'?'default':f.i.network});
    }
    const base='https://api.machines.dev/v1/apps/'+f.i.appName+'/machines';
    if(url===base&&opt.method==='POST'){

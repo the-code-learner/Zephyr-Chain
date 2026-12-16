@@ -1002,7 +1002,19 @@ export function createResearchOnlyPrivateWanFloorLauncher({
       if(!await change("INSERT INTO zephyr_v3_fly_jobs (id,source_sha,run_id,attempt,nonce,app_name,lab_role,state,created_ms,deadline_ms) VALUES (?,?,?,?,?,?,'wan-floor','CREATING_APP',?,?)",
         [...identity,start,deadline])||!live())return uncertain();
       const created=await wanRest(token,fetcher,'POST','',exactPrivateAppCreateBody(plan));
-      if(created.status!==201||created.packet?.name!==plan.appName)return uncertain();
+      // Fly Machines Create App documents HTTP 201 with {id,created_at}.
+      // Despite its name, id identifies the new app by name, NOT Get App's
+      // internal id. Never accept a generic success or old mocked name.
+      const receipt=created.packet;
+      if(created.status!==201||!receipt||typeof receipt!=='object'||Array.isArray(receipt)||
+         receipt.id!==plan.appName||!Number.isSafeInteger(receipt.created_at)||receipt.created_at<=0||
+         (Object.hasOwn(receipt,'name')&&receipt.name!==plan.appName))return uncertain();
+      // Confirm the exact app in a separate read before proceeding. Its
+      // private network is independently checked by the full inventory.
+      const appReadback=await wanRest(token,fetcher,'GET','/'+plan.appName,null);
+      if(appReadback.status!==200||appReadback.packet?.name!==plan.appName||
+         appReadback.packet?.organization?.slug!==plan.orgSlug||
+         (Object.hasOwn(appReadback.packet,'network')&&appReadback.packet.network!==plan.network))return uncertain();
       // Independent complete app/peer inventory, not merely a creation receipt.
       if((await inspectExactScopedNetwork(token,fetcher,c,body.nonce,'after-create',org.private_fly_graphql_org_id)).status!==200)
         return uncertain();
