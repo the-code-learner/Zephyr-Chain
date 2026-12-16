@@ -1,0 +1,135 @@
+# One-shot reviewed floor observation dispatch. No automatic pin or provider admission.
+name: V3 dispatch fresh WAN floor observation after verified cleanup
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v3-wan-floor-observation-after-cleanup-once.yml'
+permissions:
+  contents: read
+concurrency:
+  group: v3-wan-floor-observation-once
+  cancel-in-progress: false
+jobs:
+  dispatch-and-reconstruct:
+    if: github.repository == 'the-code-learner/Zephyr-Chain' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Pin reviewed source and build separate public-only verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$(jq -er .before "$GITHUB_EVENT_PATH")"
+          if git cat-file -e HEAD^:.github/workflows/v3-wan-floor-observation-after-cleanup-once.yml 2>/dev/null; then
+            echo 'Refuse repeat dispatch: one-shot file already existed'
+            exit 1
+          fi
+          test "$(git rev-parse HEAD^)" = '03ccf40db3a26daf63faf1f1bde6a91654bca005'
+          test "$(git rev-parse HEAD:.github/workflows/v3-fly-floor-wan.yml)" = '2c12b406e274ac23c712b28cfe5d0c2f526551cb'
+          test "$(git rev-parse HEAD:scripts/v3-wan-original-run-material-review.mjs)" = '80d9f109373d8823c82ff6b86dda7031a9573f76'
+          test "$(git rev-parse HEAD:scripts/v3-wan-original-run-floor-observation.mjs)" = '66da0f71bac4def8b463effae57098fe917b9d01'
+          test "$(git rev-parse HEAD:scripts/v3-wan-prepare-local-enrollment.sh)" = '0cf2a69929a6c9cee6328a67d07c58cf6071a6f4'
+          test "$(git rev-parse HEAD:scripts/v3-wan-review-public-material.mjs)" = 'a278fdd557119a0f0a222ca0f2c34147c11faa18'
+          test "$(git rev-parse HEAD:v3/pq-go127/pqwire/wan_original_runner_fixture_linux_test.go)" = 'd932198cc6d9f52193a347c2c33950d8ae588cf4'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-wan-floor-review-https.mjs)" = 'e873cdfa193a115516f224381f3cc675095b1804'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-wan-floor-review-poll.mjs)" = 'fdd15d1c4f3719941678d41467a17b15c47400a1'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-wan-floor-runner-contract.mjs)" = 'b864e71225a56d44e1f04d1c998cadf45846e5dd'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-wan-floor-machine-contract.mjs)" = '2263b32691ecc85ce7f1d8d9c26e70a41dc82bc5'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-fly-6pn-private-contract.mjs)" = 'cd5b877170f6a818d9512955950d89453c1265fb'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-wan-floor-mutation-https.mjs)" = '7a7671d44de2cceb067363fa717bfe5003e0714e'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-wan-floor-observation-lifecycle.mjs)" = '37e352dcfafab8d71fea034eeade53aa7361dd2f'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-wan-floor-bootstrap.sh)" = '0049060ec773c7a1d3421f3ae0dd942825bec266'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-shared-fly-broker.mjs)" = 'e61cab5c88023540a926707eeaf277d99c9b7139'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-fly-controller.mjs)" = '20ed59144f3d4c8b79c9583077774cedbf002339'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-fly-peer-private-entrypoint.mjs)" = '050bc6aac4ac044670e1a9033a3d05f10102b9d8'
+          test "$(git rev-parse HEAD:ci/cloudflare/zephyr-v3-wan-floor-operator-control.mjs)" = 'acd4195f51c5a7ac4236ce8e4b194f184147df39'
+          work="$RUNNER_TEMP/zephyr-floor-operator"
+          mkdir -m 700 "$work" "$work/artifact"
+          cd v3/pq-go127
+          export GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off
+          go run -mod=readonly ./cmd/zephyr-v3-sourceguard -root .
+          go build -mod=readonly -o "$work/enroll" ./cmd/zephyr-v3-enroll-research
+      - name: Dispatch exact original run, retrieve only its public artifact, reconstruct
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/zephyr-floor-operator"
+          api='repos/the-code-learner/Zephyr-Chain'
+          test "$(gh api "$api/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          status="$(curl --proto '=https' --max-time 10 --max-filesize 16384 -sS -X POST -H 'Content-Type: application/json' --data '{}' -o "$work/denied.json" -w '%{http_code}' 'https://zephyr-v3-fly-controller.partnerships-536.workers.dev/_zephyr/v3/fly/v1/wan-review')"
+          test "$status" = 401
+          jq -e '.state=="ZEPHYR_V3_FLY_GITHUB_OIDC_REQUIRED" and .source_only==true and .mainnet_authorized==false and .executed_bft_finality_verified==false' "$work/denied.json" >/dev/null
+          # Review-only may be enabled before dispatch, but ALL actual
+          # mutation routes must still be disabled. External operator
+          # enables exact admission only after separate reconstruction.
+          for route in wan-launch wan-peer wan-cleanup; do
+            status="$(curl --proto '=https' --max-time 10 --max-filesize 16384 -sS -X POST -H 'Content-Type: application/json' --data '{}' -o "$work/mutation-denied.json" -w '%{http_code}' "https://zephyr-v3-fly-controller.partnerships-536.workers.dev/_zephyr/v3/fly/v1/$route")"
+            test "$status" = 404
+            jq -e '.state=="ZEPHYR_V3_FLY_ROUTE_NOT_FOUND" and .source_only==true and .mainnet_authorized==false' "$work/mutation-denied.json" >/dev/null
+          done
+          find_runs() {
+            gh api "$api/actions/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&per_page=100" |
+              jq -ce --arg sha "$GITHUB_SHA" '[.workflow_runs[] | select(.path==".github/workflows/v3-fly-floor-wan.yml" and .head_sha==$sha and .head_branch=="main" and .event=="workflow_dispatch")]'
+          }
+          test "$(find_runs | jq length)" = 0
+          gh api -X POST "$api/actions/workflows/v3-fly-floor-wan.yml/dispatches" -f ref=main -f 'inputs[run_preflight]=false' -f 'inputs[run_review_probe]=false' -f 'inputs[run_valid_material_review]=false' -f 'inputs[run_floor_observation]=true' >/dev/null
+          echo 'DISPATCHED: fresh post-cleanup original reviewed floor observation; mutation routes disabled until external admission'
+          run=''
+          for i in $(seq 1 36); do
+            found="$(find_runs)"
+            count="$(jq length <<< "$found")"
+            if [[ "$count" == 1 ]]; then
+              run="$(jq -er '.[0] | select(.run_attempt==1) | .id | tostring' <<< "$found")"
+              break
+            fi
+            test "$count" = 0
+            sleep 5
+          done
+          [[ "$run" =~ ^[1-9][0-9]{0,17}$ && "$run" != "$GITHUB_RUN_ID" ]]
+          artifact=''
+          for i in $(seq 1 48); do
+            found="$(gh api "$api/actions/runs/$run/artifacts?per_page=100" | jq -ce '[.artifacts[] | select(.name=="zephyr-v3-valid-lab-public-review")]')"
+            count="$(jq length <<< "$found")"
+            if [[ "$count" == 1 ]]; then
+              artifact="$(jq -er '.[0] | select(.expired==false and .size_in_bytes>0 and .size_in_bytes<200000) | .id | tostring' <<< "$found")"
+              break
+            fi
+            test "$count" = 0
+            sleep 5
+          done
+          [[ "$artifact" =~ ^[1-9][0-9]{0,17}$ ]]
+          test "$(find_runs | jq -er 'select(length==1) | .[0] | select(.run_attempt==1 and .status=="in_progress") | .id | tostring')" = "$run"
+          gh run download "$run" --repo the-code-learner/Zephyr-Chain --name zephyr-v3-valid-lab-public-review --dir "$work/artifact"
+          cd "$work/artifact"
+          test "$(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort | paste -sd, -)" = 'candidate.json,context.json,genesis.json,material.json,voter.pub'
+          for f in candidate.json context.json genesis.json material.json voter.pub; do
+            test -f "$f" && test ! -L "$f"
+          done
+          jq -e --arg sha "$GITHUB_SHA" --arg run "$run" '.sourceSHA==$sha and .runID==$run and .runAttempt=="1" and (.nonce|test("^[a-f0-9]{32}$"))' context.json >/dev/null
+          digest="$(jq -er '.materialDigest | select(test("^[a-f0-9]{64}$"))' candidate.json)"
+          # No GitHub token passed to the actual cryptographic verifier.
+          env -u GH_TOKEN node "$GITHUB_WORKSPACE/scripts/v3-wan-review-public-material.mjs" "$work/enroll" context.json material.json genesis.json voter.pub "$digest" > "$work/receipt.json"
+          jq -e --slurpfile ctx context.json --arg digest "$digest" '.sourceSHA==$ctx[0].sourceSHA and .runID==$ctx[0].runID and .runAttempt==$ctx[0].runAttempt and .nonce==$ctx[0].nonce and .materialDigest==$digest and .publicMaterialReconstructed==true and .independentReviewRequired==true and .operatorApprovalInstalled==false and .launchAuthorized==false and .actualTunnelVerified==false and .executedBFTFinalityVerified==false and .mainnetAuthorized==false' "$work/receipt.json" >/dev/null
+          printf 'WAN_FLOOR_OBSERVATION_SEPARATE_VM_REVIEW_RECEIPT '
+          jq -c . "$work/receipt.json"
+          echo 'PASS: separate VM reconstructed exact lab material; external admission required'
+      - name: Remove local public review work
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/zephyr-floor-operator"
