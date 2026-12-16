@@ -368,6 +368,33 @@ async function queryFly6PNOrgReadOnly(token,fetcher){
     fly_paid_plan_flag:packet.data.organization.paidPlan};
 }
 
+// Missing REST ownership is not proof. Require an independent exact
+// GraphQL app->organization edge with the already verified global org ID.
+// Never override explicit contradictory or malformed REST data.
+const V3_APP_ORG_QUERY='query($name: String!) { app(name: $name) { name organization { id slug } } }';
+async function exactAppOrganizationVerified(packet,plan,expectedOrgID,token,fetcher){
+  if(packet?.name!==plan.appName||!flyGlobalOrgID(expectedOrgID))return false;
+  const org=packet.organization;
+  if(org!==undefined&&org!==null&&(typeof org!=='object'||Array.isArray(org)))return false;
+  const slug=org?.slug;
+  if(slug===plan.orgSlug)return true;
+  if(slug!==undefined&&slug!==null&&slug!=='')return false;
+  try{
+    const r=await fetcher('https://api.fly.io/graphql',{
+      method:'POST',redirect:'manual',signal:AbortSignal.timeout(6000),
+      headers:{Authorization:token,Accept:'application/json','Content-Type':'application/json'},
+      body:JSON.stringify({query:V3_APP_ORG_QUERY,variables:{name:plan.appName}})
+    });
+    if(r.redirected||r.status!==200)return false;
+    const p=JSON.parse(await limited(r.body,4096));
+    const exactKeys=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===k;
+    return !!(exactKeys(p,'data')&&exactKeys(p.data,'app')&&
+      exactKeys(p.data.app,'name,organization')&&p.data.app.name===plan.appName&&
+      exactKeys(p.data.app.organization,'id,slug')&&p.data.app.organization.id===expectedOrgID&&
+      p.data.app.organization.slug===plan.orgSlug);
+  }catch{return false;}
+}
+
 // Also obtain a strictly bounded, read-only snapshot of the personal org's
 // Machines REST app list. This does NOT prove that creating a new network,
 // adding a peer or scheduling a Machine is authorized. Names, networks and
@@ -1013,7 +1040,7 @@ export function createResearchOnlyPrivateWanFloorLauncher({
       // private network is independently checked by the full inventory.
       const appReadback=await wanRest(token,fetcher,'GET','/'+plan.appName,null);
       if(appReadback.status!==200||appReadback.packet?.name!==plan.appName||
-         appReadback.packet?.organization?.slug!==plan.orgSlug||
+         !await exactAppOrganizationVerified(appReadback.packet,plan,org.private_fly_graphql_org_id,token,fetcher)||
          (Object.hasOwn(appReadback.packet,'network')&&appReadback.packet.network!==plan.network))return uncertain();
       // Independent complete app/peer inventory, not merely a creation receipt.
       if((await inspectExactScopedNetwork(token,fetcher,c,body.nonce,'after-create',org.private_fly_graphql_org_id)).status!==200)
@@ -1374,7 +1401,7 @@ export function createResearchOnlyPrivateWanEmptyIncidentCleanup({
         const r=await wanRest(token,fetcher,'GET',path,null);
         if(r.status!==200||r.packet?.name!==scope.app)return false;
         stage='APP_ORG_UNVERIFIED';
-        if(r.packet?.organization?.slug!==plan.orgSlug)return false;
+        if(!await exactAppOrganizationVerified(r.packet,plan,org.private_fly_graphql_org_id,token,fetcher))return false;
         stage='APP_NETWORK_UNVERIFIED';
         return !Object.hasOwn(r.packet,'network')||r.packet.network===scope.network;
       };
