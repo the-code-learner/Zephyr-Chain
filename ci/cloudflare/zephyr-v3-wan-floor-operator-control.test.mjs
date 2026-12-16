@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {executeOperatorControl,runOperatorWorkflow} from './zephyr-v3-wan-floor-operator-control.mjs';
+import {executeOperatorControl,runOperatorWorkflow,matchEmptyIncidentAuthorization} from './zephyr-v3-wan-floor-operator-control.mjs';
 const context={sourceSHA:'a'.repeat(40),runID:'701',runAttempt:'1',nonce:'b'.repeat(32)};
 const event={instanceId:'reviewed-once',workflowName:'zephyr-v3-wan-operator-control',payload:{}};
 const flags={actualTunnelVerified:false,executedBFTFinalityVerified:false,mainnetAuthorized:false};
@@ -103,7 +103,8 @@ test('operator empty incident cleanup mode passes only exact positive receipt, n
  let current=receipt,calls=0;
  const env={ZEPHYR_OPERATOR_MODE:'cleanup-empty-incident-v1',ZEPHYR_OPERATOR_INSTANCE:event.instanceId,
   ZEPHYR_OPERATOR_EXPECTED_CONTEXT:JSON.stringify(context),FLOOR_OPERATOR_INTERNAL:{
-    cleanupEmptyFloorIncident:async(...args)=>{assert.deepEqual(args,[]);calls++;return current;},
+    cleanupEmptyFloorIncident:async(...args)=>{assert.deepEqual(args,[context]);calls++;return current;},
+    reconcileEmptyFloorIncident:async(...args)=>{assert.deepEqual(args,[context]);assert.equal(current.reconciledReadOnly,true);return current;},
     inspectFloorIncident:async()=>assert.fail('wrong RPC'),recoverExpiredFloor:async()=>assert.fail('wrong RPC')}};
  assert.equal((await executeOperatorControl(env,{...event,payload:{app:'other'}})).state,'WAN_CONTROL_REFUSED');
  assert.equal(calls,0);
@@ -113,4 +114,32 @@ test('operator empty incident cleanup mode passes only exact positive receipt, n
  }
  current={...receipt,reconciledReadOnly:true};
  assert.deepEqual(await executeOperatorControl({...env,ZEPHYR_OPERATOR_MODE:'reconcile-empty-incident-v1'},event),current);
+});
+
+test('empty incident private authorization denies mismatched mode, full scope and enabled launch before provider I/O',()=>{
+ const env={ZEPHYR_V3_WAN_EMPTY_INCIDENT_CLEANUP_ENABLED:'reviewed-empty-incident-v1',
+   ZEPHYR_V3_WAN_EMPTY_INCIDENT_PIN:JSON.stringify({context,reconcile:false})};
+ assert.deepEqual(matchEmptyIncidentAuthorization(env,context,false),context);
+ assert.equal(matchEmptyIncidentAuthorization(env,context,true),null);
+ for(const assertion of [undefined,{}, {...context,sourceSHA:'c'.repeat(40)},
+   {...context,runID:'702'}, {...context,runAttempt:'2'}, {...context,nonce:'c'.repeat(32)}, {...context,extra:true}]){
+   assert.equal(matchEmptyIncidentAuthorization(env,assertion,false),null);
+ }
+ for(const changed of [{ZEPHYR_V3_WAN_LAUNCH_ENABLED:'reviewed-launch-v1'},
+   {ZEPHYR_V3_FLOOR_PEER_RPC_ENABLED:'reviewed-source-only-v1'},
+   {ZEPHYR_V3_WAN_EMPTY_INCIDENT_CLEANUP_ENABLED:''},
+   {ZEPHYR_V3_WAN_EMPTY_INCIDENT_PIN:'{}'}]){
+   assert.equal(matchEmptyIncidentAuthorization({...env,...changed},context,false),null);
+ }
+ const readOnly={...env,ZEPHYR_V3_WAN_EMPTY_INCIDENT_PIN:JSON.stringify({context,reconcile:true})};
+ assert.deepEqual(matchEmptyIncidentAuthorization(readOnly,context,true),context);
+ assert.equal(matchEmptyIncidentAuthorization(readOnly,context,false),null);
+});
+test('reconciliation cannot invoke the mutating cleanup RPC even when it is the only method',async()=>{
+ let calls=0;
+ const env={ZEPHYR_OPERATOR_MODE:'reconcile-empty-incident-v1',ZEPHYR_OPERATOR_INSTANCE:event.instanceId,
+  ZEPHYR_OPERATOR_EXPECTED_CONTEXT:JSON.stringify(context),
+  FLOOR_OPERATOR_INTERNAL:{cleanupEmptyFloorIncident:async()=>{calls++;return {};}}};
+ assert.equal((await executeOperatorControl(env,event)).state,'WAN_CONTROL_REFUSED');
+ assert.equal(calls,0);
 });
