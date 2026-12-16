@@ -675,7 +675,11 @@ test('WAN original runner OIDC preflight has no provider, private RPC or DB capa
   assert.equal((await handle(new Request('https://unit.invalid/_zephyr/v3/fly/v1/wan-preflight'),env,{fetcher})).status,404);
 });
 
-test('WAN review rendezvous matches only separately configured exact scope and digest; never authorizes launch',async()=>{
+test('WAN review rendezvous matches only separately configured exact scope and digest; never authorizes launch',async t=>{
+  // Pin the real clock only for this test: +721 must never turn into
+  // +720 during RSA verification across a wall-clock second boundary.
+  const now=Date.now();
+  t.mock.method(Date,'now',()=>now);
   const wan=()=>({...context(),aud:'zephyr-v3-fly-floor-peer-v1',
     workflow_ref:'the-code-learner/Zephyr-Chain/.github/workflows/v3-fly-floor-wan.yml@refs/heads/main'});
   const request=input({materialDigest:'c'.repeat(64)});
@@ -696,10 +700,14 @@ test('WAN review rendezvous matches only separately configured exact scope and d
   assert.equal((await run({...request,approved:true})).status,400);
   for(const p of [{...pin,sourceSHA:'b'.repeat(40)},{...pin,nonce:'a'.repeat(32)},
     {...pin,materialDigest:'d'.repeat(64)},{...pin,runID:'777'},{...pin,runAttempt:'2'},
-    {...pin,expiresAtUnix:timestamp()-1},{...pin,expiresAtUnix:timestamp()+721},{...pin,extra:true}]){
+    {...pin,expiresAtUnix:timestamp()-1},{...pin,expiresAtUnix:timestamp()},{...pin,expiresAtUnix:timestamp()+721},{...pin,extra:true}]){
     const r=await run(request,wan(),env(p));
     assert.equal(r.status,409);
     assert.equal((await r.json()).state,'WAN_REVIEW_NOT_CONFIRMED');
+  }
+  for(const delta of [1,720]){
+    const boundary=await run(request,wan(),env({...pin,expiresAtUnix:timestamp()+delta}));
+    assert.equal(boundary.status,200);
   }
   const r=await run();
   assert.equal(r.status,200);
