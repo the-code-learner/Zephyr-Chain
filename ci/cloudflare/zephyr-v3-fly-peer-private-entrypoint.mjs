@@ -6,6 +6,8 @@
 import {WorkerEntrypoint} from 'cloudflare:workers';
 import {createResearchOnlyPrivateFloorPeerOrchestration,createResearchOnlyPrivateWanFloorLauncher,createResearchOnlyPrivateWanFloorCleanup,createResearchOnlyPrivateWanFloorOperatorRecovery,createResearchOnlyPrivateWanFloorOperatorIdentity,createResearchOnlyPrivateWanFloorIncidentInspection,createResearchOnlyPrivateWanEmptyIncidentCleanup} from './zephyr-v3-shared-fly-broker.mjs';
 
+import {matchEmptyIncidentAuthorization} from './zephyr-v3-wan-floor-operator-control.mjs';
+
 const disabled=()=>({state:'PEER_RPC_DISABLED',actualTunnelVerified:false,
   executedBFTFinalityVerified:false,mainnetAuthorized:false});
 export class ZephyrV3FloorPeerEntrypoint extends WorkerEntrypoint {
@@ -80,16 +82,10 @@ export class ZephyrV3FloorOperatorEntrypoint extends WorkerEntrypoint {
     }catch{return disabled();}
   }
   async cleanupEmptyFloorIncident(...args){
-    if(args.length!==0||this.env.ZEPHYR_V3_WAN_EMPTY_INCIDENT_CLEANUP_ENABLED!=='reviewed-empty-incident-v1')return disabled();
-    try{
-      const pin=this.env.ZEPHYR_V3_WAN_EMPTY_INCIDENT_PIN;
-      if(typeof pin!=='string'||pin.length>512)return disabled();
-      const p=JSON.parse(pin);
-      if(!p||Object.keys(p).sort().join(',')!=='context,reconcile'||typeof p.reconcile!=='boolean')return disabled();
-      const clean=createResearchOnlyPrivateWanEmptyIncidentCleanup({db:this.env.FLY_V3_DB,
-        token:this.env.FLY_READONLY_TOKEN,independentlyPinnedContext:p.context,reconcile:p.reconcile});
-      return await clean();
-    }catch{return disabled();}
+    return runEmptyIncident(this.env,args,false);
+  }
+  async reconcileEmptyFloorIncident(...args){
+    return runEmptyIncident(this.env,args,true);
   }
   async recoverExpiredFloor(...args){
     if(args.length!==0||this.env.ZEPHYR_V3_WAN_OPERATOR_RECOVERY_ENABLED!=='reviewed-operator-recovery-v1')
@@ -104,4 +100,16 @@ export class ZephyrV3FloorOperatorEntrypoint extends WorkerEntrypoint {
       return await recover();
     }catch{return disabled();}
   }
+}
+
+// Module-private dispatch; no generic mutating RPC or caller-selected target.
+async function runEmptyIncident(env,args,reconcile){
+  try{
+    if(args.length!==1)return disabled();
+    const context=matchEmptyIncidentAuthorization(env,args[0],reconcile);
+    if(!context)return disabled();
+    const clean=createResearchOnlyPrivateWanEmptyIncidentCleanup({db:env.FLY_V3_DB,
+      token:env.FLY_READONLY_TOKEN,independentlyPinnedContext:context,reconcile});
+    return await clean();
+  }catch{return disabled();}
 }
