@@ -51,3 +51,36 @@ test('lost mutation response never retries; explicit cleanup and reconciliation 
  assert.equal((await t.cleanup({reconcile:true})).exactPeerAbsent,true);
  assert.equal(posts,3);
 });
+
+test('concurrent or repeated add cannot overwrite original cleanup key; uncertain removal blocks app cleanup',async()=>{
+ const originalKey=key,otherKey=Buffer.alloc(32,9).toString('base64');
+ let release,entered;
+ const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{entered=r;});
+ const operations=[];
+ const transport=make(async(url,o)=>{
+  if(o.method==='GET')return json({value:'a'.repeat(300)+'.b.c'});
+  const b=JSON.parse(o.body);
+  operations.push([b.operation,b.client_pubkey]);
+  if(url.endsWith('/wan-launch'))return json(packet('WAN_MACHINE_CONFIG_CONFIRMED',{machine_created_verified:true,guest_ready_verified:false}));
+  if(b.operation==='add'){entered();await gate;return json(packet('PEER_ACTIVE_CONFIRMED',{parameters:{clientAssignedIPv6:'fdaa:1234:5678:0:0:0:0:1/120',gatewayWireGuardPublicKey:gateway,gatewayEndpoint:'iad.gateway.6pn.dev:51820',allowedIPs:'fdaa:1234:5678::/48',independentPeerReadbackVerified:true}}));}
+  if(b.operation==='remove')throw Error('uncertain removal');
+  if(b.operation==='reconcile-remove')return json(packet('PEER_REVOKED_CONFIRMED',{exact_peer_absent:true}));
+  return json(packet('WAN_CLEANED_CONFIRMED',{app_deleted_verified:true,exact_peer_absent:true}));
+ });
+ await transport.launch(material,review);
+ const mutableScope={...scope};
+ const first=transport.addPeer(mutableScope,originalKey);
+ await started;
+ mutableScope.Address='[fdaa:1234:5678::3]:19473';
+ await assert.rejects(()=>transport.addPeer(scope,otherKey));
+ release();
+ assert.equal((await first).allowedIPs,'fdaa:1234:5678::2/128');
+ await assert.rejects(()=>transport.addPeer(scope,otherKey));
+ await assert.rejects(()=>transport.removePeer());
+ await assert.rejects(()=>transport.cleanup());
+ assert.equal((await transport.removePeer({reconcile:true})).exactPeerAbsent,true);
+ await assert.rejects(()=>transport.removePeer({reconcile:true}));
+ assert.equal((await transport.cleanup()).appDeletedVerified,true);
+ await assert.rejects(()=>transport.cleanup({reconcile:true}));
+ assert.deepEqual(operations,[[undefined,undefined],['add',originalKey],['remove',originalKey],['reconcile-remove',originalKey],['cleanup',undefined]]);
+});
