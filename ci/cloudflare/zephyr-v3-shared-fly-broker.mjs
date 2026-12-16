@@ -407,10 +407,52 @@ async function queryExactAppOrgEvidence(plan,expectedOrgID,token,fetcher){
     return 'MATCH';
   }catch{return 'TRANSPORT_UNVERIFIED';}
 }
+// Fly GraphQL can expose a viewer-relative slug "personal" and a
+// distinct rawSlug. A different REST slug is NOT sufficient evidence.
+// Resolve both the independent personal org and exact app owner in a
+// bounded read, matching their global IDs, type, rawSlug and numeric IDs.
+// Never export any of these identifiers or let a caller select the org.
+const V3_APP_PERSONAL_ALIAS_QUERY='query($name: String!) { organization(slug: "personal") { id slug rawSlug type internalNumericId } app(name: $name) { name organization { id slug rawSlug type internalNumericId } } }';
+async function queryExactPersonalAliasEvidence(packet,plan,expectedOrgID,token,fetcher){
+  if(packet?.name!==plan.appName||plan.orgSlug!=='personal'||!flyGlobalOrgID(expectedOrgID)||
+     restAppOrgKind(packet,plan)!=='SLUG_OTHER')return 'NOT_APPLICABLE';
+  const rawSlug=packet.organization.slug;
+  if(!/^[a-z0-9][a-z0-9-]{0,127}$/.test(rawSlug))return 'REST_SLUG_INVALID';
+  try{
+    const r=await fetcher('https://api.fly.io/graphql',{
+      method:'POST',redirect:'manual',signal:AbortSignal.timeout(6000),
+      headers:{Authorization:token,Accept:'application/json','Content-Type':'application/json'},
+      body:JSON.stringify({query:V3_APP_PERSONAL_ALIAS_QUERY,variables:{name:plan.appName}})
+    });
+    if(r.redirected||r.status!==200)return 'HTTP_UNVERIFIED';
+    let p;
+    try{p=JSON.parse(await limited(r.body,8192));}catch{return 'SHAPE_UNVERIFIED';}
+    const keys=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===k;
+    if(p&&Object.hasOwn(p,'errors'))return 'GRAPHQL_ERRORS';
+    if(!keys(p,'data')||!keys(p.data,'app,organization')||!keys(p.data.app,'name,organization')||
+       !keys(p.data.organization,'id,internalNumericId,rawSlug,slug,type')||
+       !keys(p.data.app.organization,'id,internalNumericId,rawSlug,slug,type'))return 'SHAPE_UNVERIFIED';
+    const owner=p.data.app.organization,personal=p.data.organization;
+    if(p.data.app.name!==plan.appName)return 'APP_MISMATCH';
+    if([owner,personal].some(o=>o.id!==expectedOrgID))return 'ID_MISMATCH';
+    if([owner,personal].some(o=>o.slug!=='personal'||o.type!=='PERSONAL'))return 'PERSONAL_UNVERIFIED';
+    if([owner,personal].some(o=>o.rawSlug!==rawSlug))return 'RAW_SLUG_MISMATCH';
+    const numeric=v=>typeof v==='string'&&/^[1-9][0-9]{0,19}$/.test(v)?v:
+      Number.isSafeInteger(v)&&v>0?String(v):null;
+    const id=numeric(personal.internalNumericId);
+    if(!id||numeric(owner.internalNumericId)!==id||
+       (Object.hasOwn(packet.organization,'internal_numeric_id')&&numeric(packet.organization.internal_numeric_id)!==id))
+      return 'NUMERIC_ID_MISMATCH';
+    return 'MATCH';
+  }catch{return 'TRANSPORT_UNVERIFIED';}
+}
 async function exactAppOrganizationVerified(packet,plan,expectedOrgID,token,fetcher){
   if(packet?.name!==plan.appName||!flyGlobalOrgID(expectedOrgID))return false;
   const kind=restAppOrgKind(packet,plan);
   if(kind==='SLUG_MATCH')return true;
+  if(kind==='SLUG_OTHER')
+    return await queryExactAppOrgEvidence(plan,expectedOrgID,token,fetcher)==='MATCH'&&
+      await queryExactPersonalAliasEvidence(packet,plan,expectedOrgID,token,fetcher)==='MATCH';
   return missingRestOrg(kind)&&await queryExactAppOrgEvidence(plan,expectedOrgID,token,fetcher)==='MATCH';
 }
 
@@ -1423,11 +1465,14 @@ export function createResearchOnlyPrivateWanEmptyIncidentCleanup({
         stage='APP_ORG_UNVERIFIED';
         if(inspectOnly){
           const rest=restAppOrgKind(r.packet,plan);
-          // Diagnose conflicts as well as absent fields, but never treat a
-          // matching GraphQL response as permission to override a conflict.
+          // A generic app->org match never overrides a REST conflict.
+          // Only a positively verified personal/rawSlug equivalence can
+          // establish that the REST value is not a conflicting owner.
           const graphql=rest==='SLUG_MATCH'?'NOT_REQUIRED':
             await queryExactAppOrgEvidence(plan,org.private_fly_graphql_org_id,token,fetcher);
-          if(rest!=='SLUG_MATCH'&&!(missingRestOrg(rest)&&graphql==='MATCH')){
+          const alias=rest==='SLUG_OTHER'&&graphql==='MATCH'?
+            await queryExactPersonalAliasEvidence(r.packet,plan,org.private_fly_graphql_org_id,token,fetcher):'NOT_APPLICABLE';
+          if(rest!=='SLUG_MATCH'&&!(missingRestOrg(rest)&&graphql==='MATCH')&&alias!=='MATCH'){
             const network=!Object.hasOwn(r.packet,'network')?'MISSING':
               r.packet.network===scope.network?'MATCH':'OTHER';
             const apps=(await queryFly6PNAppInventoryReadOnly(token,fetcher,scope,'after-create')).status===200?'VERIFIED':'UNVERIFIED';
@@ -1445,7 +1490,7 @@ export function createResearchOnlyPrivateWanEmptyIncidentCleanup({
               machines=await observeList('/machines');
               volumes=await observeList('/volumes');
             }
-            orgEvidence={rest,graphql,network,apps,peers,machines,volumes};
+            orgEvidence={rest,graphql,alias,network,apps,peers,machines,volumes};
             stage='APP_ORG_UNVERIFIED';
             return false;
           }
