@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {executeOperatorControl,runOperatorWorkflow,matchEmptyIncidentAuthorization} from './zephyr-v3-wan-floor-operator-control.mjs';
+import {executeOperatorControl,runOperatorWorkflow,matchEmptyIncidentAuthorization,matchEmptyIncidentPreflightAuthorization} from './zephyr-v3-wan-floor-operator-control.mjs';
 const context={sourceSHA:'a'.repeat(40),runID:'701',runAttempt:'1',nonce:'b'.repeat(32)};
 const event={instanceId:'reviewed-once',workflowName:'zephyr-v3-wan-operator-control',payload:{}};
 const flags={actualTunnelVerified:false,executedBFTFinalityVerified:false,mainnetAuthorized:false};
@@ -142,4 +142,27 @@ test('reconciliation cannot invoke the mutating cleanup RPC even when it is the 
   FLOOR_OPERATOR_INTERNAL:{cleanupEmptyFloorIncident:async()=>{calls++;return {};}}};
  assert.equal((await executeOperatorControl(env,event)).state,'WAN_CONTROL_REFUSED');
  assert.equal(calls,0);
+});
+
+test('diagnostic capability is independent, read-only and refuses cleanup switch or mismatched scope',async()=>{
+ const gate={ZEPHYR_V3_WAN_EMPTY_INCIDENT_PREFLIGHT_ENABLED:'reviewed-empty-preflight-v1',
+   ZEPHYR_V3_WAN_EMPTY_INCIDENT_PREFLIGHT_PIN:JSON.stringify(context)};
+ assert.deepEqual(matchEmptyIncidentPreflightAuthorization(gate,context),context);
+ assert.equal(matchEmptyIncidentPreflightAuthorization(gate,{...context,runAttempt:'2'}),null);
+ assert.equal(matchEmptyIncidentPreflightAuthorization({...gate,ZEPHYR_V3_WAN_EMPTY_INCIDENT_CLEANUP_ENABLED:'reviewed-empty-incident-v1'},context),null);
+ assert.equal(matchEmptyIncidentAuthorization(gate,context,false),null);
+ const receipt={state:'WAN_EMPTY_INCIDENT_PREFLIGHT_REFUSED',reason:'APP_ORG_UNVERIFIED',administrativeFenceRetained:true,cleanupVerified:false,...flags};
+ let current=receipt,calls=0;
+ const env={ZEPHYR_OPERATOR_MODE:'preflight-empty-incident-v1',ZEPHYR_OPERATOR_INSTANCE:event.instanceId,
+  ZEPHYR_OPERATOR_EXPECTED_CONTEXT:JSON.stringify(context),FLOOR_OPERATOR_INTERNAL:{
+    preflightEmptyFloorIncident:async(...args)=>{assert.deepEqual(args,[context]);calls++;return current;},
+    cleanupEmptyFloorIncident:async()=>assert.fail('mutation forbidden'),
+    reconcileEmptyFloorIncident:async()=>assert.fail('reconciliation forbidden')}};
+ assert.deepEqual(await executeOperatorControl(env,event),receipt);
+ for(const bad of [{...receipt,reason:'raw provider error'},{...receipt,cleanupVerified:true},{...receipt,administrativeFenceRetained:false},{...receipt,mainnetAuthorized:true}]){
+   current=bad;assert.equal((await executeOperatorControl(env,event)).state,'WAN_CONTROL_UNVERIFIED');
+ }
+ current={state:'WAN_EMPTY_INCIDENT_PREFLIGHT_READY',administrativeFenceRetained:true,cleanupVerified:false,...flags};
+ assert.deepEqual(await executeOperatorControl(env,event),current);
+ assert.equal(calls,6);
 });

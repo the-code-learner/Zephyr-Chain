@@ -1,0 +1,3 @@
+# Exact empty-incident diagnostic preflight
+
+Live cleanup instance `cleanup-empty-floor-49691831815` completed with `WAN_EMPTY_INCIDENT_CLEANUP_REFUSED` before CAS; exact row remained `CREATING_APP`, unchecked, null receipts, no lease. Both Workers restored. No cleanup proven, no launch retry. The refused predicate is unknown. This change adds a separate operator-only read-only preflight with independent exact scope pins, mutually exclusive cleanup enablement, same pre-CAS eligibility and provider checks, bounded refusal codes, no SQL write or provider mutation, and no raw response. READY is a snapshot, not authorization or cleanup proof. No provider contract loosened. Mainnet NO-GO.

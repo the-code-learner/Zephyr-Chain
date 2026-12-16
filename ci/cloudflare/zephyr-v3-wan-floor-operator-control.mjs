@@ -25,6 +25,25 @@ export function matchEmptyIncidentAuthorization(env,assertion,reconcile){
     return Object.freeze({...pin.context});
   }catch{return null;}
 }
+// Diagnostic capability has its own switch and pin; it cannot authorize
+// either mutation or reconciliation, and denies any enabled cleanup gate.
+export function matchEmptyIncidentPreflightAuthorization(env,assertion){
+  try{
+    if(env?.ZEPHYR_V3_WAN_EMPTY_INCIDENT_PREFLIGHT_ENABLED!=='reviewed-empty-preflight-v1'||
+       env.ZEPHYR_V3_WAN_EMPTY_INCIDENT_CLEANUP_ENABLED==='reviewed-empty-incident-v1'||
+       env.ZEPHYR_V3_WAN_LAUNCH_ENABLED==='reviewed-launch-v1'||
+       env.ZEPHYR_V3_FLOOR_PEER_RPC_ENABLED==='reviewed-source-only-v1')return null;
+    const raw=env.ZEPHYR_V3_WAN_EMPTY_INCIDENT_PREFLIGHT_PIN;
+    if(typeof raw!=='string'||raw.length>512)return null;
+    const pin=JSON.parse(raw),expected=exactPrivate6PNPlan(pin),supplied=exactPrivate6PNPlan(assertion);
+    if(expected.sourceSHA==='0'.repeat(40)||!['sourceSHA','runID','runAttempt','nonce'].every(k=>expected[k]===supplied[k]))return null;
+    return Object.freeze({...pin});
+  }catch{return null;}
+}
+const PREFLIGHT_REASONS=new Set(['CHECK_UNVERIFIED','INPUT_INVALID','ROW_NOT_ELIGIBLE','ORG_UNVERIFIED',
+  'APP_READ_UNVERIFIED','APP_ORG_UNVERIFIED','APP_NETWORK_UNVERIFIED','APP_INVENTORY_UNVERIFIED',
+  'PEER_INVENTORY_UNVERIFIED','MACHINE_LIST_UNVERIFIED','MACHINE_PAGINATION_UNVERIFIED','MACHINE_LIST_NONEMPTY',
+  'VOLUME_LIST_UNVERIFIED','VOLUME_PAGINATION_UNVERIFIED','VOLUME_LIST_NONEMPTY']);
 export async function executeOperatorControl(env,event){
   const refused=()=>result('WAN_CONTROL_REFUSED');
   const uncertain=()=>result('WAN_CONTROL_UNVERIFIED');
@@ -32,7 +51,7 @@ export async function executeOperatorControl(env,event){
     // An authenticated account API may instantiate the Workflow, but its
     // input must not select an operation, target, key or provider command.
     const mode=env?.ZEPHYR_OPERATOR_MODE;
-    if(!['binding-probe-v1','observe-public-v1','inspect-incident-v1','cleanup-empty-incident-v1','reconcile-empty-incident-v1'].includes(mode)||
+    if(!['binding-probe-v1','observe-public-v1','inspect-incident-v1','cleanup-empty-incident-v1','reconcile-empty-incident-v1','preflight-empty-incident-v1'].includes(mode)||
        !/^[a-zA-Z0-9_-]{1,80}$/.test(env?.ZEPHYR_OPERATOR_INSTANCE||''))return refused();
     // Only bounded reason codes, never the received event or settings.
     if(event?.instanceId!==env.ZEPHYR_OPERATOR_INSTANCE)
@@ -76,6 +95,18 @@ export async function executeOperatorControl(env,event){
     if(typeof raw!=='string'||raw.length>512)return refused();
     const p=exactPrivate6PNPlan(JSON.parse(raw));
     if(p.sourceSHA==='0'.repeat(40))return refused();
+    if(mode==='preflight-empty-incident-v1'){
+      if(typeof rpc?.preflightEmptyFloorIncident!=='function')return refused();
+      const r=await rpc.preflightEmptyFloorIncident({sourceSHA:p.sourceSHA,runID:p.runID,runAttempt:p.runAttempt,nonce:p.nonce});
+      if(r?.actualTunnelVerified!==false||r?.executedBFTFinalityVerified!==false||r?.mainnetAuthorized!==false)return uncertain();
+      if(r.state==='PEER_RPC_DISABLED')return result('WAN_EMPTY_INCIDENT_PREFLIGHT_DISABLED');
+      if(r.administrativeFenceRetained!==true||r.cleanupVerified!==false)return uncertain();
+      if(r.state==='WAN_EMPTY_INCIDENT_PREFLIGHT_READY'&&r.reason===undefined)
+        return result(r.state,{administrativeFenceRetained:true,cleanupVerified:false});
+      if(r.state==='WAN_EMPTY_INCIDENT_PREFLIGHT_REFUSED'&&PREFLIGHT_REASONS.has(r.reason))
+        return result(r.state,{reason:r.reason,administrativeFenceRetained:true,cleanupVerified:false});
+      return uncertain();
+    }
     if(mode==='cleanup-empty-incident-v1'||mode==='reconcile-empty-incident-v1'){
       const assertion={sourceSHA:p.sourceSHA,runID:p.runID,runAttempt:p.runAttempt,nonce:p.nonce};
       const reconcile=mode==='reconcile-empty-incident-v1';
