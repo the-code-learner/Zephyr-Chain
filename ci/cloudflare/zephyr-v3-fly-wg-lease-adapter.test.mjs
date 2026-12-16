@@ -303,7 +303,7 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
  const jwk={...pair.publicKey.export({format:'jwk'}),kid:'wan-launch',use:'sig',alg:'RS256'};
  const repo='the-code-learner/Zephyr-Chain',org='Organization_PrivateFixture';
  for(const fault of ['none','lost-claim','lost-app','wrong-config','lost-machine','old-name-only',
-   'wrong-receipt-id','missing-created-at','wrong-created-at','numeric-created-at-invalid','contradictory-name','http-create','shape-create','wrong-app-readback','wrong-org-readback','wrong-network-readback','absent-app-readback','missing-org-readback','missing-org-wrong-global-id','missing-org-graphql-errors','personal-alias-readback','personal-alias-wrong-id']){
+   'wrong-receipt-id','opaque-receipt-id','opaque-receipt-mismatch','opaque-receipt-missing','opaque-receipt-wrong-org','opaque-receipt-wrong-network','missing-created-at','wrong-created-at','numeric-created-at-invalid','contradictory-name','http-create','shape-create','wrong-app-readback','wrong-org-readback','wrong-network-readback','absent-app-readback','missing-org-readback','missing-org-wrong-global-id','missing-org-graphql-errors','personal-alias-readback','personal-alias-wrong-id']){
   const f=fixture(t,null);
   const context={sourceSHA:f.i.sourceSHA,runID:f.i.runID,runAttempt:f.i.runAttempt,nonce:f.i.nonce};
   const material={initialB64:Buffer.from('public fixture').toString('base64'),
@@ -356,6 +356,7 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
     if(fault==='shape-create')return reply([],201);
     if(fault==='numeric-created-at-invalid')receipt.created_at=0;
     if(fault==='wrong-receipt-id')receipt.id='another-app';
+    if(fault.startsWith('opaque-receipt'))receipt.id='z4k69dxd8r31p5mx';
     if(fault==='missing-created-at')delete receipt.created_at;
     if(fault==='wrong-created-at')receipt.created_at='1000100';
     if(fault==='contradictory-name')receipt.name='another-app';
@@ -365,8 +366,9 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
     assert.deepEqual(parent(),[['CREATING_APP','wan-floor']]);
     if(fault==='absent-app-readback')return reply({},404);
     return reply({name:fault==='wrong-app-readback'?'another-app':f.i.appName,
-      ...(fault.startsWith('missing-org')?{}:{organization:{slug:fault==='wrong-org-readback'?'another-org':fault.startsWith('personal-alias')?'fixture-owner':'personal'}}),
-      network:fault==='wrong-network-readback'?'default':f.i.network});
+      ...(fault.startsWith('opaque-receipt')&&fault!=='opaque-receipt-missing'?{id:fault==='opaque-receipt-mismatch'?'jlyv9r5d56v18xrg':'z4k69dxd8r31p5mx'}:{}),
+      ...(fault.startsWith('missing-org')?{}:{organization:{slug:['wrong-org-readback','opaque-receipt-wrong-org'].includes(fault)?'another-org':fault.startsWith('personal-alias')?'fixture-owner':'personal'}}),
+      network:['wrong-network-readback','opaque-receipt-wrong-network'].includes(fault)?'default':f.i.network});
    }
    const base='https://api.machines.dev/v1/apps/'+f.i.appName+'/machines';
    if(url===base&&opt.method==='POST'){
@@ -388,11 +390,13 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
   assert.equal(providerReads,0);assert.deepEqual(parent(),[]);
   if(fault==='lost-claim')f.lose();
   const result=await launch(auth(),body);
-  const good=['none','missing-org-readback','personal-alias-readback'].includes(fault);
+  const good=['none','missing-org-readback','personal-alias-readback','opaque-receipt-id'].includes(fault);
   assert.equal(result.state,good?'WAN_MACHINE_CONFIG_CONFIRMED':'WAN_LAUNCH_UNCERTAIN');
   const expectedReason={
    'lost-claim':'CLAIM_UNVERIFIED','lost-app':'APP_CREATE_REQUEST_UNVERIFIED',
    'old-name-only':'APP_CREATE_ID_MISSING','wrong-receipt-id':'APP_CREATE_ID_OTHER',
+   'opaque-receipt-mismatch':'APP_READBACK_UNVERIFIED','opaque-receipt-missing':'APP_READBACK_UNVERIFIED',
+   'opaque-receipt-wrong-org':'APP_ORG_UNVERIFIED','opaque-receipt-wrong-network':'APP_NETWORK_UNVERIFIED',
    'missing-created-at':'APP_CREATE_TIMESTAMP_MISSING','wrong-created-at':'APP_CREATE_TIMESTAMP_STRING',
    'numeric-created-at-invalid':'APP_CREATE_TIMESTAMP_OTHER','contradictory-name':'APP_CREATE_NAME_CONFLICT',
    'http-create':'APP_CREATE_HTTP_UNVERIFIED','shape-create':'APP_CREATE_RECEIPT_SHAPE',
@@ -407,8 +411,8 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
   assert.deepEqual(parent(),[[good?'RUNNING':['wrong-config','lost-machine'].includes(fault)?'APP_CREATED':'CREATING_APP','wan-floor']]);
   assert.equal(result.actualTunnelVerified,false);
   assert.equal(result.executedBFTFinalityVerified,false);
-  assert.equal(orgProofReads,fault.startsWith('missing-org')||fault.startsWith('personal-alias')||fault==='wrong-org-readback'?1:0);
-  assert.equal(aliasReads,fault.startsWith('personal-alias')||fault==='wrong-org-readback'?1:0);
+  assert.equal(orgProofReads,fault.startsWith('missing-org')||fault.startsWith('personal-alias')||['wrong-org-readback','opaque-receipt-wrong-org'].includes(fault)?1:0);
+  assert.equal(aliasReads,fault.startsWith('personal-alias')||['wrong-org-readback','opaque-receipt-wrong-org'].includes(fault)?1:0);
   assert.equal(await f.reserve(),good);
   const counts=[appPosts,machinePosts];
   assert.notEqual((await launch(auth(),body)).state,'WAN_MACHINE_CONFIG_CONFIRMED');
