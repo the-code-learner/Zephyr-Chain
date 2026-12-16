@@ -303,7 +303,7 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
  const jwk={...pair.publicKey.export({format:'jwk'}),kid:'wan-launch',use:'sig',alg:'RS256'};
  const repo='the-code-learner/Zephyr-Chain',org='Organization_PrivateFixture';
  for(const fault of ['none','lost-claim','lost-app','wrong-config','lost-machine','old-name-only',
-   'wrong-receipt-id','missing-created-at','wrong-created-at','contradictory-name','wrong-app-readback','wrong-org-readback','wrong-network-readback','absent-app-readback']){
+   'wrong-receipt-id','missing-created-at','wrong-created-at','contradictory-name','wrong-app-readback','wrong-org-readback','wrong-network-readback','absent-app-readback','missing-org-readback','missing-org-wrong-global-id','missing-org-graphql-errors']){
   const f=fixture(t,null);
   const context={sourceSHA:f.i.sourceSHA,runID:f.i.runID,runAttempt:f.i.runAttempt,nonce:f.i.nonce};
   const material={initialB64:Buffer.from('public fixture').toString('base64'),
@@ -321,7 +321,7 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
    return 'Bearer '+p+'.'+sign('RSA-SHA256',Buffer.from(p),pair.privateKey).toString('base64url');
   }
   const token='FlyV1 fm2_'+'a'.repeat(60),mid='1234567890abcdef';
-  let present=false,appPosts=0,machinePosts=0,providerReads=0;
+  let present=false,appPosts=0,machinePosts=0,providerReads=0,orgProofReads=0;
   const parent=()=>f.call({sql:'SELECT state,lab_role FROM zephyr_v3_fly_jobs',args:[],read:true});
   const reply=(x,status=200)=>new Response(JSON.stringify(x),{status});
   const fetcher=async(url,opt)=>{
@@ -333,6 +333,11 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
     const q=JSON.parse(opt.body).query;
     if(q==='query { organization(slug: "personal") { id slug paidPlan } }')
      return reply({data:{organization:{id:org,slug:'personal',paidPlan:false}}});
+    if(q==='query($name: String!) { app(name: $name) { name organization { id slug } } }'){
+     orgProofReads++;assert.deepEqual(JSON.parse(opt.body).variables,{name:f.i.appName});
+     const data={app:{name:f.i.appName,organization:{id:fault==='missing-org-wrong-global-id'?'Organization_Other':org,slug:'personal'}}};
+     return reply(fault==='missing-org-graphql-errors'?{data,errors:[{message:'private'}]}:{data});
+    }
     assert.equal(q,'query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }');
     return reply({data:{organization:{id:org,slug:'personal',wireGuardPeers:{totalCount:0,nodes:[]}}}});
    }
@@ -352,7 +357,7 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
     assert.deepEqual(parent(),[['CREATING_APP','wan-floor']]);
     if(fault==='absent-app-readback')return reply({},404);
     return reply({name:fault==='wrong-app-readback'?'another-app':f.i.appName,
-      organization:{slug:fault==='wrong-org-readback'?'another-org':'personal'},
+      ...(fault.startsWith('missing-org')?{}:{organization:{slug:fault==='wrong-org-readback'?'another-org':'personal'}}),
       network:fault==='wrong-network-readback'?'default':f.i.network});
    }
    const base='https://api.machines.dev/v1/apps/'+f.i.appName+'/machines';
@@ -375,13 +380,15 @@ test('private launch uses actual SQL exclusive parent and exact Machine readback
   assert.equal(providerReads,0);assert.deepEqual(parent(),[]);
   if(fault==='lost-claim')f.lose();
   const result=await launch(auth(),body);
-  assert.equal(result.state,fault==='none'?'WAN_MACHINE_CONFIG_CONFIRMED':'WAN_LAUNCH_UNCERTAIN');
+  const good=['none','missing-org-readback'].includes(fault);
+  assert.equal(result.state,good?'WAN_MACHINE_CONFIG_CONFIRMED':'WAN_LAUNCH_UNCERTAIN');
   assert.equal(appPosts,fault==='lost-claim'?0:1);
-  assert.equal(machinePosts,['none','wrong-config','lost-machine'].includes(fault)?1:0);
-  assert.deepEqual(parent(),[[fault==='none'?'RUNNING':['wrong-config','lost-machine'].includes(fault)?'APP_CREATED':'CREATING_APP','wan-floor']]);
+  assert.equal(machinePosts,good||['wrong-config','lost-machine'].includes(fault)?1:0);
+  assert.deepEqual(parent(),[[good?'RUNNING':['wrong-config','lost-machine'].includes(fault)?'APP_CREATED':'CREATING_APP','wan-floor']]);
   assert.equal(result.actualTunnelVerified,false);
   assert.equal(result.executedBFTFinalityVerified,false);
-  assert.equal(await f.reserve(),fault==='none');
+  assert.equal(orgProofReads,fault.startsWith('missing-org')?1:0);
+  assert.equal(await f.reserve(),good);
   const counts=[appPosts,machinePosts];
   assert.notEqual((await launch(auth(),body)).state,'WAN_MACHINE_CONFIG_CONFIRMED');
   assert.deepEqual([appPosts,machinePosts],counts);
@@ -647,14 +654,15 @@ test('operator incident inspection is exact read-only, before or after expiry, n
 });
 
 test('expired empty incident cleanup never force deletes or retries; exact app, empty inventories and CAS required',async t=>{
- for(const mode of ['none','live','wrong-pin','extra-arg','wrong-org','wrong-network','machine','volume','pagination','peer','absent','lost-claim','lost-delete','delayed-delete','absent-before-claim']){
+ for(const mode of ['none','live','wrong-pin','extra-arg','wrong-org','wrong-network','machine','volume','pagination','peer','absent','lost-claim','lost-delete','delayed-delete','absent-before-claim',
+  'missing-org','empty-org','null-org','malformed-org','missing-org-wrong-id','missing-org-wrong-name','missing-org-wrong-slug','missing-org-errors','missing-org-http']){
   const f=fixture(t);
   if(mode==='peer')assert.equal(await f.reserve(),true);
   else f.call({sql:"UPDATE zephyr_v3_fly_jobs SET state='CREATING_APP',create_app_http=NULL,create_machine_http=NULL,machine_id=NULL,machine_state=NULL,checked_ms=NULL WHERE id=?",args:[f.id]});
   if(mode!=='live')f.advance(1900000);
   const context={sourceSHA:f.i.sourceSHA,runID:f.i.runID,runAttempt:f.i.runAttempt,nonce:mode==='wrong-pin'?'c'.repeat(32):f.i.nonce};
   const token='FlyV1 fm2_'+'a'.repeat(60),org='Organization_PrivateFixture',base='https://api.machines.dev/v1/apps/'+f.i.appName;
-  let present=!['absent','absent-before-claim'].includes(mode),deletes=0,reads=0;
+  let present=!['absent','absent-before-claim'].includes(mode),deletes=0,reads=0,orgProofReads=0;
   const parent=()=>f.call({sql:'SELECT state,create_app_http,create_machine_http,machine_id,cleanup_http FROM zephyr_v3_fly_jobs',args:[],read:true});
   const reply=(x,status=200,headers={})=>new Response(JSON.stringify(x),{status,headers});
   const fetcher=async(url,opt)=>{
@@ -662,6 +670,12 @@ test('expired empty incident cleanup never force deletes or retries; exact app, 
    if(url==='https://api.fly.io/graphql'){
     assert.equal(opt.method,'POST');const q=JSON.parse(opt.body).query;
     if(q==='query { organization(slug: "personal") { id slug paidPlan } }')return reply({data:{organization:{id:org,slug:'personal',paidPlan:false}}});
+    if(q==='query($name: String!) { app(name: $name) { name organization { id slug } } }'){
+      orgProofReads++;assert.deepEqual(JSON.parse(opt.body).variables,{name:f.i.appName});
+      const data={app:{name:mode==='missing-org-wrong-name'?'other':f.i.appName,
+        organization:{id:mode==='missing-org-wrong-id'?'Organization_Other':org,slug:mode==='missing-org-wrong-slug'?'other':'personal'}}};
+      return reply(mode==='missing-org-errors'?{data,errors:[{message:'private'}]}:{data},mode==='missing-org-http'?403:200);
+    }
     assert.equal(q,'query { organization(slug: "personal") { id slug wireGuardPeers { totalCount nodes { name network pubkey } } } }');
     return reply({data:{organization:{id:org,slug:'personal',wireGuardPeers:{totalCount:0,nodes:[]}}}});
    }
@@ -681,7 +695,10 @@ test('expired empty incident cleanup never force deletes or retries; exact app, 
    if(url===base+'/machines')return reply(mode==='machine'?[{id:'1234567890abcdef'}]:[]);
    if(url===base+'/volumes')return reply(mode==='volume'?[{id:'vol_fixture'}]:[],200,mode==='pagination'?{'fly-next-cursor':'more'}:{});
    assert.equal(url,base);
-   return reply(present?{name:f.i.appName,organization:{slug:mode==='wrong-org'?'other':'personal'},network:mode==='wrong-network'?'default':f.i.network}:{},present?200:404);
+   const owner=mode.startsWith('missing-org')?{}:mode==='empty-org'?{organization:{slug:''}}:
+     mode==='null-org'?{organization:null}:mode==='malformed-org'?{organization:'personal'}:
+     {organization:{slug:mode==='wrong-org'?'other':'personal'}};
+   return reply(present?{name:f.i.appName,...owner,network:mode==='wrong-network'?'default':f.i.network}:{},present?200:404);
   };
   const make=reconcile=>createResearchOnlyPrivateWanEmptyIncidentCleanup({db:f.db,token,independentlyPinnedContext:context,reconcile,fetcher,...f.opts});
   const original=parent();
@@ -692,15 +709,19 @@ test('expired empty incident cleanup never force deletes or retries; exact app, 
   const reasons={live:'ROW_NOT_ELIGIBLE','wrong-pin':'ROW_NOT_ELIGIBLE','extra-arg':'INPUT_INVALID',
     'wrong-org':'APP_ORG_UNVERIFIED','wrong-network':'APP_NETWORK_UNVERIFIED',machine:'MACHINE_LIST_NONEMPTY',
     volume:'VOLUME_LIST_NONEMPTY',pagination:'VOLUME_PAGINATION_UNVERIFIED',peer:'ROW_NOT_ELIGIBLE',
-    absent:'APP_READ_UNVERIFIED','absent-before-claim':'APP_READ_UNVERIFIED'};
+    absent:'APP_READ_UNVERIFIED','absent-before-claim':'APP_READ_UNVERIFIED',
+    'malformed-org':'APP_ORG_UNVERIFIED','missing-org-wrong-id':'APP_ORG_UNVERIFIED',
+    'missing-org-wrong-name':'APP_ORG_UNVERIFIED','missing-org-wrong-slug':'APP_ORG_UNVERIFIED',
+    'missing-org-errors':'APP_ORG_UNVERIFIED','missing-org-http':'APP_ORG_UNVERIFIED'};
   assert.equal(diagnostic.state,reasons[mode]?'WAN_EMPTY_INCIDENT_PREFLIGHT_REFUSED':'WAN_EMPTY_INCIDENT_PREFLIGHT_READY',mode);
   assert.equal(diagnostic.reason,reasons[mode],mode);
   assert.equal(diagnostic.cleanupVerified,false);
   assert.equal(diagnostic.administrativeFenceRetained,true);
   assert.deepEqual(parent(),original);assert.equal(deletes,0);
+  assert.equal(orgProofReads,mode.startsWith('missing-org-')?1:['missing-org','empty-org','null-org'].includes(mode)?2:0);
   if(mode==='lost-claim')f.lose();
   const r=await make(false)(...(mode==='extra-arg'?[{appName:f.i.appName}]:[]));
-  if(mode==='none'){
+  if(['none','missing-org','empty-org','null-org'].includes(mode)){
     assert.equal(r.state,'WAN_EMPTY_INCIDENT_CLEANED_CONFIRMED');assert.equal(deletes,1);
     assert.deepEqual(parent(),[['CLEANED',null,null,null,404]]);
   }else if(['lost-claim','lost-delete','delayed-delete'].includes(mode)){
