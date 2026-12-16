@@ -12,6 +12,11 @@ on:
         required: true
         type: boolean
         default: false
+      run_valid_material_review:
+        description: Explicitly request disposable cryptographically valid lab material review (no Fly access)
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -19,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   original-run-identity:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == true && inputs.run_review_probe == false
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == true && inputs.run_review_probe == false && inputs.run_valid_material_review == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -33,7 +38,7 @@ jobs:
         run: bash scripts/v3-wan-original-run-preflight.sh
 
   original-run-review:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == false && inputs.run_review_probe == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == false && inputs.run_review_probe == true && inputs.run_valid_material_review == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -45,3 +50,56 @@ jobs:
           persist-credentials: false
       - name: Exact synthetic candidate and bounded live review only (no provider or RPC)
         run: node scripts/v3-wan-original-run-review-probe.mjs
+
+  original-run-valid-lab-review:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_preflight == false && inputs.run_review_probe == false && inputs.run_valid_material_review == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Generate disposable valid lab genesis and exact original local enrollment
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/zephyr-wan-valid-review"
+          mkdir -m 700 "$root" "$root/fixture" "$root/local" "$root/public"
+          cd v3/pq-go127
+          export GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off
+          go run -mod=readonly ./cmd/zephyr-v3-sourceguard -root .
+          go build -mod=readonly -o "$root/enroll" ./cmd/zephyr-v3-enroll-research
+          ZEPHYR_WAN_LAB_FIXTURE_DIR="$root/fixture" go test -mod=readonly -count=1 -run '^TestV3WANOriginalRunnerMaterialFixture$' ./pqwire
+          cd ../..
+          bash scripts/v3-wan-prepare-local-enrollment.sh "$root/enroll" "$root/local" "$root/fixture/genesis.json" "$root/fixture/history.json" "$root/fixture/voter.seed"
+          node scripts/v3-wan-original-run-material-review.mjs publish "$root/public" "$root/fixture" "$root/local"
+      - name: Publish only five explicit public review files
+        uses: actions/upload-artifact@v7
+        with:
+          name: zephyr-v3-valid-lab-public-review
+          path: |
+            ${{ runner.temp }}/zephyr-wan-valid-review/public/candidate.json
+            ${{ runner.temp }}/zephyr-wan-valid-review/public/context.json
+            ${{ runner.temp }}/zephyr-wan-valid-review/public/genesis.json
+            ${{ runner.temp }}/zephyr-wan-valid-review/public/material.json
+            ${{ runner.temp }}/zephyr-wan-valid-review/public/voter.pub
+          if-no-files-found: error
+          retention-days: 1
+      - name: Await separate public digest review on the same runner (no provider or RPC)
+        run: node scripts/v3-wan-original-run-material-review.mjs poll "$RUNNER_TEMP/zephyr-wan-valid-review/public"
+      - name: Remove disposable private and public work directories
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/zephyr-wan-valid-review"
+          rm -rf -- "$root"
+          test ! -e "$root"
