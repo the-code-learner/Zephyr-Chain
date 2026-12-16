@@ -34,11 +34,10 @@ jobs:
           umask 077
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD^)" = "$(jq -er .before "$GITHUB_EVENT_PATH")"
-          if git cat-file -e HEAD^:.github/workflows/v3-wan-floor-observation-after-cleanup-once.yml 2>/dev/null; then
-            echo 'Refuse repeat dispatch: one-shot file already existed'
-            exit 1
-          fi
-          test "$(git rev-parse HEAD^)" = '03ccf40db3a26daf63faf1f1bde6a91654bca005'
+          # Exactly one new reviewed revision, NOT a rerun of the failed
+          # dispatcher. The old run never reached the dispatch receipt.
+          test "$(git rev-parse HEAD^)" = '3c9344a866381b5fbf2fb956d0bc33245b1694d1'
+          test "$(git rev-parse HEAD^:.github/workflows/v3-wan-floor-observation-after-cleanup-once.yml)" = '475a88a006cc1dfd06c1b46209405703953718f6'
           test "$(git rev-parse HEAD:.github/workflows/v3-fly-floor-wan.yml)" = '2c12b406e274ac23c712b28cfe5d0c2f526551cb'
           test "$(git rev-parse HEAD:scripts/v3-wan-original-run-material-review.mjs)" = '80d9f109373d8823c82ff6b86dda7031a9573f76'
           test "$(git rev-parse HEAD:scripts/v3-wan-original-run-floor-observation.mjs)" = '66da0f71bac4def8b463effae57098fe917b9d01'
@@ -72,23 +71,53 @@ jobs:
           umask 077
           work="$RUNNER_TEMP/zephyr-floor-operator"
           api='repos/the-code-learner/Zephyr-Chain'
-          test "$(gh api "$api/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          status="$(curl --proto '=https' --max-time 10 --max-filesize 16384 -sS -X POST -H 'Content-Type: application/json' --data '{}' -o "$work/denied.json" -w '%{http_code}' 'https://zephyr-v3-fly-controller.partnerships-536.workers.dev/_zephyr/v3/fly/v1/wan-review')"
-          test "$status" = 401
-          jq -e '.state=="ZEPHYR_V3_FLY_GITHUB_OIDC_REQUIRED" and .source_only==true and .mainnet_authorized==false and .executed_bft_finality_verified==false' "$work/denied.json" >/dev/null
-          # Review-only may be enabled before dispatch, but ALL actual
-          # mutation routes must still be disabled. External operator
-          # enables exact admission only after separate reconstruction.
+          fail() { printf 'WAN_DISPATCH_PREFLIGHT_REFUSED %s\n' "$1" >&2; exit 1; }
+          main_is_exact() {
+            local current
+            current="$(gh api "$api/git/ref/heads/main" --jq .object.sha)" || return 1
+            [[ "$current" == "$GITHUB_SHA" ]]
+          }
+          main_is_exact || fail MAIN_SHA
+          echo 'WAN_DISPATCH_PREFLIGHT_MAIN_EXACT'
+          # Only read-only denial probes; no bearer token or provider
+          # commands. Allow bounded rollout convergence, never dispatch
+          # if any mutation endpoint is exposed.
+          probe() {
+            local route="$1" expected="$2" expected_state="$3" attempt status state
+            for attempt in $(seq 1 5); do
+              main_is_exact || fail MAIN_SHA_CHANGED
+              status="$(curl --proto '=https' --max-time 10 --max-filesize 16384 -sS -X POST -H 'Content-Type: application/json' --data '{}' -o "$work/denied.json" -w '%{http_code}' "https://zephyr-v3-fly-controller.partnerships-536.workers.dev/_zephyr/v3/fly/v1/$route")" || status=000
+              [[ "$status" =~ ^[0-9]{3}$ ]] || status=000
+              state=UNVERIFIED
+              if jq -e --arg state "$expected_state" '.state==$state and .source_only==true and .mainnet_authorized==false and .executed_bft_finality_verified==false' "$work/denied.json" >/dev/null 2>&1; then
+                state=EXPECTED
+              fi
+              printf 'WAN_DISPATCH_DENIAL_PROBE route=%s attempt=%s status=%s body=%s\n' "$route" "$attempt" "$status" "$state"
+              if [[ "$status" == "$expected" && "$state" == EXPECTED ]]; then return 0; fi
+              # Mutation routes must be disabled on the first observation;
+              # never wait through an exposed mutation route.
+              [[ "$route" == wan-review && "$status" == 404 ]] || fail DENIAL_PROBE
+              [[ "$attempt" != 5 ]] || fail REVIEW_ROUTE_NOT_READY
+              sleep 5
+            done
+            fail DENIAL_PROBE
+          }
+          probe wan-review 401 ZEPHYR_V3_FLY_GITHUB_OIDC_REQUIRED
           for route in wan-launch wan-peer wan-cleanup; do
-            status="$(curl --proto '=https' --max-time 10 --max-filesize 16384 -sS -X POST -H 'Content-Type: application/json' --data '{}' -o "$work/mutation-denied.json" -w '%{http_code}' "https://zephyr-v3-fly-controller.partnerships-536.workers.dev/_zephyr/v3/fly/v1/$route")"
-            test "$status" = 404
-            jq -e '.state=="ZEPHYR_V3_FLY_ROUTE_NOT_FOUND" and .source_only==true and .mainnet_authorized==false' "$work/mutation-denied.json" >/dev/null
+            probe "$route" 404 ZEPHYR_V3_FLY_ROUTE_NOT_FOUND
           done
+          echo 'WAN_DISPATCH_PREFLIGHT_DENIALS_VERIFIED'
+          # Prove the previous reviewed SHA never produced an original run.
+          old_runs="$(gh api "$api/actions/runs?head_sha=3c9344a866381b5fbf2fb956d0bc33245b1694d1&event=workflow_dispatch&per_page=100" | jq -ce '[.workflow_runs[] | select(.path==".github/workflows/v3-fly-floor-wan.yml")] | length')" || fail PRIOR_RUN_LOOKUP
+          [[ "$old_runs" == 0 ]] || fail PRIOR_ORIGINAL_RUN_EXISTS
           find_runs() {
             gh api "$api/actions/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&per_page=100" |
               jq -ce --arg sha "$GITHUB_SHA" '[.workflow_runs[] | select(.path==".github/workflows/v3-fly-floor-wan.yml" and .head_sha==$sha and .head_branch=="main" and .event=="workflow_dispatch")]'
           }
-          test "$(find_runs | jq length)" = 0
+          count="$(find_runs | jq -er length)" || fail NEW_RUN_LOOKUP
+          [[ "$count" == 0 ]] || fail NEW_ORIGINAL_RUN_EXISTS
+          main_is_exact || fail MAIN_SHA_CHANGED
+          echo 'WAN_DISPATCH_PREFLIGHT_NO_DUPLICATE'
           gh api -X POST "$api/actions/workflows/v3-fly-floor-wan.yml/dispatches" -f ref=main -f 'inputs[run_preflight]=false' -f 'inputs[run_review_probe]=false' -f 'inputs[run_valid_material_review]=false' -f 'inputs[run_floor_observation]=true' >/dev/null
           echo 'DISPATCHED: fresh post-cleanup original reviewed floor observation; mutation routes disabled until external admission'
           run=''
