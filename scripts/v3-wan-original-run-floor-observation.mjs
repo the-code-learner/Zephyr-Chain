@@ -25,7 +25,8 @@ try{
  if(JSON.stringify(candidate)!==JSON.stringify(canonical('candidate.json',2048)))throw Error('CANDIDATE');
  const checkoutSHA=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
  const request=createOriginalWANReviewTransport({context,checkoutSHA});
- const transport=createOriginalWANMutationTransport({context,checkoutSHA});
+ const transport=createOriginalWANMutationTransport({context,checkoutSHA,
+  diagnostic:reason=>console.log('WAN_FLOOR_LAUNCH_FAILURE_REASON '+reason)});
  const result=await runReviewedFloorObservation({context,material,transport,signal:signaler.signal,
   review:(c,m)=>awaitOriginalWANReview(c,m,{request:async(body,timeout)=>{
     if(signaler.signal.aborted)throw Error('CANCELLED');

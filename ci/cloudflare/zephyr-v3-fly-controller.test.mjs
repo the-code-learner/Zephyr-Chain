@@ -641,6 +641,17 @@ test('WAN named RPC HTTP boundary: distinct signed original-run identity, exact 
   assert.equal(calls.at(-1).method,'cleanupFloor');
   result={...result,mainnetAuthorized:true};
   assert.equal((await run('wan-cleanup',input({operation:'cleanup'}))).status,503);
+  result={state:'WAN_LAUNCH_UNCERTAIN',...flags,reason:'APP_CREATE_TIMESTAMP_STRING',raw:'private'};
+  r=await run('wan-launch',launch);assert.equal(r.status,503);
+  packet=await r.json();assert.equal(packet.launch_failure_reason,'APP_CREATE_TIMESTAMP_STRING');
+  assert.equal(packet.raw,undefined);assert.equal(packet.mainnet_authorized,false);
+  for(const reason of ['private provider error',{},null]){
+   result={...result,reason};r=await run('wan-launch',launch);
+   assert.equal((await r.json()).launch_failure_reason,undefined);
+  }
+  result={state:'WAN_CLEANUP_PENDING',...flags,reason:'APP_CREATE_TIMESTAMP_STRING'};
+  r=await run('wan-cleanup',input({operation:'cleanup'}));
+  assert.equal((await r.json()).launch_failure_reason,undefined);
 });
 
 test('WAN original runner OIDC preflight has no provider, private RPC or DB capability',async()=>{

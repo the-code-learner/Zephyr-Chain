@@ -26,13 +26,14 @@ async function boundedJSON(r,max){
   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,total)));
  }catch{try{await reader.cancel();}catch{}refusal();}finally{reader.releaseLock();}
 }
-export function createOriginalWANMutationTransport({context,env=process.env,checkoutSHA,fetcher=fetch}={}){
+const WAN_LAUNCH_FAILURE_REASONS=new Set(["CLAIM_UNVERIFIED","APP_CREATE_REQUEST_UNVERIFIED","APP_CREATE_HTTP_UNVERIFIED","APP_CREATE_RECEIPT_SHAPE","APP_CREATE_ID_MISSING","APP_CREATE_ID_OTHER","APP_CREATE_TIMESTAMP_MISSING","APP_CREATE_TIMESTAMP_STRING","APP_CREATE_TIMESTAMP_OTHER","APP_CREATE_NAME_CONFLICT","APP_READBACK_UNVERIFIED","APP_ORG_UNVERIFIED","APP_NETWORK_UNVERIFIED","APP_SCOPED_INVENTORY_UNVERIFIED","APP_CAS_UNVERIFIED","MACHINE_CREATE_UNVERIFIED","MACHINE_READBACK_UNVERIFIED","MACHINE_SCOPED_INVENTORY_UNVERIFIED","MACHINE_CAS_UNVERIFIED"]);
+export function createOriginalWANMutationTransport({context,env=process.env,checkoutSHA,fetcher=fetch,diagnostic=()=>{}}={}){
  const p=exactPrivate6PNPlan(context);
  const c=Object.freeze({sourceSHA:p.sourceSHA,runID:p.runID,runAttempt:p.runAttempt,nonce:p.nonce});
  if(c.sourceSHA==='0'.repeat(40)||checkoutSHA!==c.sourceSHA||env.GITHUB_ACTIONS!=='true'||env.RUNNER_ENVIRONMENT!=='github-hosted'||
     env.GITHUB_REPOSITORY!=='the-code-learner/Zephyr-Chain'||env.GITHUB_REF!=='refs/heads/main'||env.GITHUB_EVENT_NAME!=='workflow_dispatch'||
     env.GITHUB_WORKFLOW_REF!=='the-code-learner/Zephyr-Chain/.github/workflows/v3-fly-floor-wan.yml@refs/heads/main'||
-    env.GITHUB_SHA!==c.sourceSHA||env.GITHUB_RUN_ID!==c.runID||env.GITHUB_RUN_ATTEMPT!==c.runAttempt||typeof fetcher!=='function')refusal();
+    env.GITHUB_SHA!==c.sourceSHA||env.GITHUB_RUN_ID!==c.runID||env.GITHUB_RUN_ATTEMPT!==c.runAttempt||typeof fetcher!=='function'||typeof diagnostic!=='function')refusal();
  const credential=env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
  if(typeof credential!=='string'||credential.length<32||credential.length>16384||! /^[A-Za-z0-9._~+\/=-]+$/.test(credential))refusal();
  let issuer;
@@ -54,7 +55,16 @@ export function createOriginalWANMutationTransport({context,env=process.env,chec
    const token=(await boundedJSON(oidc,32768))?.value;
    if(typeof token!=='string'||token.length<300||token.length>14000||! /^[A-Za-z0-9._-]+$/.test(token)||signal.aborted)refusal();
    const r=await fetcher(root+route,{method:'POST',redirect:'error',signal,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json'},body:encoded});
-   if(r.status!==200)refusal();
+   if(r.status!==200){
+    // Decode ONLY the launch failure envelope, after an authenticated
+    // request. Still refuse the mutation; diagnostic cannot enable retry.
+    if(route==='wan-launch'&&r.status===503){
+     const packet=await boundedJSON(r,16384);
+     if(check(packet,'WAN_LAUNCH_UNCERTAIN','launch_failure_reason')&&WAN_LAUNCH_FAILURE_REASONS.has(packet.launch_failure_reason))
+      try{diagnostic(packet.launch_failure_reason);}catch{}
+    }
+    refusal();
+   }
    const packet=await boundedJSON(r,16384);
    if(signal.aborted)refusal();
    return validate(packet);
