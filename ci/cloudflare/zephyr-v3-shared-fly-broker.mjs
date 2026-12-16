@@ -1093,16 +1093,19 @@ export function createResearchOnlyPrivateWanFloorLauncher({
         [...identity,start,deadline])||!live())return uncertain();
       reason='APP_CREATE_REQUEST_UNVERIFIED';
       const created=await wanRest(token,fetcher,'POST','',exactPrivateAppCreateBody(plan));
-      // Fly Machines Create App documents HTTP 201 with {id,created_at}.
-      // Despite its name, id identifies the new app by name, NOT Get App's
-      // internal id. Never accept a generic success or old mocked name.
+      // Fly documents HTTP 201 {id,created_at}. The Apps API guide also
+      // shows an opaque internal ID distinct from the requested name.
+      // Accept that variant only when the exact subsequent GET binds
+      // that same ID to the requested name and verified organization.
+      // Never accept generic success or a contradictory name.
       const receipt=created.packet;
       reason='APP_CREATE_HTTP_UNVERIFIED';
       if(created.status!==201)return uncertain();
       reason='APP_CREATE_RECEIPT_SHAPE';
       if(!receipt||typeof receipt!=='object'||Array.isArray(receipt))return uncertain();
       reason=Object.hasOwn(receipt,'id')?'APP_CREATE_ID_OTHER':'APP_CREATE_ID_MISSING';
-      if(receipt.id!==plan.appName)return uncertain();
+      const namedReceipt=receipt.id===plan.appName;
+      if(!namedReceipt&&(typeof receipt.id!=='string'||! /^[a-z0-9]{15,32}$/.test(receipt.id)))return uncertain();
       reason=!Object.hasOwn(receipt,'created_at')?'APP_CREATE_TIMESTAMP_MISSING':
         typeof receipt.created_at==='string'?'APP_CREATE_TIMESTAMP_STRING':'APP_CREATE_TIMESTAMP_OTHER';
       if(!Number.isSafeInteger(receipt.created_at)||receipt.created_at<=0)return uncertain();
@@ -1113,6 +1116,9 @@ export function createResearchOnlyPrivateWanFloorLauncher({
       reason='APP_READBACK_UNVERIFIED';
       const appReadback=await wanRest(token,fetcher,'GET','/'+plan.appName,null);
       if(appReadback.status!==200||appReadback.packet?.name!==plan.appName)return uncertain();
+      // An opaque receipt is not a name and cannot authorize a different
+      // app. Missing or contradictory GET IDs fail before any Machine POST.
+      if(!namedReceipt&&appReadback.packet.id!==receipt.id)return uncertain();
       reason='APP_ORG_UNVERIFIED';
       if(!await exactAppOrganizationVerified(appReadback.packet,plan,org.private_fly_graphql_org_id,token,fetcher))return uncertain();
       reason='APP_NETWORK_UNVERIFIED';
