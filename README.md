@@ -43,6 +43,11 @@ The long-term mission is described in [Zaphyr-chain_manifesto.md](./Zaphyr-chain
 
 > Zephyr's aspirational performance target is **1,000,000 transactions per second finalized through consensus**. It is a benchmark target, not a claim about current capacity.
 
+### Where to start
+
+Start with the readiness checklist before reading the observer guide. Treat all V2 results as development evidence only.
+[Selected changes](./docs/project-tour/changes.md)
+
 ## Protocol v2 observer bootstrap (development only)
 
 A non-voting v2 QUIC observer with independently pinned genesis and validator root,
